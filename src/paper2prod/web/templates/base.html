@@ -17,7 +17,7 @@
     <span aria-disabled="true" title="Coming with the validation suite (M5)">Pipeline</span>
     <a href="/papers" {% if nav == 'library' %}aria-current="page"{% endif %}>Library</a>
     <span aria-disabled="true" title="Coming with the Gate 1 report (M6)">Reports</span>
-    <span aria-disabled="true" title="Coming with the backtest runner (M3)">Runs</span>
+    <a href="/runs" {% if nav == 'runs' %}aria-current="page"{% endif %}>Runs</a>
   </nav>
   <div class="header-meta">Library <span class="mono">{{ library_display }}/</span> · Data catalog {% if coverage %}<span class="mono">{{ coverage[0] }} → {{ coverage[1] }}</span>{% else %}not built yet{% endif %}</div>
 </header>

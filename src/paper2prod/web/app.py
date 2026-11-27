@@ -11,6 +11,7 @@ It runs on your own machine and only answers on 127.0.0.1. Two checks guard it:
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -101,6 +102,11 @@ def create_app(
 
     env = templates.env
     env.filters["local_dt"] = local_dt
+    env.filters["pct"] = lambda v, signed=True: (
+        "—" if v is None else (f"{v * 100:+.2f}%" if signed else f"{v * 100:.1f}%")
+    )
+    env.filters["num"] = lambda v, fmt="{:.2f}": "—" if v is None else fmt.format(v)
+    env.filters["usd"] = lambda v: "—" if v is None else f"US${Decimal(v):,.2f}"
     env.globals.update(
         STATUS_LABELS=STATUS_LABELS,
         HOLDING_LABELS=HOLDING_LABELS,
@@ -130,9 +136,30 @@ def create_app(
 
     app.state.catalog_coverage = catalog_coverage
 
+    from paper2prod.backtest.runner import Paths
+    from paper2prod.backtest.runs import RunStore
+
+    paths = Paths(base, settings)
+    app.state.runs = RunStore(paths.db)
+
+    def strategies_by_paper() -> dict[str, list[str]]:
+        """Strategy IDs per paper ID, found fresh so a new strategy folder shows up at once."""
+        from paper2prod.backtest.strategies import discover
+
+        found, _ = discover(paths.strategy_roots)
+        out: dict[str, list[str]] = {}
+        for f in found.values():
+            if f.definition.paper_id:
+                out.setdefault(f.definition.paper_id, []).append(f.id)
+        return out
+
+    app.state.strategies_by_paper = strategies_by_paper
+
     from paper2prod.web.routes.papers import router
+    from paper2prod.web.routes.runs import router as runs_router
 
     app.include_router(router)
+    app.include_router(runs_router)
 
     @app.get("/", include_in_schema=False)
     def home() -> RedirectResponse:

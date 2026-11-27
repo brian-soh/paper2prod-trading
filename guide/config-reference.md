@@ -30,16 +30,44 @@ uv run p2p config check
 | `research.library_path` | `library` | Your paper library, one folder per paper. See [research-library.md](research-library.md) |
 | `research.seeds_path` | `seeds` | Folder of seed lists for Import from list |
 | `research.max_pdf_mb` | `100` | Largest PDF the research app accepts |
+| `research.strategies_path` | `strategies` | Your own strategies, one folder each (gitignored). See [strategies.md](strategies.md) |
+| `research.db_path` | `data/paper2prod.db` | SQLite runs log; each run's files go in `runs/<run-id>/` beside it |
+| `backtest.starting_cash` | required to backtest | Cash a backtest starts with, in USD, as a quoted string. Use the amount you'll trade with: per-order minimums weigh far more on small accounts |
 
 Unknown keys are refused, so a typo fails `p2p config check` rather than being silently ignored.
 
 ## costs.yaml
 
-This file is structure only until milestone M3, when backtests start applying it. Write money and rates as **quoted strings** (`"0.005"`): YAML reads bare decimals as floats, and the loader refuses floats so money is never rounded.
+Backtests apply this file at cost levels `1x` and `2x` (level `none` doesn't need it). Write money and rates as **quoted strings** (`"0.005"`): YAML reads bare decimals as floats, and the loader refuses floats so money is never rounded. Take every value from IBKR's commission page for your account; the code has no defaults, and a run names any value it still needs.
 
 | Key | Meaning |
 |---|---|
 | `schedule` | `fixed` or `tiered`: your IBKR pricing plan |
 | `currency` | Commission currency, `USD` |
-| `fixed.per_share`, `fixed.min_per_order`, `fixed.max_pct_of_trade` | IBKR Fixed pricing |
-| `tiered.tiers[]`, `tiered.min_per_order`, `tiered.max_pct_of_trade` | IBKR Tiered pricing |
+| `fixed.per_share`, `fixed.min_per_order` | Required for Fixed |
+| `fixed.max_pct_of_trade` | Optional cap, as a fraction of trade value |
+| `tiered.tiers[]` | `{up_to_shares_per_month, per_share}` in increasing order; the last tier's bound is `null` |
+| `tiered.min_per_order`, `tiered.max_pct_of_trade` | Minimum (required) and cap (optional) for Tiered |
+| `tiered.pass_through_per_share` | Exchange and clearing fees per share, added after the cap |
+| `sell_fees.sec_fee_rate`, `sell_fees.finra_taf_per_share`, `sell_fees.finra_taf_max_per_trade` | Regulatory fees on sales, each rounded up to the cent. Optional |
+
+How they combine:
+
+- **Fixed:** `min(max(per_share × shares, min_per_order), max_pct_of_trade × trade value)`. The cap applies last.
+- **Tiered:** the rate is the tier your month-to-date shares (within the run) are in *before* the order; the same minimum and cap, then `pass_through_per_share × shares` on top.
+- Minimums and caps are **per order**: an order that fills in pieces pays one minimum.
+- Commission is rounded to the cent, half up.
+
+Check both formulas against your own IBKR page before relying on a result.
+
+### Cost levels
+
+`p2p backtest run --costs` takes:
+
+| Level | Commission and fees | Spread on market orders |
+|---|---|---|
+| `none` | none | filled at the midpoint (the half spread is credited back) |
+| `1x` | as configured | filled at the bid or ask |
+| `2x` | doubled | twice the spread, plus one tick of slippage |
+
+Limit orders fill only when the quote crosses them, at the limit, and pay no spread.

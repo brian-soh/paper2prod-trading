@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% set nav = 'runs' %}
+{% block title %}Run {{ run.id }}{% endblock %}
+{% block main %}
+{% set m = run.metrics or {} %}
+<nav class="breadcrumb"><a href="/runs">Runs</a> / <a href="/runs?strategy={{ run.strategy }}" class="mono">{{ run.strategy }}</a> / <span class="mono">{{ run.id }}</span></nav>
+<div class="page-head">
+  <div class="grow">
+    <h1>Run <span class="mono">{{ run.id }}</span></h1>
+    <p>{{ run.created_at|local_dt }} ({{ tz_name }}) · {% if run.status == 'ok' %}<span class="note-good">OK</span>{% elif run.status == 'failed' %}<span class="note-warn">Failed</span>{% else %}Running{% endif %}
+      {% if run.paper_id %} · paper <a class="mono" href="/papers/{{ run.paper_id }}?tab=runs">{{ run.paper_id }}</a>{% endif %}</p>
+  </div>
+</div>
+
+{% if run.synthetic %}
+<div class="banner banner-warn" role="status"><span class="icon" aria-hidden="true">!</span>
+  <div><strong>SYNTHETIC data.</strong> These results come from generated bars, not market data. They test the code, not the strategy, and can never support a promotion.</div>
+</div>
+{% endif %}
+{% if run.error %}
+<div class="banner banner-error" role="alert"><span class="icon" aria-hidden="true">!</span><div class="mono small">{{ run.error }}</div></div>
+{% endif %}
+{% for w in run.warnings if not (run.synthetic and w.startswith('SYNTHETIC')) %}
+<div class="banner banner-warn" role="status"><span class="icon" aria-hidden="true">!</span><div>{{ w }}</div></div>
+{% endfor %}
+
+{% if m %}
+<div class="card">
+  <h2 class="h2">Results</h2>
+  <dl class="meta-strip">
+    <div><dt>Cash</dt><dd class="mono">{{ m.starting_cash|usd }} → {{ m.ending_equity|usd }}</dd></div>
+    <div><dt>Return</dt><dd class="mono">{{ m.total_return|pct }}</dd></div>
+    <div><dt>Sharpe (daily, √252)</dt><dd class="mono">{{ m.sharpe|num }}</dd></div>
+    <div><dt>Max drawdown</dt><dd class="mono">{{ m.max_drawdown|pct }}</dd></div>
+    <div><dt>Trades</dt><dd class="mono">{{ m.trades }} · win rate {{ m.win_rate|pct(False) }}</dd></div>
+    <div><dt>Avg trade</dt><dd class="mono">{{ m.avg_trade_bps|num('{:+.1f}') }} bps</dd></div>
+    <div><dt>Sessions traded</dt><dd class="mono">{{ m.sessions_traded }} of {{ m.sessions }}</dd></div>
+  </dl>
+  <h2 class="h2">Costs</h2>
+  <dl class="meta-strip">
+    <div><dt>Commission</dt><dd class="mono">{{ m.commission|usd }}{% if m.commission_pct_of_traded is not none %} · {{ '%.3f'|format(m.commission_pct_of_traded * 100) }}% of traded{% endif %}</dd></div>
+    <div><dt>Sell fees</dt><dd class="mono">{{ m.sell_fees|usd }}</dd></div>
+    <div><dt>Spread adjustment</dt><dd class="mono">{{ m.spread_adjustment|usd }}</dd></div>
+    <div><dt>Traded value</dt><dd class="mono">{{ m.traded_value|usd }}</dd></div>
+    <div><dt>Guards</dt><dd>{% if m.blocked_orders %}{% for k, v in m.blocked_orders.items() %}{{ k }} ×{{ v }}{% if not loop.last %}, {% endif %}{% endfor %}{% else %}no orders blocked{% endif %} · {{ m.forced_flattens }} forced flattens · {{ m.not_flat_sessions }} sessions not flat</dd></div>
+  </dl>
+  <p class="small faint">Spread adjustment: at cost level <span class="mono">none</span>, the half-spread credited back so market orders fill at the midpoint; at <span class="mono">2x</span>, the extra half spread charged. Charts and the comparison with the paper come with the Gate 1 report (M6).</p>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2 class="h2">What it ran on</h2>
+  <dl class="meta-strip">
+    <div><dt>Data</dt><dd>{% if run.synthetic %}<span class="tag tag-synthetic">SYNTHETIC</span>{% else %}Real{% endif %} · <span class="mono">{{ run.start }} → {{ run.end }}</span>{% if run.bars_only %} · <span class="tag tag-warn">bars only</span>{% endif %}</dd></div>
+    <div><dt>Snapshot</dt><dd class="mono">{{ run.snapshot_id }}</dd></div>
+    <div><dt>Catalog</dt><dd class="mono small">{{ run.catalog }}</dd></div>
+    <div><dt>Cost level</dt><dd class="mono">{{ run.cost_level }}{% if run.commission_plan %} · {{ run.commission_plan }}{% endif %}</dd></div>
+    <div><dt>costs.yaml</dt><dd class="mono">{{ run.costs_hash or '—' }}</dd></div>
+    <div><dt>Starting cash</dt><dd class="mono">{{ run.starting_cash|usd }}</dd></div>
+    <div><dt>Params</dt><dd class="mono small">{% for k, v in run.params.items() %}{{ k }}={{ v }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</dd></div>
+    <div><dt>Repo commit</dt><dd class="mono small">{{ run.git_commit or 'no git' }}{% if run.git_dirty %} <span class="note-warn">+ uncommitted changes ({{ run.git_diff_hash }})</span>{% endif %}</dd></div>
+    <div><dt>Strategy code</dt><dd class="mono small">{{ run.code_hash }}{% if run.strategy_commit %} · {{ run.strategy_commit[:12] }}{% endif %}{% if run.strategy_dirty %} <span class="note-warn">+ uncommitted</span>{% endif %}</dd></div>
+    <div><dt>Versions</dt><dd class="mono small">paper2prod {{ run.p2p_version }} · NautilusTrader {{ run.nautilus_version }}</dd></div>
+  </dl>
+</div>
+{% endblock %}

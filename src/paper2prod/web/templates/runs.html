@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% set nav = 'runs' %}
+{% block title %}Runs{% endblock %}
+{% block main %}
+<div class="page-head">
+  <div class="grow">
+    <h1>Runs{% if strategy %} · <span class="mono">{{ strategy }}</span>{% endif %}</h1>
+    <p>Every backtest, failed ones included: each variant you try counts toward the deflated Sharpe at Gate 1.
+      {% if strategy %}<a href="/runs">Show all strategies</a>{% endif %}</p>
+  </div>
+</div>
+<div class="card">
+{% if runs %}
+  {% include "partials/runs_table.html" %}
+  <div class="table-foot">{{ runs|length }} run{{ '' if runs|length == 1 else 's' }}{% if strategy %} of {{ strategy }}{% endif %}. Times in {{ tz_name }}. Start one with <span class="mono">uv run p2p backtest run &lt;strategy-id&gt;</span>.</div>
+{% else %}
+  <div class="empty">
+    <h2>No runs yet</h2>
+    <p>Backtests start from the command line: <span class="mono">uv run p2p backtest run &lt;strategy-id&gt;</span>. List your strategies with <span class="mono">uv run p2p backtest strategies</span>.</p>
+  </div>
+{% endif %}
+</div>
+{% endblock %}

@@ -1,6 +1,7 @@
-# Copy to config/costs.yaml (gitignored). STRUCTURE ONLY: values are filled in at milestone M3,
-# when backtests start applying them. Write money and rates as quoted strings, e.g. "0.005".
-# Take the numbers from IBKR's current commission page for your account; don't guess them.
+# Copy to config/costs.yaml (gitignored). Backtests apply it at cost levels 1x and 2x.
+# Write money and rates as quoted strings, e.g. "0.005": YAML reads bare decimals as floats.
+# Take every number from IBKR's current commission page for your account; none are defaults.
+# `uv run p2p backtest run` names any value it still needs.
 
 # Which IBKR pricing plan your account uses: fixed or tiered.
 schedule: fixed
@@ -9,9 +10,18 @@ currency: USD
 fixed:
   per_share: null          # e.g. "0.005"
   min_per_order: null      # per-order minimum; dominates costs at small sizes
-  max_pct_of_trade: null   # cap as a fraction of trade value, e.g. "0.01" for 1%
+  max_pct_of_trade: null   # cap as a fraction of trade value, e.g. "0.01" for 1% (optional)
 
 tiered:
-  tiers: []                # list of {up_to_shares_per_month: <int or null>, per_share: "<decimal>"}
+  tiers: []                # in order, e.g. - {up_to_shares_per_month: 300000, per_share: "..."}
+                           # the last tier has up_to_shares_per_month: null
   min_per_order: null
   max_pct_of_trade: null
+  pass_through_per_share: null   # exchange + clearing fees per share, from your statements
+
+# Regulatory fees on sales, passed through by IBKR (rounded up to the cent). Optional: leave
+# them null to leave them out, and each run notes that they were left out.
+sell_fees:
+  sec_fee_rate: null             # fraction of sale value; the SEC changes it from time to time
+  finra_taf_per_share: null
+  finra_taf_max_per_trade: null

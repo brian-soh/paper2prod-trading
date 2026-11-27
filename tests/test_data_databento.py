@@ -132,6 +132,41 @@ def test_load_writes_catalog_and_records_cost(tmp_path):
     assert len(read_bars(tmp_path / "cat", "SPY", "XNAS")) == len(loader.bars)
 
 
+class UndefinedPriceLoader(FakeLoader):
+    """Like Databento's SPY file: a couple of bars carry the undefined-price sentinel."""
+
+    def __init__(self):
+        super().__init__()
+        from nautilus_trader.model.data import Bar
+        from nautilus_trader.model.objects import Price
+
+        undef = Price.from_raw(2**127 - 1, 0)
+        good = self.bars[5]
+        bad = Bar(good.bar_type, undef, undef, undef, undef, good.volume, 1, 1)
+        self.bars = [*self.bars[:5], bad, *self.bars[5:]]
+
+
+def test_load_drops_undefined_prices_and_records_them(tmp_path):
+    client = FakeClient()
+    plans = plan(client, REQ, tmp_path / "raw")
+    download(client, REQ, plans)
+    loader = UndefinedPriceLoader()
+    manifest = load(REQ, plans, tmp_path / "cat", loader=loader)
+    assert manifest.entries[0].dropped == 1
+    assert manifest.entries[0].records == len(loader.bars) - 1
+    assert len(read_bars(tmp_path / "cat", "SPY", "XNAS")) == len(loader.bars) - 1
+
+
+def test_load_refuses_a_half_loaded_catalog(tmp_path):
+    client = FakeClient()
+    plans = plan(client, REQ, tmp_path / "raw")
+    download(client, REQ, plans)
+    load(REQ, plans, tmp_path / "cat", loader=FakeLoader())
+    (tmp_path / "cat" / "manifest.json").unlink()
+    with pytest.raises(DataError, match="no manifest"):
+        load(REQ, plans, tmp_path / "cat", loader=FakeLoader())
+
+
 def test_load_refuses_overlap_and_synthetic_catalogs(tmp_path):
     client = FakeClient()
     plans = plan(client, REQ, tmp_path / "raw")

@@ -61,7 +61,7 @@ and configured: your timezone, currency, account and limits all live in config.
 | Research app: paper library, paper + spec, notes, import | ✅ done |
 | M1 Data layer (calendar, synthetic data, Databento catalog) | ✅ done |
 | M2 Spec + paper library | planned |
-| M3 Cost model + backtest runner | planned |
+| M3 Cost model + backtest runner | ✅ done |
 | M4 Demo strategy (Gao et al. 2018, synthetic data) | planned |
 | M5 Gate 1 validation suite | planned |
 | M6 Gate 1 report | planned |
@@ -93,6 +93,16 @@ uv run p2p data synth --seed 42          # synthetic 1-minute SPY bars, 2018 to 
 uv run p2p data info --synthetic
 uv run p2p data estimate                 # real data: shows the Databento cost, downloads nothing
 ```
+
+Backtests, with IBKR costs from `config/costs.yaml` and `backtest.starting_cash` from settings:
+
+```bash
+uv run p2p backtest strategies                          # what's in strategies/ and examples/
+uv run p2p backtest run <strategy-id> --data synthetic  # or --data real; --costs none|1x|2x
+uv run p2p backtest runs                                # every run, failed ones too
+```
+
+See [guide/strategies.md](guide/strategies.md) for writing one.
 
 See [guide/setup.md](guide/setup.md). Run the tests with `uv run pytest`.
 

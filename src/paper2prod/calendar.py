@@ -82,6 +82,12 @@ class TradingCalendar:
     def previous_session(self, session: date) -> date:
         return self._cal.previous_session(self._check(session)).date()
 
+    def session_after(self, session: date, n: int = 1) -> date:
+        """The n-th session after ``session`` (which must itself be a session)."""
+        if n < 1:
+            raise ValueError("n must be at least 1")
+        return self._cal.session_offset(self._check(session), n).date()
+
     def last_completed_session(self, now: datetime | None = None) -> date:
         """The most recent session whose close is in the past."""
         now = now or datetime.now(UTC)

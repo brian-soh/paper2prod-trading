@@ -1,0 +1,31 @@
+{# A table of runs. Expects `runs`; set `show_strategy` to false to hide that column. #}
+{% if runs %}
+<div class="table-wrap">
+<table class="runs">
+  <thead>
+    <tr><th scope="col">Run</th>{% if show_strategy is not defined or show_strategy %}<th scope="col">Strategy</th>{% endif %}
+        <th scope="col">Data</th><th scope="col">Range</th><th scope="col">Costs</th><th scope="col">Status</th>
+        <th scope="col" class="num">Return</th><th scope="col" class="num">Sharpe</th><th scope="col" class="num">Max DD</th>
+        <th scope="col" class="num">Trades</th><th scope="col" class="num">Comm. % traded</th></tr>
+  </thead>
+  <tbody>
+  {% for r in runs %}
+  {% set m = r.metrics or {} %}
+    <tr>
+      <td><a class="mono" href="/runs/{{ r.id }}">{{ r.id }}</a><div class="paper-sub">{{ r.created_at|local_dt }}</div></td>
+      {% if show_strategy is not defined or show_strategy %}<td class="mono">{{ r.strategy }}{% if r.demo %} <span class="faint">(demo)</span>{% endif %}</td>{% endif %}
+      <td>{% if r.synthetic %}<span class="tag tag-synthetic">SYNTHETIC</span>{% else %}Real{% endif %}{% if r.bars_only %} <span class="tag tag-warn">bars only</span>{% endif %}</td>
+      <td class="mono small">{{ r.start }} → {{ r.end }}</td>
+      <td class="mono">{{ r.cost_level }}</td>
+      <td>{% if r.status == 'ok' %}<span class="note-good">OK</span>{% elif r.status == 'failed' %}<span class="note-warn">Failed</span>{% else %}<span class="faint">Running</span>{% endif %}{% if r.warnings %} <span class="faint small" title="{{ r.warnings|join('; ') }}">· {{ r.warnings|length }} note{{ '' if r.warnings|length == 1 else 's' }}</span>{% endif %}</td>
+      <td class="mono num">{{ m.get('total_return')|pct }}</td>
+      <td class="mono num">{{ m.get('sharpe')|num }}</td>
+      <td class="mono num">{{ m.get('max_drawdown')|pct }}</td>
+      <td class="mono num">{{ m.get('trades', '—') }}</td>
+      <td class="mono num">{{ m.get('commission_pct_of_traded')|pct(False) if m.get('commission_pct_of_traded') is not none else '—' }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}

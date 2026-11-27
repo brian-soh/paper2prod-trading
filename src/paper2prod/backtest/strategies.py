@@ -1,0 +1,182 @@
+"""Find and load strategies: one folder each, holding ``strategy.yaml`` beside the code.
+
+Folders are searched in ``research.strategies_path`` (your own, gitignored) and ``examples/``.
+``strategy.yaml``::
+
+    id: gao2018-long            # unique; lowercase letters, digits and dashes
+    paper_id: gao2018           # the library paper it replicates (optional)
+    demo: false                 # true for demo strategies, which can never be promoted
+    entry: strategy:GaoLong     # <python file in this folder>:<Paper2ProdStrategy subclass>
+    config: strategy:GaoConfig  # <python file>:<Paper2ProdConfig subclass>
+    symbol: SPY
+    params:                     # defaults; override per run with --param name=value
+      lookback: 30
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import re
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+STRATEGY_FILE = "strategy.yaml"
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+ENTRY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*:[A-Za-z_][A-Za-z0-9_]*$")
+
+
+class StrategyLoadError(Exception):
+    pass
+
+
+class StrategyDef(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str = Field(pattern=ID_RE.pattern)
+    paper_id: str | None = None
+    demo: bool = False
+    entry: str = Field(pattern=ENTRY_RE.pattern)
+    config: str = Field(pattern=ENTRY_RE.pattern)
+    symbol: str = "SPY"
+    params: dict[str, Any] = Field(default_factory=dict)
+    description: str = ""
+
+
+@dataclass(frozen=True)
+class Found:
+    definition: StrategyDef
+    folder: Path
+
+    @property
+    def id(self) -> str:
+        return self.definition.id
+
+
+def _read(folder: Path) -> StrategyDef:
+    path = folder / STRATEGY_FILE
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        return StrategyDef.model_validate(data)
+    except (OSError, yaml.YAMLError, ValidationError) as exc:
+        raise StrategyLoadError(f"{path} is invalid: {exc}") from exc
+
+
+def discover(roots: list[Path]) -> tuple[dict[str, Found], list[str]]:
+    """Every strategy under ``roots``, by ID, plus a list of problems found."""
+    found: dict[str, Found] = {}
+    problems: list[str] = []
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for yml in sorted(root.glob(f"*/{STRATEGY_FILE}")):
+            try:
+                d = _read(yml.parent)
+            except StrategyLoadError as exc:
+                problems.append(str(exc))
+                continue
+            if d.id in found:
+                problems.append(
+                    f"strategy id {d.id!r} is used twice: {found[d.id].folder} and {yml.parent}"
+                )
+                continue
+            found[d.id] = Found(d, yml.parent)
+    return found, problems
+
+
+def _import(folder: Path, ref: str, strategy_id: str):
+    file_stem, name = ref.split(":")
+    path = folder / f"{file_stem}.py"
+    if not path.is_file():
+        raise StrategyLoadError(f"{path} not found (from {ref!r} in {folder / STRATEGY_FILE})")
+    mod_name = f"p2p_strategies.{strategy_id.replace('-', '_')}.{file_stem}"
+    module = sys.modules.get(mod_name)
+    if module is None:
+        spec = importlib.util.spec_from_file_location(mod_name, path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[mod_name] = module
+        try:
+            spec.loader.exec_module(module)
+        except Exception as exc:
+            del sys.modules[mod_name]
+            raise StrategyLoadError(f"importing {path} failed: {exc}") from exc
+    try:
+        return getattr(module, name)
+    except AttributeError as exc:
+        raise StrategyLoadError(f"{path} has no {name!r}") from exc
+
+
+def load_classes(found: Found):
+    from paper2prod.strategy import Paper2ProdConfig, Paper2ProdStrategy
+
+    d = found.definition
+    strategy_cls = _import(found.folder, d.entry, d.id)
+    config_cls = _import(found.folder, d.config, d.id)
+    if not (isinstance(strategy_cls, type) and issubclass(strategy_cls, Paper2ProdStrategy)):
+        raise StrategyLoadError(f"{d.entry} must subclass paper2prod.strategy.Paper2ProdStrategy")
+    if not (isinstance(config_cls, type) and issubclass(config_cls, Paper2ProdConfig)):
+        raise StrategyLoadError(f"{d.config} must subclass paper2prod.strategy.Paper2ProdConfig")
+    return strategy_cls, config_cls
+
+
+def parse_params(pairs: list[str]) -> dict[str, Any]:
+    """``["lookback=30", "name=x"]`` -> ``{"lookback": 30, "name": "x"}`` (values read as YAML)."""
+    out: dict[str, Any] = {}
+    for pair in pairs:
+        key, sep, raw = pair.partition("=")
+        key = key.strip()
+        if not sep or not key.isidentifier():
+            raise StrategyLoadError(f"--param {pair!r}: write it as name=value")
+        try:
+            out[key] = yaml.safe_load(raw)
+        except yaml.YAMLError as exc:
+            raise StrategyLoadError(f"--param {pair!r}: {exc}") from exc
+    return out
+
+
+def code_hash(folder: Path) -> str:
+    """Hash of the strategy folder's Python and YAML files, so a run pins the exact code."""
+    digest = hashlib.sha256()
+    for path in sorted(folder.rglob("*")):
+        if (
+            path.is_file()
+            and path.suffix in {".py", ".yaml", ".yml"}
+            and "__pycache__" not in path.parts
+        ):
+            digest.update(path.relative_to(folder).as_posix().encode() + b"\0")
+            digest.update(path.read_bytes() + b"\0")
+    return f"sha256:{digest.hexdigest()[:16]}"
+
+
+@dataclass(frozen=True)
+class GitState:
+    commit: str | None
+    dirty: bool
+    diff_hash: str | None
+
+
+def git_state(path: Path) -> GitState:
+    """The commit of the git repo holding ``path``, and whether it has uncommitted changes."""
+
+    def git(*args: str) -> str | None:
+        try:
+            out = subprocess.run(
+                ["git", "-C", str(path), *args], capture_output=True, text=True, timeout=10
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return out.stdout if out.returncode == 0 else None
+
+    commit = git("rev-parse", "HEAD")
+    if commit is None:
+        return GitState(None, False, None)
+    diff = (git("diff", "HEAD") or "") + (git("status", "--porcelain") or "")
+    dirty = bool(diff.strip())
+    diff_hash = f"sha256:{hashlib.sha256(diff.encode()).hexdigest()[:16]}" if dirty else None
+    return GitState(commit.strip(), dirty, diff_hash)

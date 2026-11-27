@@ -1,0 +1,11 @@
+# Test strategy, not from any paper: buy shortly after the open, sell before flatten time.
+id: hold-session
+paper_id: testpaper2020
+demo: false
+entry: strategy:HoldSession
+config: strategy:HoldSessionConfig
+symbol: SPY
+params:
+  shares: 10
+  buy_after_minutes: 1
+  sell_after_minutes: 30

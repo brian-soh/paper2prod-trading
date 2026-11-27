@@ -38,3 +38,14 @@ research:
   library_path: library
   # Largest PDF the research app accepts, in MB.
   max_pdf_mb: 100
+  # Your own strategies, one folder each with a strategy.yaml. Gitignored; point it at a
+  # private repo to version them (each run then records that repo's commit too).
+  strategies_path: strategies
+  # SQLite file holding every backtest run. Run files go beside it, in runs/<run-id>/.
+  db_path: data/paper2prod.db
+
+backtest:
+  # The cash a backtest starts with, in USD, as a quoted string (e.g. "25000"). Required:
+  # backtests refuse to run until you set it. Use the amount you'll actually trade with, or
+  # per-order minimums will look smaller than they will be.
+  starting_cash: null

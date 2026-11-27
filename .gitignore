@@ -1,9 +1,10 @@
 # Local-only design docs, plan and UI mockups (never published)
 /docs/
 
-# Personal notes, account details, to-dos, and your paper library
+# Personal notes, account details, to-dos, your paper library and your own strategies
 /local/
 /library/
+/strategies/
 
 # Market data, papers and generated output (never committed)
 /data/

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from pathlib import Path
 from typing import Annotated
 
@@ -24,6 +25,10 @@ data_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(data_app, name="data")
+backtest_app = typer.Typer(
+    help="Backtests with IBKR costs, and the log of every run.", no_args_is_help=True
+)
+app.add_typer(backtest_app, name="backtest")
 
 
 def _version(value: bool) -> None:
@@ -242,9 +247,10 @@ def _print_manifest(path, manifest) -> None:
     typer.echo(f"Coverage  {cov[0]} -> {cov[1]}" if cov else "Coverage  empty")
     for e in manifest.entries:
         cost = "" if e.cost_usd is None else f"  {_money(e.cost_usd)}"
+        dropped = f"  ({e.dropped:,} dropped: no valid price)" if e.dropped else ""
         typer.echo(
             f"  {e.schema_:<9} {','.join(e.symbols):<6} {e.dataset:<14} "
-            f"{e.start} -> {e.end}  {e.records:>11,} records{cost}"
+            f"{e.start} -> {e.end}  {e.records:>11,} records{cost}{dropped}"
         )
     if not manifest.synthetic:
         typer.echo(
@@ -363,6 +369,168 @@ def data_fetch(
         typer.echo(f"ERROR  {exc}", err=True)
         raise typer.Exit(code=1) from exc
     _print_manifest(settings.data.catalog_path, manifest)
+
+
+# --- backtest ---------------------------------------------------------------------------------
+
+
+def _store(settings):
+    from paper2prod.backtest.runner import Paths
+    from paper2prod.backtest.runs import RunStore
+
+    return RunStore(Paths(Path.cwd().resolve(), settings).db)
+
+
+def _pct(value) -> str:
+    return "n/a" if value is None else f"{value * 100:+.2f}%"
+
+
+def _num(value, fmt="{:.2f}") -> str:
+    return "n/a" if value is None else fmt.format(value)
+
+
+def _print_run(run) -> None:
+    m = run.metrics or {}
+    kind = "SYNTHETIC" if run.synthetic else "real"
+    typer.echo(f"Run       {run.id}  ({run.status})")
+    typer.echo(f"Strategy  {run.strategy}" + (f"  paper {run.paper_id}" if run.paper_id else ""))
+    typer.echo(f"Data      {kind} · {run.start} -> {run.end} · snapshot {run.snapshot_id}")
+    plan = f" ({run.commission_plan})" if run.commission_plan else ""
+    typer.echo(f"Costs     {run.cost_level}{plan}" + ("  BARS ONLY" if run.bars_only else ""))
+    typer.echo(f"Params    {run.params}")
+    dirty = " + uncommitted changes" if run.git_dirty else ""
+    typer.echo(f"Code      {run.git_commit or 'no git'}{dirty} · strategy {run.code_hash}")
+    if run.error:
+        typer.echo(f"Error     {run.error}")
+    if m:
+        typer.echo(
+            f"Result    {_money(Decimal(m['starting_cash']))} -> "
+            f"{_money(Decimal(m['ending_equity']))}  ({_pct(m['total_return'])})"
+        )
+        typer.echo(
+            f"          Sharpe {_num(m['sharpe'])} · max drawdown {_pct(m['max_drawdown'])} · "
+            f"{m['trades']} trades · win rate {_pct(m['win_rate']).lstrip('+')} · "
+            f"avg trade {_num(m['avg_trade_bps'], '{:+.1f}')} bps"
+        )
+        pct = m["commission_pct_of_traded"]
+        typer.echo(
+            f"          commission {_money(Decimal(m['commission']))}"
+            + ("" if pct is None else f" ({pct * 100:.3f}% of traded value)")
+            + f" · sell fees {_money(Decimal(m['sell_fees']))}"
+            + f" · spread adj. {_money(Decimal(m['spread_adjustment']))}"
+        )
+    for w in run.warnings:
+        typer.echo(f"Warning   {w}")
+
+
+@backtest_app.command("run")
+def backtest_run(
+    strategy: Annotated[str, typer.Argument(help="Strategy ID, from its strategy.yaml.")],
+    data: Annotated[
+        str, typer.Option(help="real (Databento catalog) or synthetic (generated bars).")
+    ] = "real",
+    start: Annotated[str | None, typer.Option(help="First day (default: catalog start).")] = None,
+    end: Annotated[str | None, typer.Option(help="Last day (default: catalog end).")] = None,
+    costs: Annotated[str, typer.Option(help="Cost level: none, 1x or 2x.")] = "1x",
+    param: Annotated[
+        list[str] | None, typer.Option(help="Override a strategy param: name=value. Repeatable.")
+    ] = None,
+    bars_only: Annotated[
+        bool, typer.Option("--bars-only", help="Fill on bars when there are no quotes (flagged).")
+    ] = False,
+) -> None:
+    """Run a backtest and record it in the runs log (failed runs are recorded too)."""
+    from paper2prod.backtest.runner import BacktestError, RunRequest, run_backtest
+    from paper2prod.backtest.strategies import StrategyLoadError, parse_params
+    from paper2prod.research.store import PaperStore
+
+    settings = _settings_or_exit()
+    if data not in ("real", "synthetic"):
+        raise typer.BadParameter("use real or synthetic", param_hint="--data")
+    try:
+        params = parse_params(param or [])
+    except StrategyLoadError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--param") from exc
+    req = RunRequest(
+        strategy_id=strategy,
+        data=data,
+        start=_date(start, "--start") if start else None,
+        end=_date(end, "--end") if end else None,
+        costs=costs,
+        params=params,
+        bars_only=bars_only,
+    )
+    library = PaperStore(settings.research.library_path)
+    try:
+        result = run_backtest(
+            req, settings, library=library, progress=lambda m: typer.echo(m, err=True)
+        )
+    except BacktestError as exc:
+        typer.echo(f"ERROR  {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    _print_run(result.run)
+    if result.run.status != "ok":
+        raise typer.Exit(code=1)
+    typer.echo(f"Files     {result.folder}")
+
+
+@backtest_app.command("runs")
+def backtest_runs(
+    strategy: Annotated[str | None, typer.Option(help="Only this strategy.")] = None,
+    paper: Annotated[str | None, typer.Option(help="Only this paper's strategies.")] = None,
+    limit: Annotated[int, typer.Option(help="How many, newest first.")] = 30,
+) -> None:
+    """List recorded runs, newest first."""
+    settings = _settings_or_exit()
+    store = _store(settings)
+    runs = store.list(strategy=strategy, paper_id=paper, limit=limit)
+    if not runs:
+        typer.echo("No runs yet. Start one with: uv run p2p backtest run <strategy-id>")
+        return
+    total = store.count(strategy=strategy, paper_id=paper)
+    typer.echo(
+        f"{'RUN':<22} {'STRATEGY':<20} {'DATA':<9} {'COSTS':<5} {'STATUS':<7} "
+        f"{'RETURN':>8} {'SHARPE':>7} {'TRADES':>6}"
+    )
+    for r in runs:
+        m = r.metrics or {}
+        typer.echo(
+            f"{r.id:<22} {r.strategy[:20]:<20} {'SYNTH' if r.synthetic else 'real':<9} "
+            f"{r.cost_level:<5} {r.status:<7} {_pct(m.get('total_return')):>8} "
+            f"{_num(m.get('sharpe')):>7} {m.get('trades', ''):>6}"
+        )
+    if total > len(runs):
+        typer.echo(f"... {total - len(runs)} older runs not shown (--limit)")
+
+
+@backtest_app.command("show")
+def backtest_show(run_id: Annotated[str, typer.Argument(help="Run ID.")]) -> None:
+    """Show one run: what it ran on, and its results."""
+    settings = _settings_or_exit()
+    run = _store(settings).get(run_id)
+    if run is None:
+        typer.echo(f"ERROR  no run {run_id!r}", err=True)
+        raise typer.Exit(code=1)
+    _print_run(run)
+
+
+@backtest_app.command("strategies")
+def backtest_strategies() -> None:
+    """List the strategies found in research.strategies_path and examples/."""
+    from paper2prod.backtest.runner import Paths
+    from paper2prod.backtest.strategies import discover
+
+    settings = _settings_or_exit()
+    paths = Paths(Path.cwd().resolve(), settings)
+    found, problems = discover(paths.strategy_roots)
+    for f in found.values():
+        d = f.definition
+        flags = " (demo)" if d.demo else ""
+        typer.echo(f"{d.id:<24} paper {d.paper_id or '-':<16} {f.folder}{flags}")
+    if not found:
+        typer.echo(f"No strategies in {', '.join(str(r) for r in paths.strategy_roots)}")
+    for p in problems:
+        typer.echo(f"ERROR  {p}", err=True)
 
 
 if __name__ == "__main__":

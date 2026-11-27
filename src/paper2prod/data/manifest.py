@@ -42,6 +42,7 @@ class Entry(_Model):
     start: date
     end: date
     records: int
+    dropped: int = 0  # records skipped because the source gave no valid price
     cost_usd: Money | None = None
     raw_files: list[str] = Field(default_factory=list)
     loaded_at: datetime

@@ -350,6 +350,17 @@ class PaperStore:
             return paper
         return self._transition(paper, to, None)
 
+    def mark_backtested(self, paper_id: str, run_id: str) -> Paper | None:
+        """Set by the platform after a strategy's first completed run on real data.
+
+        Only moves papers still in a hand-set status; a rejected paper, or one already
+        Backtested or further along, is left alone. Returns the paper if it moved.
+        """
+        paper = self.get(paper_id)
+        if paper.status not in USER_STATUSES:
+            return None
+        return self._transition(paper, "backtested", f"first completed run on real data: {run_id}")
+
     def reject(self, paper_id: str, reason: str) -> Paper:
         paper = self.get(paper_id)
         reason = (reason or "").strip()

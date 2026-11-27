@@ -39,7 +39,7 @@
         <td class="{{ 'note-warn' if p.long_only == 'no' else '' }}">{% if p.long_only == 'unknown' %}<span class="unset">Not set</span>{% else %}{{ LONG_ONLY_LABELS[p.long_only] }}{% endif %}</td>
         <td>{% if p.universe %}{{ p.universe }}{% elif p.asset_class %}<span class="muted">{{ p.asset_class }}</span>{% else %}<span class="unset">—</span>{% endif %}</td>
         <td>{{ status_chip(p.status) }}</td>
-        <td class="faint">—</td>
+        <td>{% for sid in strategies.get(p.id, []) %}<a class="mono small" href="/runs?strategy={{ sid }}">{{ sid }}</a>{% if not loop.last %}<br>{% endif %}{% else %}<span class="faint">—</span>{% endfor %}</td>
       </tr>
     {% endfor %}
     </tbody>

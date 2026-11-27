@@ -82,7 +82,7 @@
   <div><dt>Paper sample</dt><dd class="mono">{{ paper.sample.display() or '—' }}</dd></div>
   <div><dt>Catalog overlap</dt><dd class="{{ 'note-good' if paper_overlap.tone == 'good' else 'note-warn' if paper_overlap.tone == 'warn' else 'faint' }}">{{ paper_overlap.label }}{% if coverage %} <span class="faint mono small">(catalog {{ coverage[0] }} → {{ coverage[1] }})</span>{% endif %}</dd></div>
   <div><dt>Post-publication window</dt><dd class="mono">{% if paper.published %}{{ paper.published }} → today{% else %}<span class="unset">needs a publication date</span>{% endif %}</dd></div>
-  <div><dt>Strategy</dt><dd class="faint">—</dd></div>
+  <div><dt>Strategy</dt><dd>{% for sid in paper_strategies %}<a class="mono" href="/runs?strategy={{ sid }}">{{ sid }}</a>{% if not loop.last %}, {% endif %}{% else %}<span class="faint">—</span>{% endfor %}</dd></div>
   <a class="edit" href="/papers/{{ paper.id }}/edit">Edit details</a>
 </dl>
 
@@ -96,7 +96,7 @@
     <div class="tabbar" role="tablist">
       <a role="tab" href="/papers/{{ paper.id }}?tab=spec" aria-selected="{{ 'true' if tab == 'spec' else 'false' }}">Spec</a>
       <a role="tab" href="/papers/{{ paper.id }}?tab=notes" aria-selected="{{ 'true' if tab == 'notes' else 'false' }}">Notes</a>
-      <span class="tab" role="tab" aria-disabled="true" title="Arrives with the backtest runner (M3)">Runs</span>
+      <a role="tab" href="/papers/{{ paper.id }}?tab=runs" aria-selected="{{ 'true' if tab == 'runs' else 'false' }}">Runs <span class="mono faint">{{ runs|length }}</span></a>
       <a role="tab" href="/papers/{{ paper.id }}?tab=history" aria-selected="{{ 'true' if tab == 'history' else 'false' }}">History <span class="mono faint">{{ paper.history|length }}</span></a>
       {% if tab == 'spec' %}<span class="status-note {{ 'note-good' if spec.filled_count == 5 else 'faint' }}">{{ spec.filled_count }} of 5 fields · <span class="mono">{{ spec_path }}</span></span>{% endif %}
     </div>
@@ -171,6 +171,18 @@
       <button class="btn btn-small" type="submit" title="Opens notes.md in your default app. Save here first if you've typed above.">Open in editor ↗</button>
       <span class="small faint">Save first: unsaved text in the box above isn't in the file yet.</span>
     </form>
+
+    {% elif tab == 'runs' %}
+    {% if runs %}
+    {% set show_strategy = paper_strategies|length != 1 %}
+    <div class="card">{% include "partials/runs_table.html" %}</div>
+    <p class="small faint">{{ runs|length }} run{{ '' if runs|length == 1 else 's' }}, newest first, failed ones included. Times in {{ tz_name }}.</p>
+    {% else %}
+    <div class="card empty">
+      <h2>No runs yet</h2>
+      <p>{% if paper_strategies %}Run <span class="mono">uv run p2p backtest run {{ paper_strategies[0] }}</span>.{% else %}No strategy points at this paper yet. Add a folder with a <span class="mono">strategy.yaml</span> whose <span class="mono">paper_id</span> is <span class="mono">{{ paper.id }}</span>.{% endif %}</p>
+    </div>
+    {% endif %}
 
     {% else %}
     <ul class="history">

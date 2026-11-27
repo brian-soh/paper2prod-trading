@@ -18,6 +18,7 @@ import yaml
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, field_validator
 
 __all__ = [
+    "BacktestSettings",
     "ConfigError",
     "CostsConfig",
     "ResearchSettings",
@@ -116,6 +117,28 @@ class ResearchSettings(_Strict):
     )
     seeds_path: Path = Field(default=Path("seeds"), description="Folder of seed paper lists.")
     max_pdf_mb: int = Field(default=100, ge=1, le=2000)
+    strategies_path: Path = Field(
+        default=Path("strategies"),
+        description="Your own strategies, one folder each. Gitignored; can be a private repo.",
+    )
+    db_path: Path = Field(
+        default=Path("data/paper2prod.db"),
+        description="SQLite file holding every backtest run.",
+    )
+
+
+class BacktestSettings(_Strict):
+    starting_cash: Money | None = Field(
+        default=None,
+        description="Cash a backtest starts with, in USD. Required before any backtest runs.",
+    )
+
+    @field_validator("starting_cash")
+    @classmethod
+    def _positive(cls, value: Decimal | None) -> Decimal | None:
+        if value is not None and value <= 0:
+            raise ValueError("starting_cash must be more than 0")
+        return value
 
 
 class Settings(_Strict):
@@ -128,6 +151,7 @@ class Settings(_Strict):
     ibkr: IbkrSettings = Field(default_factory=IbkrSettings)
     data: DataSettings = Field(default_factory=DataSettings)
     research: ResearchSettings = Field(default_factory=ResearchSettings)
+    backtest: BacktestSettings = Field(default_factory=BacktestSettings)
 
     @field_validator("display_timezone")
     @classmethod
@@ -157,7 +181,8 @@ class Settings(_Strict):
 
 
 # --- costs.yaml ----------------------------------------------------------------------------
-# Structure only for now. Values are filled in, and applied to backtests, in milestone M3.
+# Every value comes from your IBKR account's commission page; none are guessed in code.
+# A missing value only matters when a backtest needs it: costs.py says which one is missing.
 
 
 class FixedSchedule(_Strict):
@@ -167,14 +192,39 @@ class FixedSchedule(_Strict):
 
 
 class Tier(_Strict):
-    up_to_shares_per_month: int | None = Field(default=None, ge=1)
-    per_share: Money | None = None
+    up_to_shares_per_month: int | None = Field(
+        default=None, ge=1, description="Upper bound of this tier; null for the last tier."
+    )
+    per_share: Money
 
 
 class TieredSchedule(_Strict):
     tiers: list[Tier] = Field(default_factory=list)
     min_per_order: Money | None = None
     max_pct_of_trade: Rate | None = None
+    pass_through_per_share: Money | None = Field(
+        default=None,
+        description="Exchange and clearing fees per share, added on top (from your statements).",
+    )
+
+    @field_validator("tiers")
+    @classmethod
+    def _ordered(cls, tiers: list[Tier]) -> list[Tier]:
+        bounds = [t.up_to_shares_per_month for t in tiers]
+        if any(b is None for b in bounds[:-1]):
+            raise ValueError("only the last tier may have up_to_shares_per_month: null")
+        finite = [b for b in bounds if b is not None]
+        if finite != sorted(set(finite)):
+            raise ValueError("tiers must be in increasing up_to_shares_per_month order")
+        return tiers
+
+
+class SellFees(_Strict):
+    """Regulatory fees on sales, passed through by IBKR. Leave null to leave them out."""
+
+    sec_fee_rate: Rate | None = Field(default=None, description="Fraction of sale value.")
+    finra_taf_per_share: Money | None = None
+    finra_taf_max_per_trade: Money | None = None
 
 
 class CostsConfig(_Strict):
@@ -182,6 +232,7 @@ class CostsConfig(_Strict):
     currency: str = "USD"
     fixed: FixedSchedule = Field(default_factory=FixedSchedule)
     tiered: TieredSchedule = Field(default_factory=TieredSchedule)
+    sell_fees: SellFees = Field(default_factory=SellFees)
 
 
 # --- loading -------------------------------------------------------------------------------

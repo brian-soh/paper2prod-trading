@@ -25,6 +25,7 @@ from paper2prod.data.manifest import Entry, Manifest, load_manifest, save_manife
 
 API_KEY_ENV = "DATABENTO_API_KEY"
 CENT = Decimal("0.01")
+UNDEF_RAW = 2**62  # far above any real price at any precision
 
 
 class DataError(Exception):
@@ -176,11 +177,41 @@ def venue_for(dataset: str) -> str:
     return dataset.split(".", 1)[0]
 
 
+def _undefined(price) -> bool:
+    # Databento marks a missing price with a sentinel; Nautilus loads it as precision 0 with
+    # an out-of-range raw value, and refuses to write it to the catalog.
+    return price.precision == 0 and price.raw >= UNDEF_RAW
+
+
+def drop_undefined(data: list) -> tuple[list, int]:
+    """Drop bars and quotes that carry an undefined price. Returns (kept, dropped count)."""
+    kept = []
+    for item in data:
+        prices = (
+            (item.open, item.high, item.low, item.close)
+            if hasattr(item, "open")
+            else (item.bid_price, item.ask_price)
+            if hasattr(item, "bid_price")
+            else ()
+        )
+        if not any(_undefined(p) for p in prices):
+            kept.append(item)
+    return kept, len(data) - len(kept)
+
+
 def load(req: Request, plans: list[FilePlan], catalog_path: Path, loader=None) -> Manifest:
     """Load downloaded files into the catalog and record them in its manifest."""
     from paper2prod.data.catalog import instrument_id, make_equity, open_catalog
 
-    manifest = load_manifest(catalog_path) or Manifest(synthetic=False)
+    existing = load_manifest(catalog_path)
+    if existing is None and any(
+        (Path(catalog_path) / "data" / kind).exists() for kind in ("bar", "quote_tick")
+    ):
+        raise DataError(
+            f"{catalog_path} holds bars or quotes but no manifest (an earlier load stopped "
+            "partway); delete the catalog folder and load again from data/raw (free)"
+        )
+    manifest = existing or Manifest(synthetic=False)
     if manifest.synthetic:
         raise DataError(f"{catalog_path} is a synthetic catalog; real data can't be mixed into it")
     for p in plans:
@@ -196,15 +227,22 @@ def load(req: Request, plans: list[FilePlan], catalog_path: Path, loader=None) -
 
         loader = DatabentoDataLoader()
     venue = venue_for(req.dataset)
+    # Read and clean every file before writing anything, so a bad file can't leave a
+    # half-loaded catalog with no manifest.
+    loaded = []
+    for p in plans:
+        data = loader.from_dbn_file(
+            path=p.path, instrument_id=instrument_id(p.symbol, venue), price_precision=2
+        )
+        kept, dropped = drop_undefined(data)
+        loaded.append((p, kept, dropped))
+
     catalog = open_catalog(catalog_path)
     catalog.write_data([make_equity(s, venue) for s in req.symbols])
 
     now = datetime.now(UTC).replace(microsecond=0)
     entries = list(manifest.entries)
-    for p in plans:
-        data = loader.from_dbn_file(
-            path=p.path, instrument_id=instrument_id(p.symbol, venue), price_precision=2
-        )
+    for p, data, dropped in loaded:
         if data:
             catalog.write_data(data)
         entries.append(
@@ -216,6 +254,7 @@ def load(req: Request, plans: list[FilePlan], catalog_path: Path, loader=None) -
                 start=req.start,
                 end=req.end,
                 records=len(data),
+                dropped=dropped,
                 cost_usd=p.cost,
                 raw_files=[p.path.as_posix()],
                 loaded_at=now,
