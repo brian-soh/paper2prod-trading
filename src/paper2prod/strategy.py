@@ -78,6 +78,9 @@ class TradingContext:
     # (shares, price, is_sell, half_spread) -> commission, fees and spread charge
     estimate_fees: Callable[[int, Decimal, bool, Decimal], Decimal]
     slippage_ticks: int = 0
+    # Research-only: the paper's own version, shorts allowed, for the Replication test.
+    # Never tradable; the runner gives it a margin account and a ledger with no settlement.
+    paper_mode: bool = False
     fill_costs: dict | None = None  # client order id -> FillCost of its latest fill
     blocked: Counter = field(default_factory=Counter)
     fills: list[dict] = field(default_factory=list)
@@ -168,6 +171,9 @@ class Paper2ProdStrategy(Strategy):
         if qty > 0:
             self.p2p.forced_flattens += 1
             self._submit(OrderSide.SELL, qty, None, tag="forced_flatten")
+        elif qty < 0:  # only in paper mode
+            self.p2p.forced_flattens += 1
+            self._submit(OrderSide.BUY, -qty, None, tag="forced_flatten")
 
     def _on_close(self, event) -> None:
         session = self._session_of(event)
@@ -335,19 +341,26 @@ class Paper2ProdStrategy(Strategy):
         now = self.clock.utc_now()
         if window is None or not (window[0] <= now <= window[2]):
             return self._block("sell outside hours")
-        if shares > self.position - self._working_sells():
+        if not self.p2p.paper_mode and shares > self.position - self._working_sells():
             return self._block("long only")
         self._submit(OrderSide.SELL, shares, limit, tag="strategy")
         return True
 
+    @property
+    def paper_mode(self) -> bool:
+        """True in a research-only run of the paper's own version (shorts allowed)."""
+        return bool(self.p2p and self.p2p.paper_mode)
+
     def flatten(self) -> None:
-        """Cancel working orders and sell the whole position at market."""
+        """Cancel working orders and close the whole position at market."""
         self.cancel_all_orders(self.instrument_id)
         self._reserved.clear()
         self._selling.clear()  # every working order is being cancelled
         qty = self.position
         if qty > 0:
             self.sell(qty)
+        elif qty < 0:  # only in paper mode
+            self.buy(-qty)
 
     def _submit(self, side: OrderSide, shares: int, limit: Decimal | None, *, tag: str):
         qty = Quantity.from_int(shares)

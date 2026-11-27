@@ -11,6 +11,10 @@ Folders are searched in ``research.strategies_path`` (your own, gitignored) and 
     symbol: SPY
     params:                     # defaults; override per run with --param name=value
       lookback: 30
+    search:                     # optional: values the Gate 1 fit tries (every one counts)
+      lookback: [20, 30, 60]
+    paper_version:              # optional: the paper's own rules, for the Replication test
+      params: {long_only: false}  # research only (shorts allowed); never tradable
 """
 
 from __future__ import annotations
@@ -25,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 STRATEGY_FILE = "strategy.yaml"
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
@@ -34,6 +38,18 @@ ENTRY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*:[A-Za-z_][A-Za-z0-9_]*$")
 
 class StrategyLoadError(Exception):
     pass
+
+
+MAX_SEARCH_VARIANTS = 50
+
+
+class PaperVersion(BaseModel):
+    """The paper's own version: param overrides run in research-only paper mode."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    params: dict[str, Any] = Field(default_factory=dict)
+    note: str = ""
 
 
 class StrategyDef(BaseModel):
@@ -47,6 +63,37 @@ class StrategyDef(BaseModel):
     symbol: str = "SPY"
     params: dict[str, Any] = Field(default_factory=dict)
     description: str = ""
+    # The fit's search grid: param -> values to try. Every combination is a variant that the
+    # deflated Sharpe counts, so keep it small.
+    search: dict[str, list[Any]] = Field(default_factory=dict)
+    paper_version: PaperVersion | None = None
+
+    @model_validator(mode="after")
+    def _check_search(self) -> StrategyDef:
+        for name, values in self.search.items():
+            if name not in self.params:
+                raise ValueError(f"search.{name}: add {name} to params with its default first")
+            if not values:
+                raise ValueError(f"search.{name}: list at least one value")
+            if len(set(map(repr, values))) != len(values):
+                raise ValueError(f"search.{name}: values repeat")
+        n = 1
+        for values in self.search.values():
+            n *= len(values)
+        if n > MAX_SEARCH_VARIANTS:
+            raise ValueError(
+                f"search: {n} combinations; keep it to {MAX_SEARCH_VARIANTS} or fewer "
+                "(each one is a variant the deflated Sharpe counts, and costs a run per shuffle)"
+            )
+        return self
+
+    def variants(self) -> list[dict[str, Any]]:
+        """Every param set the fit tries: the defaults with each search combination."""
+        from itertools import product
+
+        names = list(self.search)
+        combos = product(*(self.search[n] for n in names)) if names else [()]
+        return [{**self.params, **dict(zip(names, combo, strict=True))} for combo in combos]
 
 
 @dataclass(frozen=True)

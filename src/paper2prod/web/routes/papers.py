@@ -17,7 +17,7 @@ from starlette.datastructures import FormData, UploadFile
 from paper2prod.backtest.strategies import ID_RE
 from paper2prod.research.overlap import Overlap, overlap
 from paper2prod.research.seeds import import_entries, load_seeds
-from paper2prod.research.spec import FIELD_DEFS, Citation, Spec, SpecField
+from paper2prod.research.spec import FIELD_DEFS, Citation, Replication, Spec, SpecField
 from paper2prod.research.store import (
     PDF_FILE,
     SPEC_FILE,
@@ -370,6 +370,33 @@ async def change_status(request: Request, paper_id: str) -> Response:
     return _redirect(f"/papers/{paper_id}", done=done)
 
 
+def _citations_from_form(form: FormData, key: str, label: str) -> list[Citation]:
+    citations = []
+    pages, quotes = form.getlist(f"{key}-page"), form.getlist(f"{key}-quote")
+    for page, quote in zip(pages, quotes, strict=False):
+        page = page.strip() if isinstance(page, str) else ""
+        quote = quote.strip() if isinstance(quote, str) else ""
+        if not page and not quote:
+            continue
+        if not page.isdigit():
+            raise LibraryError(f"{label}: each citation needs a page number")
+        citations.append(Citation(page=int(page), quote=quote))
+    return citations
+
+
+def _replication_from_form(form: FormData) -> Replication:
+    raw = _form_str(form, "replication-sharpe").strip()
+    try:
+        sharpe = float(raw) if raw else None
+    except ValueError as exc:
+        raise LibraryError("Replication target: the Sharpe ratio must be a number") from exc
+    return Replication(
+        sharpe=sharpe,
+        citations=_citations_from_form(form, "replication", "Replication target"),
+        explanation=_form_str(form, "replication-explanation").replace("\r\n", "\n").strip(),
+    )
+
+
 @router.post("/papers/{paper_id}/spec", response_model=None)
 async def save_spec(request: Request, paper_id: str) -> Response:
     _get_paper(request, paper_id)
@@ -377,25 +404,18 @@ async def save_spec(request: Request, paper_id: str) -> Response:
     try:
         fields: dict[str, SpecField] = {}
         for fd in FIELD_DEFS:
-            pages = form.getlist(f"{fd.key}-page")
-            quotes = form.getlist(f"{fd.key}-quote")
-            citations = []
-            for page, quote in zip(pages, quotes, strict=False):
-                page = page.strip() if isinstance(page, str) else ""
-                quote = quote.strip() if isinstance(quote, str) else ""
-                if not page and not quote:
-                    continue
-                if not page.isdigit():
-                    raise LibraryError(f"{fd.label}: each citation needs a page number")
-                citations.append(Citation(page=int(page), quote=quote))
+            citations = _citations_from_form(form, fd.key, fd.label)
             fields[fd.key] = SpecField(
                 value=_form_str(form, f"{fd.key}-value").replace("\r\n", "\n").strip(),
                 deviation=_form_str(form, f"{fd.key}-deviation").replace("\r\n", "\n").strip(),
                 citations=citations,
             )
+        replication = _replication_from_form(form)
         store = _store(request)
         current = store.get_spec(paper_id)
-        store.save_spec(Spec(paper_id=paper_id, demo=current.demo, fields=fields))
+        store.save_spec(
+            Spec(paper_id=paper_id, demo=current.demo, fields=fields, replication=replication)
+        )
     except (ValidationError, LibraryError) as exc:
         return _paper_error(request, paper_id, exc)
     return _redirect(f"/papers/{paper_id}", done="spec")

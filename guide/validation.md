@@ -1,0 +1,74 @@
+# Gate 1 validation
+
+`p2p validate` runs the eight tests that separate a real edge from luck and overfitting. Their
+pass rules live in [`config/gates.yaml`](../config/gates.yaml), which has a version number;
+every validation records the version it used. Only you pass a gate: the tests inform that
+decision, and nothing here promotes a strategy.
+
+```bash
+uv run p2p validate run gao2018-long                    # real data, 1,000 shuffles
+uv run p2p validate run gao2018-long --quick            # 100 shuffles, for iterating
+uv run p2p validate run gao2018-demo --data synthetic   # the demo, on synthetic data
+uv run p2p validate list
+uv run p2p validate show <validation-id>
+uv run p2p validate run --resume <validation-id>        # carry on after an interruption
+```
+
+A validation on synthetic data, of a demo strategy, or with `--quick` is scored like any other
+but can never count toward Gate 1.
+
+## What it runs
+
+1. **The fit.** Every combination in the strategy's `search` grid (or just its defaults) runs
+   over the whole period at 1x costs. These are ordinary backtests, logged in the runs log. The
+   variant with the best Sharpe after costs is the chosen one.
+2. **The chosen variant again** at no costs and at 2x costs, and **the paper's own version**
+   (`paper_version` in `strategy.yaml`) over the paper's sample period. Also logged.
+3. **The shuffles.** The prices are shuffled N times and the fit and walk-forward are repeated
+   on each, across your CPU cores. Shuffled runs are not logged as runs: they're not variants
+   you tried.
+
+On 10 cores, 100 shuffles of 3 years of 1-minute data take about 2 minutes per variant, so a
+full 1,000-shuffle validation of 8 years takes the better part of an hour per variant. Keep the
+`search` grid small: every combination multiplies the time, and the deflated Sharpe counts it.
+
+## The tests
+
+| Test | How | Pass rule (gates.yaml v0.4, proposed) |
+| --- | --- | --- |
+| Replication | The paper's own version, in research-only *paper mode* (shorts allowed), over the part of the paper's sample period the data covers, compared with the spec's **Replication target** | Sharpe within 25% of the paper's; a gap with an explanation in the spec is Partial |
+| In-sample permutation | The fit's best Sharpe on the real prices against the fit's best on each shuffle | p < 0.05 |
+| Walk-forward | Rolling windows of 24 months of training and 6 of testing, every 6 months: the variant best over each training window is traded over the next test window | Positive after costs overall, and in more than half the windows |
+| Walk-forward permutation | The walk-forward's out-of-sample Sharpe against the same on each shuffle | p < 0.05 |
+| Post-publication | The chosen variant after the paper's publication date (`published` in paper.yaml; a year means after that year) | Positive after costs |
+| Cost stress | The chosen variant at 2x commission and spread, with one tick of slippage | Positive after costs |
+| Deflated Sharpe | Bailey and López de Prado (2014): the chance the Sharpe beats the best of N noise variants, allowing for skew and fat tails. N is every distinct param set ever run for the strategy | Above 0.95 |
+| Trade reshuffle | The sessions it traded, reordered 1,000 times: the spread of the max drawdown | Info only: its 95th percentile becomes the auto-pause line |
+
+A p-value is `(1 + shuffles at least as good) / (N + 1)`, so 1,000 shuffles can show 0.001 at
+best and 100 can show 0.01.
+
+### How prices are shuffled
+
+Within each session the 1-minute bars are reordered, each carrying its shape (high, low and
+close relative to its open), its volume and its quote (spread and sizes). The overnight gaps
+are reordered across sessions. Timestamps stay put, so session times and flatten times are
+unchanged. Each session's moves are preserved; any link between time of day (or yesterday) and
+returns is broken. A real edge should beat almost every shuffle.
+
+### Paper mode
+
+The paper's own version often shorts, and the trading account can't. Paper mode is a
+research-only simulation for the Replication test: a margin account with no settlement, where
+`sell` can open a short and the platform's flatten closes it. It is never tradable, never moves
+a paper's status, and every run in it is marked PAPER MODE. A strategy opts in by naming its
+`paper_version` params in `strategy.yaml` and checking `self.paper_mode` before it shorts (see
+[examples/gao2018-demo](../examples/gao2018-demo/strategy.py)).
+
+## Where results go
+
+- The validation's row, with every test's result, in the runs log (`research.db_path`).
+- `data/validations/<id>/`: `result.json`, `real.json` (the real-data results), `perms.jsonl`
+  (one line per shuffle, written as each finishes, which is what `--resume` reads) and
+  `returns.parquet` (the chosen variant's daily returns). The Gate 1 report (M6) is built from
+  these.

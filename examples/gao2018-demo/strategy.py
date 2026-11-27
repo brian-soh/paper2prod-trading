@@ -20,6 +20,9 @@ class GaoDemoConfig(Paper2ProdConfig, frozen=True):
     signal_minutes: int = 30
     entry_minutes_before_close: int = 30
     threshold: float = 0.0
+    # The paper's own version also sells short when the signal is negative. That runs only in
+    # research-only paper mode, for the Replication test; the tradable demo stays long only.
+    long_only: bool = True
 
 
 class GaoDemo(Paper2ProdStrategy):
@@ -46,21 +49,23 @@ class GaoDemo(Paper2ProdStrategy):
             self.signal = close / self.prev_close - 1
             self.record("first_half_hour_ret", self.signal)
 
-        # 2. Entry: at close - entry_minutes_before_close, if the signal is positive.
+        # 2. Entry: at close - entry_minutes_before_close, in the signal's direction.
         entry_at = self.session_close - timedelta(minutes=cfg.entry_minutes_before_close)
-        if (
-            not self.entered
-            and self.signal is not None
-            and now >= entry_at
-            and self.signal > cfg.threshold
-            and self.position == 0
-        ):
+        if not self.entered and self.signal is not None and now >= entry_at and self.position == 0:
             self.entered = True
-            shares = self.affordable_shares()
-            if shares:
-                self.buy(shares)
+            if self.signal > cfg.threshold:
+                shares = self.affordable_shares()
+                if shares:
+                    self.buy(shares)
+            elif self.signal < -cfg.threshold and not cfg.long_only and self.paper_mode:
+                shares = self.affordable_shares()  # short about as much as it would buy
+                if shares:
+                    self.sell(shares)
 
         # 3. Exit: the bar before flatten time, so the platform never has to flatten for us.
-        if not self.exited and self.position > 0 and now >= self.flatten_at - timedelta(minutes=1):
+        if not self.exited and self.position != 0 and now >= self.flatten_at - timedelta(minutes=1):
             self.exited = True
-            self.sell(self.position)
+            if self.position > 0:
+                self.sell(self.position)
+            else:
+                self.buy(-self.position)

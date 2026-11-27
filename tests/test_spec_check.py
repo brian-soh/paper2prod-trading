@@ -7,13 +7,14 @@ import yaml
 from typer.testing import CliRunner
 
 from paper2prod.cli import app
-from paper2prod.research.spec import FIELD_KEYS, Citation, Spec, SpecField
+from paper2prod.research.spec import FIELD_KEYS, Citation, Replication, Spec, SpecField
 from paper2prod.research.store import LibraryError, PaperMeta, PaperStore
 from paper2prod.research.validate import check_paper, check_spec, normalize
 
 from .pdfgen import make_pdf
 
 ROOT = Path(__file__).resolve().parents[1]
+SHARPE_QUOTE = "The timing strategy earns an annualized Sharpe ratio of 1.25 over the sample."
 PAGES = [
     ["A test document for the spec check.", "It is not a real paper."],
     [
@@ -22,7 +23,11 @@ PAGES = [
         "Positions are closed at the end of every trading day without exc-",
         "eption, so nothing is held overnight.",
     ],
-    ["Trading costs are one basis point per side in our tests.", "The sample is 1993 to 2013."],
+    [
+        "Trading costs are one basis point per side in our tests.",
+        "The sample is 1993 to 2013.",
+        "The timing strategy earns an annualized Sharpe ratio of 1.25 over the sample.",
+    ],
 ]
 QUOTES = {
     "universe_data": (2, "We use one minute bars of the index fund over the whole sample."),
@@ -42,7 +47,16 @@ def full_spec(paper_id: str, **overrides) -> Spec:
     for key in FIELD_KEYS:
         page, quote = overrides.get(key, QUOTES[key])
         fields[key] = SpecField(value=f"Our {key}", citations=[Citation(page=page, quote=quote)])
-    return Spec(paper_id=paper_id, fields=fields)
+    replication = Replication(
+        sharpe=1.25,
+        citations=[
+            Citation(
+                page=3,
+                quote=SHARPE_QUOTE,
+            )
+        ],
+    )
+    return Spec(paper_id=paper_id, fields=fields, replication=replication)
 
 
 @pytest.fixture
@@ -157,7 +171,7 @@ def test_demo_specs_only_warn_about_citations_and_the_pdf():
     )
     assert spec.demo and spec.filled_count == 5
     check = check_spec(spec)
-    assert check.ok and len(check.warnings) == 5
+    assert check.ok and len(check.warnings) == 6  # 5 citations, and no replication target
 
 
 # --- what it gates ---------------------------------------------------------------------------
@@ -185,4 +199,29 @@ def test_cli_spec_check(store, tmp_path, monkeypatch):
     demo = runner.invoke(
         app, ["spec", "check", "--file", str(ROOT / "examples/gao2018-demo/spec.yaml")]
     )
-    assert demo.exit_code == 0 and "No errors, 5 warnings" in demo.output
+    assert demo.exit_code == 0 and "No errors, 6 warnings" in demo.output
+
+
+def test_replication_target_needs_a_citation_that_checks_out(store):
+    pid = add_paper(store)
+    spec = full_spec(pid)
+    spec.replication = Replication(sharpe=1.25)
+    store.save_spec(spec)
+    assert errors(check_paper(store, pid)) == [
+        "replication: the paper's Sharpe has no citation: add its page and sentence"
+    ]
+    spec.replication = Replication(
+        sharpe=1.25,
+        citations=[
+            Citation(
+                page=2,
+                quote=SHARPE_QUOTE,
+            )
+        ],
+    )
+    store.save_spec(spec)
+    assert "it is on page 3" in errors(check_paper(store, pid))[0]
+    spec.replication = Replication()
+    store.save_spec(spec)
+    check = check_paper(store, pid)
+    assert check.ok and any(i.field == "replication" for i in check.warnings)

@@ -13,12 +13,16 @@ uv run p2p backtest run gao2018-demo --data synthetic
 uv run p2p data synth --effect 0                          # no effect planted
 uv run p2p backtest run gao2018-demo --data synthetic
 uv run p2p spec check --file examples/gao2018-demo/spec.yaml
+uv run p2p validate run gao2018-demo --data synthetic --quick   # the eight Gate 1 tests
 ```
 
 With the effect planted, the demo should make money. With none, it has no edge, yet a single
 run can still look good or bad by luck: on our checks, six seeds of a year each ranged from
-about -7% to +8%. Telling the two apart is the job of the Gate 1 tests (M5), not of one
-backtest.
+about -7% to +8%. Telling the two apart is the job of the Gate 1 tests, not of one
+backtest: with the effect planted the permutation tests pass; with none they don't.
+
+`strategy.yaml` names a `paper_version` (`long_only: false`): the Replication test runs it in
+research-only paper mode, where it also shorts after a negative first half hour.
 
 Open the runs in the research app (`uv run p2p app`, then **Runs**) to see each buy and sell,
 and the `first_half_hour_ret` signal, on the chart.

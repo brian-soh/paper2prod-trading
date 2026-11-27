@@ -235,6 +235,69 @@ class CostsConfig(_Strict):
     sell_fees: SellFees = Field(default_factory=SellFees)
 
 
+# --- gates.yaml ------------------------------------------------------------------------------
+
+
+class _Gate(_Strict):
+    pass
+
+
+class ReplicationRule(_Gate):
+    sharpe_band: float = Field(gt=0, le=1)
+
+
+class PermutationRule(_Gate):
+    n_permutations: int = Field(ge=10, le=100_000)
+    quick_permutations: int = Field(ge=5, le=100_000)
+    p_max: float = Field(gt=0, lt=1)
+
+
+class WalkForwardRule(_Gate):
+    train_months: int = Field(ge=1, le=240)
+    test_months: int = Field(ge=1, le=120)
+    step_months: int = Field(ge=1, le=120)
+    min_positive_share: float = Field(ge=0, le=1)
+
+
+class ReturnRule(_Gate):
+    min_total_return: float = 0.0
+
+
+class CostStressRule(ReturnRule):
+    level: Literal["2x"] = "2x"
+
+
+class DeflatedSharpeRule(_Gate):
+    min: float = Field(gt=0, lt=1)
+
+
+class ReshuffleRule(_Gate):
+    n_reshuffles: int = Field(ge=10, le=1_000_000)
+    band: tuple[float, float]
+    auto_pause_percentile: float = Field(gt=0, lt=100)
+
+
+class Gate1Rules(_Gate):
+    replication: ReplicationRule
+    permutation: PermutationRule
+    walk_forward: WalkForwardRule
+    post_publication: ReturnRule
+    cost_stress: CostStressRule
+    deflated_sharpe: DeflatedSharpeRule
+    trade_reshuffle: ReshuffleRule
+
+
+class GatesConfig(BaseModel):
+    """config/gates.yaml. Gate 2 and 3 are kept as written until phase 2 reads them."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: str = Field(min_length=1)
+    gate1: Gate1Rules
+    gate2: dict[str, Any] = Field(default_factory=dict)
+    gate3: dict[str, Any] = Field(default_factory=dict)
+
+
 # --- loading -------------------------------------------------------------------------------
 
 
@@ -267,6 +330,11 @@ def _validate[T: BaseModel](model: type[T], data: dict[str, Any], path: Path) ->
 def load_settings(path: Path | None = None) -> Settings:
     path = path or config_dir() / "settings.yaml"
     return _validate(Settings, _read_yaml(path, "settings.example.yaml"), path)
+
+
+def load_gates(path: Path | None = None) -> GatesConfig:
+    path = path or config_dir() / "gates.yaml"
+    return _validate(GatesConfig, _read_yaml(path, "gates.yaml"), path)
 
 
 def load_costs(path: Path | None = None) -> CostsConfig:

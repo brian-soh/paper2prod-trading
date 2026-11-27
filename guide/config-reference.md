@@ -10,6 +10,9 @@ uv run p2p config check
 
 `P2P_CONFIG_DIR` points the commands at a different config folder.
 
+`config/gates.yaml` is the exception: it ships with the repo, holding the proposed gate rules
+(see [gates.yaml](#gatesyaml) below).
+
 ## settings.yaml
 
 | Key | Default | Meaning |
@@ -71,3 +74,25 @@ Check both formulas against your own IBKR page before relying on a result.
 | `2x` | doubled | twice the spread, plus one tick of slippage |
 
 Limit orders fill only when the quote crosses them, at the limit, and pay no spread.
+
+## gates.yaml
+
+The pass rules for Gates 1, 2 and 3, versioned. It ships as **v0.4, proposed values**: edit it
+to set your own, and change `version` when you do, because every validation records the
+version it was scored with. `uv run p2p config check` validates it.
+
+| Key | Default | Used by |
+|---|---|---|
+| `gate1.replication.sharpe_band` | `0.25` | Replication: pass within this fraction of the paper's Sharpe |
+| `gate1.permutation.n_permutations` | `1000` | Shuffles for a validation that can count toward Gate 1 |
+| `gate1.permutation.quick_permutations` | `100` | Shuffles with `--quick` (never counts) |
+| `gate1.permutation.p_max` | `0.05` | Both permutation tests pass when p is below this |
+| `gate1.walk_forward.train_months` / `test_months` / `step_months` | `24` / `6` / `6` | Walk-forward windows, on calendar months |
+| `gate1.walk_forward.min_positive_share` | `0.5` | Pass needs more than this share of windows positive |
+| `gate1.post_publication.min_total_return` | `0.0` | Post-publication |
+| `gate1.cost_stress.min_total_return` | `0.0` | Cost stress (at `2x`) |
+| `gate1.deflated_sharpe.min` | `0.95` | Deflated Sharpe |
+| `gate1.trade_reshuffle.n_reshuffles` / `band` / `auto_pause_percentile` | `1000` / `[5, 95]` / `95` | Drawdown band and the auto-pause line |
+
+`gate2` and `gate3` hold the paper-trading and live rules from the plan; they're read from
+phase 2. See [validation.md](validation.md) for what each test does.

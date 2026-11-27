@@ -90,6 +90,17 @@ Warnings (shown, never blocking): a quote under five words, and a paper with no 
 
 Setting a paper to **Spec written**, and **Create strategy file from template**, both need a spec with no errors. The template (`uv run p2p strategy new <paper-id> --symbol SPY`) writes `strategies/<id>/strategy.py` and `strategy.yaml`: the spec copied in as comments and an empty strategy class for you to write. It never writes trading logic and never overwrites a folder.
 
+**Replication target.** Below the five fields, the spec holds the number the Replication test compares against: the paper's annualised Sharpe ratio over its sample period (the `sample` in paper.yaml), with its citation like any field, plus an optional explanation of why our result may differ (data, period, costs). With an explanation, a gap scores Partial instead of Fail. Without a target the spec still passes the check (with a warning), and Replication is Partial.
+
+```yaml
+replication:
+  sharpe: 1.25
+  citations:
+    - page: 12
+      quote: The exact sentence that states it.
+  explanation: ""
+```
+
 A spec with `demo: true` (like `examples/gao2018-demo/spec.yaml`) is an example: missing citations and a missing PDF are only warnings.
 
 ## Seed lists

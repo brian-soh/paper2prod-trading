@@ -1,0 +1,45 @@
+# Gate pass rules. Shipped with the repo as PROPOSED values (plan v0.4, Nov 27, 2026).
+# Every validation and report prints the version it used: change `version` when you change a rule.
+# Only you pass a gate: these rules inform the decision, they never promote anything.
+version: "0.4"
+
+gate1:
+  # Replication: the paper's own version over the paper's sample period (where the data covers it).
+  replication:
+    sharpe_band: 0.25            # pass when our Sharpe is within 25% of the paper's
+  # In-sample and walk-forward permutation tests.
+  permutation:
+    n_permutations: 1000         # shuffles for a validation that counts toward Gate 1
+    quick_permutations: 100      # --quick: for iterating; never counts toward a gate
+    p_max: 0.05                  # pass when p < this
+  walk_forward:
+    train_months: 24
+    test_months: 6
+    step_months: 6
+    min_positive_share: 0.5      # pass when positive overall AND in more than this share of windows
+  post_publication:
+    min_total_return: 0.0        # pass when the post-publication total return after costs is above this
+  cost_stress:
+    level: 2x                    # 2x spread and commission, plus one tick of slippage
+    min_total_return: 0.0
+  deflated_sharpe:
+    min: 0.95
+  trade_reshuffle:
+    n_reshuffles: 1000
+    band: [5, 95]                # percentiles of max drawdown shown as the band
+    auto_pause_percentile: 95    # sets the auto-pause line used in paper and live trading
+
+# Gate 2 (paper -> small live) and Gate 3 (small live -> scale up): used from phase 2.
+gate2:
+  min_sessions: 20
+  min_signals: 15
+  signal_match: {precision: 0.90, recall: 0.90, tolerance_bars: 1}
+  max_sessions_lost_to_checks: 2
+gate3:
+  min_sessions: 20
+  min_round_trips: 30
+  slippage: {mean_max_x_cost: 1.5, ci95_upper_max_x_cost: 2.0}
+  commissions_max_over_model: 0.10
+  missed_fills_max: 0.10
+  signal_match: {precision: 0.90, recall: 0.90, tolerance_bars: 1}
+  scale_up: {max_size_multiple: 2, every_sessions: 20}

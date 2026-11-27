@@ -11,7 +11,7 @@ from paper2prod.research.template import (
     render_strategy,
 )
 
-from .test_spec_check import add_paper, full_spec
+from .test_spec_check import SHARPE_QUOTE, add_paper, full_spec
 from .test_web_research import make_client
 
 
@@ -158,3 +158,40 @@ def test_status_spec_written_is_refused_from_the_page_until_the_check_passes(cli
         headers={"origin": "http://testserver"},
     )
     assert resp.status_code == 422 and "the spec check found 5 errors" in resp.text
+
+
+def test_spec_form_saves_the_replication_target(client):
+    store = client.app.state.store
+    pid = add_paper(store)
+    form = {
+        f"{k}-value": "x"
+        for k in (
+            "universe_data",
+            "signal_entry_exit",
+            "holding_flatten",
+            "costs",
+            "sample_results",
+        )
+    }
+    form |= {
+        "replication-sharpe": "1.25",
+        "replication-page": "3",
+        "replication-quote": SHARPE_QUOTE,
+        "replication-explanation": "Our data starts later.",
+    }
+    resp = client.post(f"/papers/{pid}/spec", data=form, headers={"origin": "http://testserver"})
+    assert resp.status_code == 303, resp.text
+    rep = store.get_spec(pid).replication
+    assert (
+        rep.sharpe == 1.25
+        and rep.citations[0].page == 3
+        and rep.explanation == "Our data starts later."
+    )
+    page = client.get(f"/papers/{pid}").text
+    assert "Replication target" in page and 'value="1.25"' in page
+    bad = client.post(
+        f"/papers/{pid}/spec",
+        data=form | {"replication-sharpe": "high"},
+        headers={"origin": "http://testserver"},
+    )
+    assert bad.status_code == 422 and "must be a number" in bad.text

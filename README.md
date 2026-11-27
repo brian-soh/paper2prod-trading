@@ -64,7 +64,8 @@ and configured: your timezone, currency, account and limits all live in config.
 | M3 Cost model + backtest runner | ✅ done |
 | M3.1 Backtest charts (fills and recorded signals per session) | ✅ done |
 | M4 Demo strategy (Gao et al. 2018, synthetic data), spec check, strategy template | ✅ done |
-| M5 Gate 1 validation suite | planned |
+| M5a Gate 1 validation: the eight tests, `p2p validate`, gates.yaml v0.4 | ✅ done |
+| M5b Pipeline screen | planned |
 | M6 Gate 1 report | planned |
 | M7 Promotion CLI | planned |
 | Paper trading, monitor, live | later |
@@ -111,6 +112,14 @@ synthetic data and can never be promoted (see [examples/gao2018-demo](examples/g
 ```bash
 uv run p2p data synth --effect 0.5                     # synthetic SPY with the effect planted
 uv run p2p backtest run gao2018-demo --data synthetic  # then open it in the app: Runs
+```
+
+Gate 1 validation: the eight tests, with pass rules from `config/gates.yaml` (see
+[guide/validation.md](guide/validation.md)):
+
+```bash
+uv run p2p validate run gao2018-demo --data synthetic --quick   # the demo: never counts
+uv run p2p validate show <validation-id>
 ```
 
 From your own paper to a strategy file: fill in the spec in the app, check it, then create the

@@ -17,7 +17,33 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+
+VALIDATIONS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS validations (
+    id                TEXT PRIMARY KEY,
+    strategy          TEXT NOT NULL,
+    paper_id          TEXT,
+    demo              INTEGER NOT NULL,
+    synthetic         INTEGER NOT NULL,
+    quick             INTEGER NOT NULL,
+    gate_eligible     INTEGER NOT NULL,
+    status            TEXT NOT NULL,           -- running | ok | failed
+    created_at        TEXT NOT NULL,
+    finished_at       TEXT,
+    data_kind         TEXT NOT NULL,
+    start             TEXT,
+    end               TEXT,
+    gates_version     TEXT NOT NULL,
+    n_permutations    INTEGER NOT NULL,
+    permutations_done INTEGER NOT NULL DEFAULT 0,
+    chosen_params     TEXT,                    -- JSON
+    run_ids           TEXT NOT NULL DEFAULT '[]', -- JSON: the logged runs it made
+    result            TEXT,                    -- JSON: every test's result
+    error             TEXT
+);
+CREATE INDEX IF NOT EXISTS validations_by_strategy ON validations(strategy, created_at);
+"""
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS strategies (
@@ -47,6 +73,7 @@ CREATE TABLE IF NOT EXISTS runs (
     commission_plan  TEXT,                    -- fixed | tiered | null at cost level none
     costs_hash       TEXT,
     bars_only        INTEGER NOT NULL,
+    paper_mode       INTEGER NOT NULL DEFAULT 0, -- from v3: research-only paper version
     starting_cash    TEXT NOT NULL,
     params           TEXT NOT NULL,           -- JSON
     git_commit       TEXT,
@@ -64,10 +91,12 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE INDEX IF NOT EXISTS runs_by_strategy ON runs(strategy, created_at);
 CREATE INDEX IF NOT EXISTS runs_by_paper ON runs(paper_id, created_at);
 """
+SCHEMA += VALIDATIONS_SCHEMA
 
 # Each step takes the log from version N to N + 1.
 MIGRATIONS = {
     1: "ALTER TABLE runs ADD COLUMN symbol TEXT;",
+    2: "ALTER TABLE runs ADD COLUMN paper_mode INTEGER NOT NULL DEFAULT 0;\n" + VALIDATIONS_SCHEMA,
 }
 
 
@@ -92,6 +121,7 @@ class Run(BaseModel):
     commission_plan: str | None
     costs_hash: str | None
     bars_only: bool
+    paper_mode: bool = False
     starting_cash: str
     params: dict[str, Any]
     git_commit: str | None
@@ -108,7 +138,7 @@ class Run(BaseModel):
 
 
 _JSON = {"params", "metrics", "warnings"}
-_BOOL = {"demo", "synthetic", "bars_only", "git_dirty", "strategy_dirty"}
+_BOOL = {"demo", "synthetic", "bars_only", "paper_mode", "git_dirty", "strategy_dirty"}
 
 
 def _now() -> datetime:

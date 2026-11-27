@@ -42,7 +42,16 @@ config: strategy:GaoConfig  # <python file>:<config class>
 symbol: SPY
 params:                     # defaults; override per run with --param name=value
   lookback: 30
+search:                     # optional: what the Gate 1 fit tries (at most 50 combinations)
+  lookback: [20, 30, 60]
+paper_version:              # optional: the paper's own rules, for the Replication test
+  params: {long_only: false}
 ```
+
+`search` lists values for params already in `params`. Validation runs every combination and
+keeps the best, and the deflated Sharpe counts each one, so try only what the paper gives you
+reason to. `paper_version` overrides params for a run in research-only *paper mode*, where
+`sell` may open a short; check `self.paper_mode` before shorting. See [validation.md](validation.md).
 
 ## The code
 

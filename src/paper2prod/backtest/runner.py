@@ -62,6 +62,8 @@ class RunRequest:
     costs: CostLevel = "1x"
     params: dict[str, Any] = field(default_factory=dict)
     bars_only: bool = False
+    # Research only: the paper's own version, shorts allowed (Replication test). Never tradable.
+    paper_mode: bool = False
 
 
 @dataclass
@@ -257,6 +259,7 @@ def run_backtest(
         commission_plan=costs_cfg.schedule if costs_cfg else None,
         costs_hash=costs_hash,
         bars_only=req.bars_only,
+        paper_mode=req.paper_mode,
         starting_cash=str(starting_cash),
         params=params,
         git_commit=repo.commit,
@@ -306,7 +309,13 @@ def run_backtest(
         return RunResult(store.get(run_id), folder)
 
     store.finish(run_id, status="ok", metrics=metrics, warnings=warnings)
-    if req.data == "real" and d.paper_id and not d.demo and library is not None:
+    if (
+        req.data == "real"
+        and d.paper_id
+        and not d.demo
+        and not req.paper_mode
+        and library is not None
+    ):
         try:
             if library.mark_backtested(d.paper_id, run_id):
                 say(f"Paper {d.paper_id} is now Backtested")
@@ -336,6 +345,114 @@ def _execute(
     say,
     folder,
 ) -> dict[str, Any]:
+    data = load_market_data(catalog_path, d.symbol, cal, sessions, bars_only=req.bars_only, say=say)
+    if req.bars_only:
+        warnings.append("bars only: fills at bar prices, no spread paid")
+    say("Running ...")
+    result = simulate(
+        data,
+        cal=cal,
+        sessions=sessions,
+        strategy_cls=strategy_cls,
+        config_cls=config_cls,
+        definition=d,
+        params=params,
+        model=model,
+        cost_level=req.costs,
+        starting_cash=starting_cash,
+        bars_only=req.bars_only,
+        paper_mode=req.paper_mode,
+    )
+    warnings.extend(result.warnings)
+    _write_frames(folder, result.fills, result.daily, result.signals, result.signal_on_price)
+    return result.metrics
+
+
+@dataclass
+class MarketData:
+    """One symbol's regular-session bars and quotes, ready for the engine."""
+
+    instrument: Any
+    venue: str
+    bars: list
+    quotes: list
+
+
+def load_market_data(
+    catalog_path: Path,
+    symbol: str,
+    cal: TradingCalendar,
+    sessions: list[date],
+    *,
+    bars_only: bool = False,
+    say=None,
+) -> MarketData:
+    """Load bars (and quotes) for ``sessions``, regular session only."""
+    from paper2prod.data.catalog import bar_type, instrument_id, open_catalog
+
+    say = say or (lambda _msg: None)
+    catalog = open_catalog(catalog_path)
+    instruments = [i for i in catalog.instruments() if i.id.symbol.value == symbol]
+    if not instruments:
+        raise BacktestError(f"{symbol} is not in {catalog_path}")
+    instrument = instruments[0]
+    venue = instrument.id.venue.value
+
+    lo = datetime.combine(sessions[0], datetime.min.time(), tzinfo=UTC)
+    hi = datetime.combine(sessions[-1], datetime.min.time(), tzinfo=UTC) + timedelta(days=2)
+    say(f"Loading {symbol} bars and quotes {sessions[0]} -> {sessions[-1]} ...")
+    bars = catalog.bars(bar_types=[str(bar_type(symbol, venue))], start=lo, end=hi)
+    quotes = (
+        []
+        if bars_only
+        else catalog.quote_ticks(
+            instrument_ids=[str(instrument_id(symbol, venue))], start=lo, end=hi
+        )
+    )
+    opens, closes = _session_windows(cal, sessions)
+    bars = _in_session(bars, opens, closes, include_open=False)
+    quotes = _in_session(quotes, opens, closes, include_open=True)
+    if not bars:
+        raise BacktestError("no bars inside regular sessions for that range")
+    if not bars_only and not quotes:
+        raise BacktestError(
+            "the catalog has no quotes for that range, so fills can't pay the spread; load "
+            "bbo-1m data, or pass --bars-only (the run is then flagged)"
+        )
+    say(f"  {len(bars):,} bars, {len(quotes):,} quotes in {len(sessions):,} sessions")
+    return MarketData(instrument, venue, bars, quotes)
+
+
+@dataclass
+class SimResult:
+    fills: list[dict]
+    daily: list[dict]
+    signals: list[tuple[int, str, float]]
+    signal_on_price: dict[str, bool]
+    metrics: dict[str, Any]
+    warnings: list[str]
+
+
+def simulate(
+    data: MarketData,
+    *,
+    cal: TradingCalendar,
+    sessions: list[date],
+    strategy_cls,
+    config_cls,
+    definition,
+    params: dict[str, Any],
+    model: CommissionModel | None,
+    cost_level: CostLevel,
+    starting_cash: Decimal,
+    bars_only: bool = False,
+    paper_mode: bool = False,
+) -> SimResult:
+    """Run one strategy on loaded data, in memory. Records nothing; ``run_backtest`` does.
+
+    ``paper_mode`` is research only: the paper's own version, with shorts allowed, on a
+    margin account with no settlement. It exists for the Replication test and is never tradable.
+    """
     from nautilus_trader.backtest.engine import BacktestEngine, BacktestEngineConfig
     from nautilus_trader.backtest.models import FillModel
     from nautilus_trader.config import LoggingConfig
@@ -345,117 +462,94 @@ def _execute(
     from nautilus_trader.model.objects import Money
 
     from paper2prod.backtest.fees import IbkrFeeModel
-    from paper2prod.data.catalog import bar_type, instrument_id, open_catalog
-    from paper2prod.settlement import SettledCash
+    from paper2prod.settlement import PlainCash, SettledCash
     from paper2prod.strategy import TradingContext
 
-    catalog = open_catalog(catalog_path)
-    instruments = [i for i in catalog.instruments() if i.id.symbol.value == d.symbol]
-    if not instruments:
-        raise BacktestError(f"{d.symbol} is not in {catalog_path}")
-    instrument = instruments[0]
-    venue = instrument.id.venue.value
-
-    lo = datetime.combine(sessions[0], datetime.min.time(), tzinfo=UTC)
-    hi = datetime.combine(sessions[-1], datetime.min.time(), tzinfo=UTC) + timedelta(days=2)
-    say(f"Loading {d.symbol} bars and quotes {sessions[0]} -> {sessions[-1]} ...")
-    bars = catalog.bars(bar_types=[str(bar_type(d.symbol, venue))], start=lo, end=hi)
-    quotes = (
-        []
-        if req.bars_only
-        else catalog.quote_ticks(
-            instrument_ids=[str(instrument_id(d.symbol, venue))], start=lo, end=hi
-        )
-    )
-    opens, closes = _session_windows(cal, sessions)
-    bars = _in_session(bars, opens, closes, include_open=False)
-    quotes = _in_session(quotes, opens, closes, include_open=True)
-    if not bars:
-        raise BacktestError("no bars inside regular sessions for that range")
-    if not req.bars_only and not quotes:
-        raise BacktestError(
-            "the catalog has no quotes for that range, so fills can't pay the spread; load "
-            "bbo-1m data, or pass --bars-only (the run is then flagged)"
-        )
-    if req.bars_only:
-        warnings.append("bars only: fills at bar prices, no spread paid")
-    say(f"  {len(bars):,} bars, {len(quotes):,} quotes in {len(sessions):,} sessions")
-
-    fee_model = IbkrFeeModel(model, req.costs, exchange_tz=cal.exchange_tz)
+    warnings: list[str] = []
+    venue = data.venue
+    fee_model = IbkrFeeModel(model, cost_level, exchange_tz=cal.exchange_tz)
     engine = BacktestEngine(
         BacktestEngineConfig(logging=LoggingConfig(log_level="ERROR", bypass_logging=True))
     )
     engine.add_venue(
         Venue(venue),
         oms_type=OmsType.NETTING,
-        account_type=AccountType.CASH,
+        account_type=AccountType.MARGIN if paper_mode else AccountType.CASH,
         base_currency=USD,
         starting_balances=[Money(starting_cash, USD)],
+        default_leverage=Decimal(1),
         fee_model=fee_model,
         # Limit orders fill only when the quote crosses them, not when it touches. At 2x every
         # market order also slips one tick.
         fill_model=FillModel(
             prob_fill_on_limit=0.0,
-            prob_slippage=1.0 if req.costs == "2x" else 0.0,
+            prob_slippage=1.0 if cost_level == "2x" else 0.0,
             random_seed=0,
         ),
-        bar_execution=req.bars_only,
+        bar_execution=bars_only,
     )
     fee_model.bind(engine.cache.quote_tick, engine.kernel.clock.timestamp_ns)
-    engine.add_instrument(instrument)
-    if quotes:
-        engine.add_data(quotes)  # first: see the module docstring on look-ahead
-    engine.add_data(bars)
+    engine.add_instrument(data.instrument)
+    if data.quotes:
+        engine.add_data(data.quotes)  # first: see the module docstring on look-ahead
+    engine.add_data(data.bars)
 
     def estimate(shares: int, price: Decimal, is_sell: bool, half_spread: Decimal) -> Decimal:
         if model is None:
             return Decimal(0)
         cost = model.order_cost(
-            shares=shares, price=price, is_sell=is_sell, level=req.costs, half_spread=half_spread
+            shares=shares, price=price, is_sell=is_sell, level=cost_level, half_spread=half_spread
         )
         return cost.total
 
-    ledger = SettledCash(cal, starting_cash)
+    ledger = PlainCash(starting_cash) if paper_mode else SettledCash(cal, starting_cash)
     ctx = TradingContext(
         calendar=cal,
         sessions=sessions,
         ledger=ledger,
         estimate_fees=estimate,
-        slippage_ticks=1 if req.costs == "2x" else 0,
+        slippage_ticks=1 if cost_level == "2x" else 0,
         fill_costs=fee_model.last_fill,
+        paper_mode=paper_mode,
     )
     try:
-        config = config_cls(symbol=d.symbol, venue=venue, **params)
+        config = config_cls(symbol=definition.symbol, venue=venue, **params)
     except TypeError as exc:
-        raise BacktestError(f"strategy params don't fit {d.config}: {exc}") from exc
+        raise BacktestError(f"strategy params don't fit {definition.config}: {exc}") from exc
     strategy = strategy_cls(config)
     strategy.attach(ctx)
     engine.add_strategy(strategy)
 
-    say("Running ...")
     first_open = cal.open_close(sessions[0])[0]
     last_close = cal.open_close(sessions[-1])[1]
-    engine.run(start=first_open - timedelta(minutes=1), end=last_close + timedelta(minutes=1))
+    try:
+        engine.run(start=first_open - timedelta(minutes=1), end=last_close + timedelta(minutes=1))
 
-    # Nautilus stops a backtest on its own (for example when the cash balance goes negative)
-    # without raising, and its logger is off (it can start only once per process), so a run
-    # only counts if every session reached its close.
-    account = engine.cache.account_for_venue(Venue(venue))
-    if len(ctx.daily) != len(sessions):
-        last = ctx.daily[-1]["session"] if ctx.daily else "none"
-        raise BacktestError(
-            f"the engine stopped early: {len(ctx.daily)} of {len(sessions)} sessions completed "
-            f"(last: {last}). NautilusTrader stops a run when the cash balance would go "
-            "negative; the settled-cash guard is meant to prevent that, so please report it"
-        )
-    balance = account.balance_total(USD).as_decimal()
-    if balance != ledger.total:
-        raise BacktestError(
-            f"cash ledger {ledger.total} doesn't match the Nautilus account {balance}; "
-            "if the strategy overrides handle_event, it must call super().handle_event(event)"
-        )
-    engine.dispose()
+        # Nautilus stops a backtest on its own (for example when the cash balance goes
+        # negative) without raising, and its logger is off (it can start only once per
+        # process), so a run only counts if every session reached its close.
+        account = engine.cache.account_for_venue(Venue(venue))
+        if len(ctx.daily) != len(sessions):
+            last = ctx.daily[-1]["session"] if ctx.daily else "none"
+            raise BacktestError(
+                f"the engine stopped early: {len(ctx.daily)} of {len(sessions)} sessions "
+                f"completed (last: {last}). NautilusTrader stops a run when the cash balance "
+                "would go negative; the settled-cash guard is meant to prevent that, so please "
+                "report it"
+            )
+        if not paper_mode:
+            balance = account.balance_total(USD).as_decimal()
+            if balance != ledger.total:
+                raise BacktestError(
+                    f"cash ledger {ledger.total} doesn't match the Nautilus account {balance}; "
+                    "if the strategy overrides handle_event, it must call "
+                    "super().handle_event(event)"
+                )
+    finally:
+        engine.dispose()
 
+    if paper_mode:
+        warnings.append("PAPER MODE: the paper's own version, research only (shorts allowed)")
     if ctx.blocked:
         warnings.append(
             "orders blocked: " + ", ".join(f"{k} x{v}" for k, v in sorted(ctx.blocked.items()))
@@ -467,8 +561,7 @@ def _execute(
     if ctx.not_flat_sessions:
         warnings.append(f"not flat at the close in {len(ctx.not_flat_sessions)} sessions")
 
-    _write_frames(folder, ctx.fills, ctx.daily, ctx.signals, ctx.signal_on_price)
-    return compute(
+    metrics = compute(
         ctx.daily,
         ctx.fills,
         starting_cash=starting_cash,
@@ -476,3 +569,4 @@ def _execute(
         forced_flattens=ctx.forced_flattens,
         not_flat_sessions=len(ctx.not_flat_sessions),
     )
+    return SimResult(ctx.fills, ctx.daily, ctx.signals, ctx.signal_on_price, metrics, warnings)

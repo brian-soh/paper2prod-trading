@@ -36,6 +36,11 @@ strategy_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(strategy_app, name="strategy")
+validate_app = typer.Typer(
+    help="Gate 1: the eight tests that separate a real edge from luck and overfitting.",
+    no_args_is_help=True,
+)
+app.add_typer(validate_app, name="validate")
 
 
 def _version(value: bool) -> None:
@@ -67,13 +72,18 @@ def config_check(
         bool, typer.Option("--example", help="Check the shipped *.example.yaml files instead.")
     ] = False,
 ) -> None:
-    """Validate settings.yaml and costs.yaml. Exits non-zero on the first problem."""
+    """Validate settings.yaml, costs.yaml and gates.yaml. Exits non-zero on the first problem."""
+    from paper2prod.config import load_gates
+
     settings_path, costs_path = _paths(example)
+    gates_path = config_dir() / "gates.yaml"
     try:
         load_settings(settings_path)
         typer.echo(f"OK  {settings_path}")
         load_costs(costs_path)
         typer.echo(f"OK  {costs_path}")
+        gates = load_gates(gates_path)
+        typer.echo(f"OK  {gates_path} (rules v{gates.version})")
     except ConfigError as exc:
         typer.echo(f"ERROR  {exc}", err=True)
         raise typer.Exit(code=1) from exc
@@ -617,6 +627,145 @@ def strategy_new(
     typer.echo(f"Created {folder}/strategy.py and strategy.yaml")
     typer.echo("Next: write your signal in on_bar, then run it:")
     typer.echo(f"  uv run p2p backtest run {folder.name} --data synthetic")
+
+
+# --- validate (Gate 1) ------------------------------------------------------------------------
+
+_STATE = {"pass": "PASS", "fail": "FAIL", "partial": "PARTIAL", "info": "INFO"}
+_TEST_NAMES = {
+    "replication": "Replication",
+    "in_sample_permutation": "In-sample permutation",
+    "walk_forward": "Walk-forward",
+    "walk_forward_permutation": "Walk-forward permutation",
+    "post_publication": "Post-publication",
+    "cost_stress": "Cost stress",
+    "deflated_sharpe": "Deflated Sharpe",
+    "trade_reshuffle": "Trade reshuffle",
+}
+
+
+def _print_validation(v) -> None:
+    flags = []
+    if v.synthetic:
+        flags.append("SYNTHETIC")
+    if v.demo:
+        flags.append("DEMO")
+    if v.quick:
+        flags.append("QUICK")
+    typer.echo(f"Validation {v.id}  {v.strategy}  {v.status.upper()}  {' '.join(flags)}")
+    typer.echo(
+        f"  data {v.data_kind} {v.start or '?'} -> {v.end or '?'} · rules v{v.gates_version} · "
+        f"shuffles {v.permutations_done}/{v.n_permutations}"
+    )
+    if v.chosen_params is not None:
+        typer.echo(f"  chosen params {v.chosen_params}")
+    if v.error:
+        typer.echo(f"  ERROR {v.error}")
+    if v.result:
+        r = v.result
+        typer.echo(f"\n  {r['passed']} of {r['of']} pass rules met")
+        for key, card in r["tests"].items():
+            name = _TEST_NAMES.get(key, key)
+            typer.echo(f"  {_STATE[card['state']]:<8} {name:<25} {card['result']}")
+            typer.echo(f"  {'':<8} {'':<25} rule: {card['rule']}")
+    if not v.gate_eligible:
+        why = [
+            w
+            for w, f in (("synthetic data", v.synthetic), ("a demo", v.demo), ("--quick", v.quick))
+            if f
+        ]
+        typer.echo(f"\n  Can't count toward Gate 1: {', '.join(why)}.")
+
+
+@validate_app.command("run")
+def validate_run(
+    strategy: Annotated[
+        str | None, typer.Argument(help="Strategy ID (omit with --resume).")
+    ] = None,
+    data: Annotated[str, typer.Option(help="real (Databento catalog) or synthetic.")] = "real",
+    quick: Annotated[
+        bool,
+        typer.Option("--quick", help="Fewer shuffles, for iterating; never counts for a gate."),
+    ] = False,
+    start: Annotated[str | None, typer.Option(help="First day (default: catalog start).")] = None,
+    end: Annotated[str | None, typer.Option(help="Last day (default: catalog end).")] = None,
+    workers: Annotated[
+        int | None, typer.Option(help="Processes for the shuffles (default: cores - 1).")
+    ] = None,
+    resume: Annotated[
+        str | None, typer.Option(help="Carry on an interrupted validation by its ID.")
+    ] = None,
+) -> None:
+    """Run the eight Gate 1 tests. Every run it makes is logged; shuffles are saved as they go."""
+    from paper2prod.config import load_gates
+    from paper2prod.validation.run import ValidationError, ValidationRequest, run_validation
+
+    if (strategy is None) == (resume is None):
+        typer.echo("ERROR  give a strategy ID, or --resume <validation-id>", err=True)
+        raise typer.Exit(code=2)
+    if data not in ("real", "synthetic"):
+        typer.echo("ERROR  --data must be real or synthetic", err=True)
+        raise typer.Exit(code=2)
+    settings = _settings_or_exit()
+    try:
+        gates = load_gates()
+    except ConfigError as exc:
+        typer.echo(f"ERROR  {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    req = ValidationRequest(
+        strategy_id=strategy or "",
+        data=data,
+        quick=quick,
+        start=_date(start, "--start") if start else None,
+        end=_date(end, "--end") if end else None,
+        workers=workers,
+        resume=resume,
+    )
+    try:
+        v = run_validation(
+            req, settings, gates, library=_paper_store(settings), progress=typer.echo
+        )
+    except ValidationError as exc:
+        typer.echo(f"ERROR  {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo("")
+    _print_validation(v)
+    if v.status != "ok":
+        typer.echo(f"Resume with: uv run p2p validate run --resume {v.id}")
+        raise typer.Exit(code=1)
+
+
+@validate_app.command("list")
+def validate_list(
+    strategy: Annotated[str | None, typer.Option(help="Only this strategy.")] = None,
+) -> None:
+    """List validations, newest first."""
+    from paper2prod.validation.store import ValidationStore
+
+    vs = ValidationStore(_store(_settings_or_exit())).list(strategy=strategy)
+    if not vs:
+        typer.echo("No validations yet. Start one with: uv run p2p validate run <strategy-id>")
+        return
+    for v in vs:
+        score = f"{v.result['passed']}/{v.result['of']}" if v.result else "-"
+        flags = " ".join(
+            f for f, on in (("SYNTHETIC", v.synthetic), ("DEMO", v.demo), ("QUICK", v.quick)) if on
+        )
+        typer.echo(
+            f"{v.id}  {v.strategy:<22} {v.status:<8} {score:>5}  rules v{v.gates_version}  {flags}"
+        )
+
+
+@validate_app.command("show")
+def validate_show(validation_id: Annotated[str, typer.Argument(help="Validation ID.")]) -> None:
+    """Show one validation's scorecard."""
+    from paper2prod.validation.store import ValidationStore
+
+    v = ValidationStore(_store(_settings_or_exit())).get(validation_id)
+    if v is None:
+        typer.echo(f"ERROR  no validation {validation_id!r}", err=True)
+        raise typer.Exit(code=1)
+    _print_validation(v)
 
 
 if __name__ == "__main__":

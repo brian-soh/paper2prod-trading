@@ -60,3 +60,32 @@ class SettledCash:
     def on_sell(self, trade_date: date, proceeds: Decimal) -> None:
         """A sale filled: ``proceeds`` (after commission and fees) settle later."""
         self.pending.append((self.settle_date(trade_date), proceeds))
+
+
+@dataclass
+class PlainCash:
+    """Cash with no settlement, for research-only *paper mode* (the paper's own version).
+
+    Paper mode replicates a paper's rules, shorts included, to compare with its numbers. It is
+    never tradable: there is no settlement and no cash-account rule, so proceeds are
+    spendable at once. Same interface as ``SettledCash``.
+    """
+
+    settled: Decimal
+
+    @property
+    def unsettled(self) -> Decimal:
+        return ZERO
+
+    @property
+    def total(self) -> Decimal:
+        return self.settled
+
+    def roll(self, session: date) -> None:
+        pass
+
+    def on_buy(self, cost: Decimal) -> None:
+        self.settled -= cost
+
+    def on_sell(self, trade_date: date, proceeds: Decimal) -> None:
+        self.settled += proceeds

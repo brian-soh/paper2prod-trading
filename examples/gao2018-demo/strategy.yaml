@@ -10,3 +10,10 @@ params:
   signal_minutes: 30              # the first window: previous close -> open + this
   entry_minutes_before_close: 30  # buy at close - this, when the signal is positive
   threshold: 0.0                  # buy only when the first-window return is above this
+  long_only: true                 # the tradable demo never shorts
+
+# The paper's own version, for the Replication test: it also shorts when the signal is
+# negative. Research only (paper mode); it can never trade.
+paper_version:
+  params: {long_only: false}
+  note: Long and short, as a long-short version of the rule would trade.

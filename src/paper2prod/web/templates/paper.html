@@ -93,6 +93,7 @@
 </dl>
 
 {% set citation_count = namespace(n=0) %}
+{% set citation_count.n = spec.replication.citations|length %}
 {% for key, f in spec.fields.items() %}{% set citation_count.n = citation_count.n + f.citations|length %}{% endfor %}
 
 <div class="split">
@@ -162,6 +163,47 @@
         </label>
       </div>
       {% endfor %}
+      {% set rep = spec.replication %}
+      <div class="card spec-field">
+        <div class="spec-field-head">
+          <label for="f-rep-sharpe">Replication target</label>
+          <span class="help">The paper's Sharpe ratio, from the paper; the Replication test compares against it</span>
+          <span class="cites">{% for c in rep.citations %}<a href="/papers/{{ paper.id }}/pdf#page={{ c.page }}" data-goto-page="{{ c.page }}" data-quote="{{ c.quote }}" class="mono">p. {{ c.page }}</a>{% endfor %}</span>
+        </div>
+        <label class="field rep-sharpe"><span>Paper's Sharpe ratio (annualised, over its sample period: <span class="mono">{{ paper.sample.display() or 'set it in Edit details' }}</span>)</span>
+          <input id="f-rep-sharpe" type="number" name="replication-sharpe" step="any" min="-20" max="20" value="{{ rep.sharpe if rep.sharpe is not none else '' }}" class="mono">
+        </label>
+        {% if rep.citations|selectattr('quote')|list %}
+        <ul class="quotes">
+          {% for c in rep.citations if c.quote %}
+          <li><a href="/papers/{{ paper.id }}/pdf#page={{ c.page }}" data-goto-page="{{ c.page }}" data-quote="{{ c.quote }}" class="mono">p. {{ c.page }}</a><blockquote>“{{ c.quote }}”</blockquote></li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+        <details class="citations">
+          <summary>Edit citations ({{ rep.citations|length }})</summary>
+          <div id="cites-replication">
+            {% for c in rep.citations %}
+            <div class="cite-row">
+              <input type="number" name="replication-page" value="{{ c.page }}" min="1" required aria-label="Page">
+              <textarea name="replication-quote" rows="2" aria-label="Exact sentence from the paper" placeholder="Exact sentence copied from the paper">{{ c.quote }}</textarea>
+              <button class="btn btn-small" type="button" data-remove-citation aria-label="Remove citation">Remove</button>
+            </div>
+            {% endfor %}
+            <noscript>
+            <div class="cite-row">
+              <input type="number" name="replication-page" min="1" aria-label="Page" placeholder="Page">
+              <textarea name="replication-quote" rows="2" aria-label="Exact sentence from the paper" placeholder="Exact sentence copied from the paper"></textarea>
+              <span></span>
+            </div>
+            </noscript>
+          </div>
+          <button class="btn btn-small" type="button" data-add-citation="replication" style="margin-top:8px">Add citation</button>
+        </details>
+        <label class="field deviation"><span>Why our result may differ (optional: with a reason, a gap scores Partial instead of Fail)</span>
+          <textarea name="replication-explanation" rows="2">{{ rep.explanation }}</textarea>
+        </label>
+      </div>
       <div class="form-actions">
         <button class="btn btn-primary" type="submit">Save spec</button>
         <span class="small faint">Deviations are copied into every report for this strategy.</span>

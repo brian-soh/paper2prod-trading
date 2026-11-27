@@ -69,12 +69,32 @@ class SpecField(BaseModel):
         return bool(self.value.strip())
 
 
+class Replication(BaseModel):
+    """The number the Replication test compares against, taken from the paper and cited.
+
+    ``sharpe`` is the paper's annualised Sharpe ratio for the strategy being replicated, over
+    the paper's sample period (paper.yaml ``sample``). ``explanation`` records a known reason
+    our result can differ (data, period, costs); with one, a gap scores Partial, not Fail.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    sharpe: float | None = Field(default=None, ge=-20, le=20)
+    citations: list[Citation] = Field(default_factory=list)
+    explanation: str = ""
+
+    @property
+    def set(self) -> bool:
+        return self.sharpe is not None
+
+
 class Spec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     paper_id: str
     demo: bool = False
     fields: dict[str, SpecField] = Field(default_factory=dict)
+    replication: Replication = Field(default_factory=Replication)
 
     @model_validator(mode="after")
     def _all_fields_present(self) -> Spec:

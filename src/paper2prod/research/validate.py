@@ -29,7 +29,7 @@ from pathlib import Path
 from paper2prod.research.spec import FIELD_DEFS, Spec
 
 MIN_QUOTE_WORDS = 5
-_LABELS = {f.key: f.label for f in FIELD_DEFS}
+_LABELS = {f.key: f.label for f in FIELD_DEFS} | {"replication": "Replication target"}
 # Curly quotes become straight ones, dashes and hyphens become "-", soft hyphens go.
 _SINGLE_QUOTES = (0x2018, 0x2019, 0x201A, 0x201B)
 _DOUBLE_QUOTES = (0x201C, 0x201D, 0x201E)
@@ -144,31 +144,19 @@ def check_spec(spec: Spec, paper=None, pdf_path: Path | None = None) -> SpecChec
                 Issue(fd.key, "no citation: add the page and the exact sentence it rests on")
             )
         for c in f.citations:
-            where = f"p. {c.page}"
-            quote = c.quote.strip()
-            if not quote:
-                out.errors.append(Issue(fd.key, f"{where}: the quote is empty"))
-                continue
-            if len(quote.split()) < MIN_QUOTE_WORDS:
-                out.warnings.append(
-                    Issue(fd.key, f"{where}: a short quote; copy the whole sentence")
-                )
-            if pages is None:
-                continue
-            if c.page > len(pages):
-                out.errors.append(Issue(fd.key, f"{where}: the PDF has only {len(pages)} pages"))
-                continue
-            needle = normalize(quote)
-            if needle in pages[c.page - 1]:
-                continue
-            found = [i + 1 for i, text in enumerate(pages) if needle in text]
-            hint = f"; it is on page {found[0]}" if found else ""
-            out.errors.append(
-                Issue(
-                    fd.key,
-                    f"{where}: the quote isn't on that page{hint}: \u201c{_short(quote)}\u201d",
-                )
-            )
+            _check_citation(out, pages, fd.key, c)
+
+    rep = spec.replication
+    if not rep.set:
+        out.warnings.append(
+            Issue("replication", "no replication target: the Replication test will be Partial")
+        )
+    elif not rep.citations:
+        soft.append(
+            Issue("replication", "the paper's Sharpe has no citation: add its page and sentence")
+        )
+    for c in rep.citations:
+        _check_citation(out, pages, "replication", c)
 
     if paper is not None:
         if not paper.published:
@@ -178,6 +166,29 @@ def check_spec(spec: Spec, paper=None, pdf_path: Path | None = None) -> SpecChec
         if not (paper.sample.start and paper.sample.end):
             out.warnings.append(Issue(None, "no sample period: the replication test (M5) needs it"))
     return out
+
+
+def _check_citation(out: SpecCheck, pages: list[str] | None, key: str, c) -> None:
+    where = f"p. {c.page}"
+    quote = c.quote.strip()
+    if not quote:
+        out.errors.append(Issue(key, f"{where}: the quote is empty"))
+        return
+    if len(quote.split()) < MIN_QUOTE_WORDS:
+        out.warnings.append(Issue(key, f"{where}: a short quote; copy the whole sentence"))
+    if pages is None:
+        return
+    if c.page > len(pages):
+        out.errors.append(Issue(key, f"{where}: the PDF has only {len(pages)} pages"))
+        return
+    needle = normalize(quote)
+    if needle in pages[c.page - 1]:
+        return
+    found = [i + 1 for i, text in enumerate(pages) if needle in text]
+    hint = f"; it is on page {found[0]}" if found else ""
+    out.errors.append(
+        Issue(key, f"{where}: the quote isn't on that page{hint}: \u201c{_short(quote)}\u201d")
+    )
 
 
 def _short(text: str, n: int = 60) -> str:
