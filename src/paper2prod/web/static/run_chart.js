@@ -129,6 +129,21 @@
     };
   }
 
+  // A signal recorded on every bar draws as a line; one recorded a few times a day (say once,
+  // at 10:00) would vanish as a line, so it's drawn as dots.
+  function signalSeries(sig, color, digits) {
+    const n = sig.values.reduce((k, x) => k + (x == null ? 0 : 1), 0);
+    const sparse = n <= 30;
+    return {
+      label: sig.name,
+      stroke: color,
+      width: sparse ? 0 : 1.25,
+      spanGaps: !sparse,
+      points: { show: sparse, size: 8, fill: color, stroke: color },
+      value: num(digits),
+    };
+  }
+
   function clearSession() {
     plots.forEach((p) => p.destroy());
     plots = [];
@@ -169,7 +184,7 @@
     const series = [{}, { label: "Close", stroke: C.price, width: 1.5, spanGaps: true, value: num(2) }];
     const data = [session.x, session.price];
     session.overlays.forEach((o, i) => {
-      series.push({ label: o.name, stroke: C.overlays[i % C.overlays.length], width: 1.25, spanGaps: true, value: num(2) });
+      series.push(signalSeries(o, C.overlays[i % C.overlays.length], 2));
       data.push(o.values);
     });
     const price = new uPlot(
@@ -196,7 +211,7 @@
         new uPlot(
           Object.assign({}, base, {
             height: 130,
-            series: [{}, { label: p.name, stroke: C.overlays[(session.overlays.length + i) % C.overlays.length], width: 1.25, spanGaps: true, value: num(4) }],
+            series: [{}, signalSeries(p, C.overlays[(session.overlays.length + i) % C.overlays.length], 4)],
             axes: axes(),
           }),
           [session.x, p.values],

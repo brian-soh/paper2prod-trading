@@ -1,0 +1,12 @@
+# DEMO: a worked example of the platform, on synthetic data. It can never be promoted.
+id: gao2018-demo
+paper_id: gao2018
+demo: true
+entry: strategy:GaoDemo
+config: strategy:GaoDemoConfig
+symbol: SPY
+description: Long-only last half hour after a positive first half hour (demo).
+params:
+  signal_minutes: 30              # the first window: previous close -> open + this
+  entry_minutes_before_close: 30  # buy at close - this, when the signal is positive
+  threshold: 0.0                  # buy only when the first-window return is above this

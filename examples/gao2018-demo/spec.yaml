@@ -1,0 +1,54 @@
+# DEMO spec: an example of a filled-in spec, written in our own words. It has no citations
+# and no figures from the paper, so it shows the format only. A real spec cites the exact
+# sentence and page for each field, and `uv run p2p spec check` checks each quote in the PDF.
+paper_id: gao2018
+demo: true
+fields:
+  universe_data:
+    value: >-
+      One instrument: the S&P 500 ETF (SPY). The signal needs 1-minute bars to read the
+      previous session's close and the price at the end of the first half hour; fills need
+      1-minute quotes (bid and ask).
+    citations: []
+    deviation: >-
+      The demo runs on seeded synthetic SPY bars and quotes, never market data. On real data
+      it would use Databento 1-minute bars and quotes for the regular session only.
+  signal_entry_exit:
+    value: >-
+      Signal: the return from the previous session's close to the end of the first half hour
+      of today's session, which predicts the return over the last half hour. A long-short
+      version would buy when it is positive and sell short when it is negative (read the
+      paper's exact rule from the paper). Our version: when it is above the
+      threshold (0 by default), buy at the start of the last half hour with all available
+      settled cash; otherwise stay flat.
+    citations: []
+    deviation: >-
+      Long only: the short side is dropped because the account is a cash account. Any other
+      predictors the paper studies are left out; the demo uses only the first half hour.
+  holding_flatten:
+    value: >-
+      Hold from the start of the last half hour to the end of the session. Our version sells
+      on the bar one minute before the platform's flatten time, so it never holds overnight
+      and the platform never has to flatten it. Times come from the exchange calendar, so
+      early closes move both the entry and the exit.
+    citations: []
+    deviation: >-
+      The exit is a few minutes before the close (flatten_minutes_before_close in
+      settings.yaml), not at the close itself.
+  costs:
+    value: >-
+      Read the costs the paper assumed from the paper itself. Our version pays IBKR
+      commissions from costs.yaml, buys at the ask and sells at the bid (so it pays the
+      spread), and is re-run at 2x costs by the cost-stress test.
+    citations: []
+    deviation: >-
+      The demo charges realistic retail costs; any cost assumption in the paper is not copied
+      here.
+  sample_results:
+    value: >-
+      The demo has no results to replicate: it runs on synthetic data with a planted effect
+      (uv run p2p data synth --effect 0.5). For a real spec, copy the paper's sample period
+      and its headline results, with the page and exact sentence for each, from the paper.
+    citations: []
+    deviation: >-
+      Synthetic data only, so no replication is possible or claimed.

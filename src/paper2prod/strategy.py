@@ -258,6 +258,24 @@ class Paper2ProdStrategy(Strategy):
     def _window(self) -> tuple[datetime, datetime, datetime] | None:
         return self._windows.get(self.session) if self.session else None
 
+    @property
+    def session_open(self) -> datetime | None:
+        """Today's open (UTC), from the exchange calendar; None outside a session."""
+        w = self._window()
+        return w[0] if w else None
+
+    @property
+    def flatten_at(self) -> datetime | None:
+        """When the platform flattens today (UTC): the close minus flatten_minutes_before_close."""
+        w = self._window()
+        return w[1] if w else None
+
+    @property
+    def session_close(self) -> datetime | None:
+        """Today's close (UTC), early closes included; None outside a session."""
+        w = self._window()
+        return w[2] if w else None
+
     # --- signals -------------------------------------------------------------------------
 
     def record(self, name: str, value, *, on_price: bool = False) -> None:

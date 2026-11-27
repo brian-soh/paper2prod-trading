@@ -63,7 +63,7 @@ and configured: your timezone, currency, account and limits all live in config.
 | M2 Spec + paper library | planned |
 | M3 Cost model + backtest runner | ✅ done |
 | M3.1 Backtest charts (fills and recorded signals per session) | ✅ done |
-| M4 Demo strategy (Gao et al. 2018, synthetic data) | planned |
+| M4 Demo strategy (Gao et al. 2018, synthetic data), spec check, strategy template | ✅ done |
 | M5 Gate 1 validation suite | planned |
 | M6 Gate 1 report | planned |
 | M7 Promotion CLI | planned |
@@ -104,6 +104,22 @@ uv run p2p backtest runs                                # every run, failed ones
 ```
 
 See [guide/strategies.md](guide/strategies.md) for writing one.
+
+Try the demo, a long-only take on market intraday momentum (Gao et al., 2018) that runs on
+synthetic data and can never be promoted (see [examples/gao2018-demo](examples/gao2018-demo)):
+
+```bash
+uv run p2p data synth --effect 0.5                     # synthetic SPY with the effect planted
+uv run p2p backtest run gao2018-demo --data synthetic  # then open it in the app: Runs
+```
+
+From your own paper to a strategy file: fill in the spec in the app, check it, then create the
+strategy folder from the template (or use the button on the paper's page):
+
+```bash
+uv run p2p spec check <paper-id>                       # every field cited, every quote in the PDF
+uv run p2p strategy new <paper-id> --symbol SPY        # strategies/<paper-id>/, never overwrites
+```
 
 See [guide/setup.md](guide/setup.md). Run the tests with `uv run pytest`.
 

@@ -143,6 +143,8 @@ def create_app(
     paths = Paths(base, settings)
     app.state.runs = RunStore(paths.db)
     app.state.runs_dir = paths.runs_dir
+    app.state.strategies_dir = paths.strategy_roots[0]
+    app.state.strategies_dir_display = _display_path(paths.strategy_roots[0], base)
     app.state.calendar = TradingCalendar.from_settings(settings)
 
     def strategies_by_paper() -> dict[str, list[str]]:

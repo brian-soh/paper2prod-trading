@@ -75,6 +75,23 @@ deviation: long only, because the cash account can't short.
 
 A citation is a page number plus the exact sentence it rests on. In the app, the quote shows under its field, and clicking **p. 9** jumps the PDF viewer to that page. Storing the quote means a future PDF.js viewer can highlight it. Deviations will be copied into every report for the strategy.
 
+### The spec check
+
+The paper's page shows a **Spec check** above the spec; `uv run p2p spec check <paper-id>` runs the same check. Errors:
+
+- a field is empty, or has text but no citation;
+- a citation's quote is empty, or its page is past the PDF's last page;
+- a quote isn't on its cited page (it names the page it is on, if any);
+- there's no `paper.pdf`, or it has no text layer (a scanned PDF), so quotes can't be checked.
+
+Quotes are matched on the PDF's text with ligatures, curly quotes, dashes, line breaks and hyphens at line ends smoothed out. Case, words and punctuation must match, so copy the sentence rather than retyping it.
+
+Warnings (shown, never blocking): a quote under five words, and a paper with no publication date or sample period, which the Gate 1 tests will need.
+
+Setting a paper to **Spec written**, and **Create strategy file from template**, both need a spec with no errors. The template (`uv run p2p strategy new <paper-id> --symbol SPY`) writes `strategies/<id>/strategy.py` and `strategy.yaml`: the spec copied in as comments and an empty strategy class for you to write. It never writes trading logic and never overwrites a folder.
+
+A spec with `demo: true` (like `examples/gao2018-demo/spec.yaml`) is an example: missing citations and a missing PDF are only warnings.
+
 ## Seed lists
 
 `seeds/*.yaml` are lists you can pick papers from (**Import from list**). Each entry has a title, a link and an asset class:

@@ -1,0 +1,51 @@
+# Strategy {{ strategy_id }}, created from the spec of paper {{ paper_id }}.
+# {{ title_line }}
+#
+# The spec, copied when this file was made (spec.yaml stays the source of truth):
+{%- for f in fields %}
+#
+# {{ f.label }}
+{%- for line in f.value %}
+#   {{ line }}
+{%- endfor %}
+{%- for c in f.citations %}
+#   p. {{ c.page }}: {{ c.quote_lines[0] }}
+{%- for line in c.quote_lines[1:] %}
+#     {{ line }}
+{%- endfor %}
+{%- endfor %}
+{%- if f.deviation %}
+#   Deviation:
+{%- for line in f.deviation %}
+#     {{ line }}
+{%- endfor %}
+{%- endif %}
+{%- endfor %}
+
+from paper2prod.strategy import Paper2ProdConfig, Paper2ProdStrategy
+
+
+class {{ class_name }}Config(Paper2ProdConfig, frozen=True):
+    # Your parameters, with defaults. Override per run: --param name=value.
+    pass
+
+
+class {{ class_name }}(Paper2ProdStrategy):
+    def on_ready(self):
+        # Set up anything that lasts the whole run.
+        pass
+
+    def on_session_open(self, session):
+        # Reset per-session state. self.session_open, self.session_close and self.flatten_at
+        # hold today's times (UTC), from the exchange calendar.
+        pass
+
+    def on_bar(self, bar):
+        if self.session is None:
+            return
+        # TODO: your signal, per the spec above.
+        #   self.record("name", value)          log a signal for the run's chart
+        #   self.buy(self.affordable_shares())  buy with the settled cash available
+        #   self.sell(self.position)            sell what you hold
+        # Sell before self.flatten_at, or the platform flattens you (and counts it).
+        pass

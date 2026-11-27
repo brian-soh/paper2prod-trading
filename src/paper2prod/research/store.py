@@ -348,6 +348,13 @@ class PaperStore:
             )
         if paper.status == to:
             return paper
+        if to == "spec_written":
+            from paper2prod.research.validate import check_paper
+
+            check = check_paper(self, paper_id)
+            if not check.ok:
+                problems = "; ".join(f"{i.label}: {i.message}" for i in check.errors)
+                raise LibraryError(f"the spec check found {check.summary()}: {problems}")
         return self._transition(paper, to, None)
 
     def mark_backtested(self, paper_id: str, run_id: str) -> Paper | None:

@@ -29,6 +29,13 @@ backtest_app = typer.Typer(
     help="Backtests with IBKR costs, and the log of every run.", no_args_is_help=True
 )
 app.add_typer(backtest_app, name="backtest")
+spec_app = typer.Typer(help="Check a paper's spec against its PDF.", no_args_is_help=True)
+app.add_typer(spec_app, name="spec")
+strategy_app = typer.Typer(
+    help="Create a strategy folder from a paper's spec (a template, never trading logic).",
+    no_args_is_help=True,
+)
+app.add_typer(strategy_app, name="strategy")
 
 
 def _version(value: bool) -> None:
@@ -527,6 +534,89 @@ def backtest_strategies() -> None:
         typer.echo(f"No strategies in {', '.join(str(r) for r in paths.strategy_roots)}")
     for p in problems:
         typer.echo(f"ERROR  {p}", err=True)
+
+
+# --- spec and strategy template ---------------------------------------------------------------
+
+
+def _paper_store(settings):
+    from paper2prod.research.store import PaperStore
+
+    root = settings.research.library_path
+    return PaperStore(root if root.is_absolute() else Path.cwd().resolve() / root)
+
+
+@spec_app.command("check")
+def spec_check(
+    paper_id: Annotated[
+        str | None, typer.Argument(help="Paper ID in the library (or use --file).")
+    ] = None,
+    file: Annotated[
+        Path | None,
+        typer.Option("--file", help="A spec.yaml outside the library, e.g. the demo's."),
+    ] = None,
+) -> None:
+    """Check a spec: every field filled and cited, every quote on its page of the PDF.
+
+    Exits 1 when there are errors. Spec written and the strategy template need no errors.
+    """
+    from paper2prod.research.spec import Spec
+    from paper2prod.research.store import LibraryError, PaperNotFound
+    from paper2prod.research.validate import check_paper, check_spec
+
+    if (paper_id is None) == (file is None):
+        typer.echo("ERROR  give a paper ID or --file, not both", err=True)
+        raise typer.Exit(code=2)
+    try:
+        if file is not None:
+            spec = Spec.model_validate(yaml.safe_load(file.read_text()) or {})
+            pdf = file.parent / "paper.pdf"
+            check = check_spec(spec, None, pdf if pdf.exists() else None)
+            label = str(file)
+        else:
+            check = check_paper(_paper_store(_settings_or_exit()), paper_id)
+            label = paper_id
+    except (OSError, ValueError, LibraryError, PaperNotFound) as exc:
+        typer.echo(f"ERROR  {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    for i in check.errors:
+        typer.echo(f"ERROR    {i.label}: {i.message}")
+    for i in check.warnings:
+        typer.echo(f"WARNING  {i.label}: {i.message}")
+    typer.echo(f"{label}: {check.summary()}")
+    if not check.ok:
+        raise typer.Exit(code=1)
+
+
+@strategy_app.command("new")
+def strategy_new(
+    paper_id: Annotated[str, typer.Argument(help="Paper ID in the library.")],
+    symbol: Annotated[str, typer.Option("--symbol", help="The ticker it trades, e.g. SPY.")],
+    strategy_id: Annotated[
+        str | None, typer.Option("--id", help="Strategy ID (default: the paper ID).")
+    ] = None,
+) -> None:
+    """Create research.strategies_path/<id>/ from the paper's spec. Never overwrites."""
+    from paper2prod.backtest.runner import Paths
+    from paper2prod.research.store import LibraryError
+    from paper2prod.research.template import TemplateError, create_strategy
+
+    settings = _settings_or_exit()
+    root = Paths(Path.cwd().resolve(), settings).strategy_roots[0]
+    try:
+        folder = create_strategy(
+            _paper_store(settings),
+            paper_id,
+            root,
+            strategy_id=strategy_id or paper_id,
+            symbol=symbol,
+        )
+    except (TemplateError, LibraryError) as exc:
+        typer.echo(f"ERROR  {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"Created {folder}/strategy.py and strategy.yaml")
+    typer.echo("Next: write your signal in on_bar, then run it:")
+    typer.echo(f"  uv run p2p backtest run {folder.name} --data synthetic")
 
 
 if __name__ == "__main__":

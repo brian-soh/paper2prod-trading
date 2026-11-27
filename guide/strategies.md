@@ -3,6 +3,18 @@
 You write each strategy yourself, from the paper's spec. Paper2Prod runs it on the catalog with
 IBKR costs and records every run.
 
+## Starting from the template
+
+Once a paper's spec passes the spec check (see [research-library.md](research-library.md#the-spec-check)),
+create its folder from the template, on the paper's page or with:
+
+```bash
+uv run p2p strategy new gao2018 --symbol SPY --id gao2018-long
+```
+
+You get `strategy.yaml` and a `strategy.py` with the spec copied in as comments and an empty
+`on_bar` for your signal. [examples/gao2018-demo](../examples/gao2018-demo) is a finished one.
+
 ## Where strategies live
 
 One folder per strategy, holding `strategy.yaml` and the Python code:
@@ -68,6 +80,7 @@ What the base class gives you:
 | `buy(shares, limit=None)`, `sell(shares, limit=None)` | Market, or limit (a day order). Return `False` when a guard blocks the order |
 | `flatten()` | Cancel working orders and sell everything at market |
 | `on_ready()`, `on_session_open(session)` | Hooks for setup |
+| `self.session_open`, `self.session_close`, `self.flatten_at` | Today's open, close and flatten time (UTC datetimes) from the exchange calendar, early closes included; `None` outside a session |
 | `record(name, value, on_price=False)` | Log a signal's value for the run's chart (see below) |
 
 Override `on_ready` rather than `on_start`. If you do override `on_start` or `handle_event`, call

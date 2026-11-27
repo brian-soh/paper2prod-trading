@@ -37,7 +37,7 @@
     {% if run.synthetic %}<span class="tag tag-synthetic">SYNTHETIC</span>{% endif %}
     <div class="chart-nav">
       <button type="button" class="btn btn-small" id="chart-prev" disabled>◀ Previous trade</button>
-      <label class="sr-only" for="chart-date">Session</label>
+      <label class="visually-hidden" for="chart-date">Session</label>
       <input type="date" id="chart-date" min="{{ run.start }}" max="{{ run.end }}">
       <button type="button" class="btn btn-small" id="chart-next" disabled>Next trade ▶</button>
     </div>
@@ -49,7 +49,7 @@
   <p class="small faint chart-key"><span class="key-buy" aria-hidden="true">▲</span> buy fill · <span class="key-sell" aria-hidden="true">▼</span> sell fill · dashed line: flatten time · times in {{ tz_name }}</p>
   <div class="table-wrap">
     <table class="runs chart-fills" id="chart-fills" hidden>
-      <caption class="sr-only">Fills in this session</caption>
+      <caption class="visually-hidden">Fills in this session</caption>
       <thead><tr><th>Time</th><th>Side</th><th class="num">Shares</th><th class="num">Price</th><th class="num">Value</th><th class="num">Costs</th><th>Placed by</th></tr></thead>
       <tbody></tbody>
     </table>

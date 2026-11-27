@@ -236,7 +236,6 @@ table.runs th.num, table.runs td.num { text-align: right; white-space: nowrap; }
 .card .h2 + .meta-strip { margin-bottom: 16px; }
 
 /* --- run chart (M3.1) ----------------------------------------------------------------- */
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .chart-card { padding: var(--space-4); margin-bottom: var(--space-5); }
 .chart-head { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; margin-bottom: var(--space-2); }
 .chart-head .h2 { margin: 0; }
@@ -254,3 +253,15 @@ table.runs th.num, table.runs td.num { text-align: right; white-space: nowrap; }
 #chart-daily .u-over { cursor: pointer; }
 .chart-card .u-legend { color: var(--text-2); font-size: var(--fs-meta); font-family: var(--font-mono); text-align: left; }
 .chart-card .u-legend .u-marker { border-radius: 2px; }
+
+/* --- spec check and strategy template (M4) --------------------------------------------- */
+.spec-check, .template-card { padding: var(--space-3) var(--space-4); margin: var(--space-3) 0; }
+.spec-check .h3, .template-card .h3 { margin: 0 0 var(--space-2); font-size: var(--fs-body); font-weight: 600; }
+.issue-list { margin: 0 0 var(--space-2); padding: 0; list-style: none; font-size: var(--fs-dense); }
+.issue-list li { padding: 4px 0; border-bottom: 1px solid var(--divider); }
+.issue-list li:last-child { border-bottom: 0; }
+.issue-kind { display: inline-block; min-width: 64px; font-size: var(--fs-meta); font-weight: 600; }
+.issue-error .issue-kind { color: var(--critical-ink); }
+.issue-warn .issue-kind { color: var(--warning-ink); }
+.template-form { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: flex-end; }
+.template-form input { min-width: 160px; }

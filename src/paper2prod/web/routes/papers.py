@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from pydantic import ValidationError
 from starlette.datastructures import FormData, UploadFile
 
+from paper2prod.backtest.strategies import ID_RE
 from paper2prod.research.overlap import Overlap, overlap
 from paper2prod.research.seeds import import_entries, load_seeds
 from paper2prod.research.spec import FIELD_DEFS, Citation, Spec, SpecField
@@ -28,6 +29,8 @@ from paper2prod.research.store import (
     PaperNotFound,
     PaperStore,
 )
+from paper2prod.research.template import TemplateError, create_strategy
+from paper2prod.research.validate import SpecCheck, check_spec
 
 router = APIRouter()
 
@@ -297,8 +300,13 @@ def _paper_context(request: Request, paper_id: str, tab: str = "spec") -> dict[s
     except LibraryError as exc:
         spec, spec_error = Spec.empty(paper_id), str(exc)
     coverage = request.app.state.catalog_coverage()
+    spec_check: SpecCheck | None = None
+    if spec_error is None:
+        spec_check = check_spec(spec, paper, store.pdf_path(paper_id))
     return {
         "paper": paper,
+        "spec_check": spec_check,
+        "strategies_dir": request.app.state.strategies_dir_display,
         "coverage": coverage,
         "paper_overlap": overlap(paper, coverage),
         "spec": spec,
@@ -319,9 +327,15 @@ def _paper_context(request: Request, paper_id: str, tab: str = "spec") -> dict[s
 
 
 @router.get("/papers/{paper_id}", response_class=HTMLResponse)
-def paper_page(request: Request, paper_id: str, tab: str = "spec", done: str = "") -> HTMLResponse:
+def paper_page(
+    request: Request, paper_id: str, tab: str = "spec", done: str = "", strategy: str = ""
+) -> HTMLResponse:
     ctx = _paper_context(request, paper_id, tab)
     ctx["done"] = DONE_MESSAGES.get(done, "")
+    # Only an ID that names an existing strategy folder is echoed back.
+    folder = request.app.state.strategies_dir / strategy
+    if done == "strategy" and ID_RE.fullmatch(strategy) and folder.is_dir():
+        ctx["created_strategy"] = strategy
     return _render(request, "paper.html", **ctx)
 
 
@@ -385,6 +399,24 @@ async def save_spec(request: Request, paper_id: str) -> Response:
     except (ValidationError, LibraryError) as exc:
         return _paper_error(request, paper_id, exc)
     return _redirect(f"/papers/{paper_id}", done="spec")
+
+
+@router.post("/papers/{paper_id}/strategy", response_model=None)
+async def new_strategy(request: Request, paper_id: str) -> Response:
+    """Create a strategy folder from this paper's spec (the template; never trading logic)."""
+    _get_paper(request, paper_id)
+    form = await request.form()
+    try:
+        folder = create_strategy(
+            _store(request),
+            paper_id,
+            request.app.state.strategies_dir,
+            strategy_id=_form_str(form, "strategy_id"),
+            symbol=_form_str(form, "symbol"),
+        )
+    except (TemplateError, LibraryError) as exc:
+        return _paper_error(request, paper_id, LibraryError(str(exc)))
+    return _redirect(f"/papers/{paper_id}", done="strategy", strategy=folder.name)
 
 
 @router.post("/papers/{paper_id}/notes", response_model=None)

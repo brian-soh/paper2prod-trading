@@ -37,7 +37,7 @@
         <input type="hidden" name="action" value="set">
         <label class="visually-hidden" for="status-to">Change status</label>
         <select id="status-to" name="to">
-          {% for s in user_statuses %}<option value="{{ s }}" {% if s == paper.status %}selected{% endif %}>{{ STATUS_LABELS[s] }}</option>{% endfor %}
+          {% for s in user_statuses %}{% set blocked = s == 'spec_written' and s != paper.status and not (spec_check and spec_check.ok) %}<option value="{{ s }}" {% if s == paper.status %}selected{% endif %}{% if blocked %} disabled title="The spec check has errors: fix them first"{% endif %}>{{ STATUS_LABELS[s] }}{% if blocked %} (spec check has errors){% endif %}</option>{% endfor %}
         </select>
         <button class="btn btn-small" type="submit">Set</button>
       </form>
@@ -64,6 +64,12 @@
 </div>
 
 {% include "partials/messages.html" %}
+{% if created_strategy %}
+<div class="banner banner-good" role="status"><span class="icon" aria-hidden="true">✓</span>
+  <div>Created <span class="mono">{{ strategies_dir }}/{{ created_strategy }}/</span> (<span class="mono">strategy.py</span>, <span class="mono">strategy.yaml</span>). Write your signal in <span class="mono">on_bar</span>, then run
+    <span class="mono">uv run p2p backtest run {{ created_strategy }} --data synthetic</span>.</div>
+</div>
+{% endif %}
 {% for m in paper.stale_marks[-3:] %}
 <div class="banner banner-warn" role="status"><span class="icon" aria-hidden="true">!</span>
   <div>{{ 'Publication date' if m.field == 'published' else 'Sample period' }} changed on {{ m.at|local_dt }}
@@ -102,6 +108,18 @@
     </div>
 
     {% if tab == 'spec' %}
+    {% if spec_check %}
+    <section class="card spec-check" aria-labelledby="spec-check-h">
+      <h2 class="h3" id="spec-check-h">Spec check · {% if spec_check.ok %}<span class="note-good">✓ {{ spec_check.summary() }}</span>{% else %}<span class="note-warn">{{ spec_check.summary() }}</span>{% endif %}</h2>
+      {% if spec_check.errors or spec_check.warnings %}
+      <ul class="issue-list">
+        {% for i in spec_check.errors %}<li class="issue-error"><span class="issue-kind">Error</span> <strong>{{ i.label }}</strong>: {{ i.message }}</li>{% endfor %}
+        {% for i in spec_check.warnings %}<li class="issue-warn"><span class="issue-kind">Warning</span> <strong>{{ i.label }}</strong>: {{ i.message }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+      <p class="small faint">Every field needs text and a citation, and every quote must appear on its page of the PDF. <strong>Spec written</strong> and the strategy template need no errors; warnings don't block.</p>
+    </section>
+    {% endif %}
     <form method="post" action="/papers/{{ paper.id }}/spec">
       {% for fd in field_defs %}
       {% set f = spec.fields[fd.key] %}
@@ -146,10 +164,23 @@
       {% endfor %}
       <div class="form-actions">
         <button class="btn btn-primary" type="submit">Save spec</button>
-        <button class="btn" type="button" disabled title="Arrives after the backtest runner (M3)">Create strategy file from template · after M3</button>
         <span class="small faint">Deviations are copied into every report for this strategy.</span>
       </div>
     </form>
+    <section class="card template-card" aria-labelledby="template-h">
+      <h2 class="h3" id="template-h">Create strategy file from template</h2>
+      {% if spec_check and spec_check.ok %}
+      <p class="small faint">Writes <span class="mono">{{ strategies_dir }}/&lt;id&gt;/strategy.py</span> and <span class="mono">strategy.yaml</span>: the spec copied in as comments and an empty strategy class for you to write. It never overwrites a folder.</p>
+      <form method="post" action="/papers/{{ paper.id }}/strategy" class="template-form">
+        <label class="field"><span>Strategy ID</span><input type="text" name="strategy_id" value="{{ paper.id }}" required pattern="[a-z0-9][a-z0-9\-]{0,62}" class="mono"></label>
+        <label class="field"><span>Symbol</span><input type="text" name="symbol" required pattern="[A-Za-z][A-Za-z0-9.]{0,9}" placeholder="e.g. SPY" class="mono"></label>
+        <button class="btn" type="submit">Create strategy file</button>
+      </form>
+      {% else %}
+      <button class="btn" type="button" disabled>Create strategy file</button>
+      <span class="small faint">Fix the spec check's errors first.</span>
+      {% endif %}
+    </section>
     <template id="cite-template">
       <div class="cite-row">
         <input type="number" name="__KEY__-page" min="1" required aria-label="Page" placeholder="Page">
