@@ -78,5 +78,36 @@ def config_show(
     typer.echo(yaml.safe_dump(settings.model_dump(mode="json"), sort_keys=False).rstrip())
 
 
+@app.command("app")
+def run_app(
+    port: Annotated[int, typer.Option(help="Port on 127.0.0.1 to serve on.")] = 8000,
+    open_browser: Annotated[
+        bool, typer.Option("--open/--no-open", help="Open the app in your browser.")
+    ] = True,
+) -> None:
+    """Start the research app on this machine only (http://127.0.0.1:PORT)."""
+    import threading
+    import webbrowser
+
+    import uvicorn
+
+    from paper2prod.web.app import allowed_hosts_for, create_app
+
+    try:
+        settings = load_settings()
+    except ConfigError as exc:
+        typer.echo(f"ERROR  {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    application = create_app(settings, allowed_hosts=allowed_hosts_for(port))
+    url = f"http://127.0.0.1:{port}/papers"
+    typer.echo(f"Paper2Prod research app: {url}  (Ctrl+C to stop)")
+    typer.echo(f"Library: {application.state.store.root}")
+    if open_browser:
+        threading.Timer(1.0, webbrowser.open, args=(url,)).start()
+    # Bound to 127.0.0.1 only: the app is never reachable from other machines.
+    uvicorn.run(application, host="127.0.0.1", port=port, log_level="warning")
+
+
 if __name__ == "__main__":
     app()

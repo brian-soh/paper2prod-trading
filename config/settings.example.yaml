@@ -21,3 +21,10 @@ ibkr:
 
 data:
   catalog_path: data/catalog
+
+research:
+  # Your paper library: one folder per paper (paper.yaml, spec.yaml, notes.md, paper.pdf).
+  # Gitignored by default. Point it at a private repo or a synced folder to back it up.
+  library_path: library
+  # Largest PDF the research app accepts, in MB.
+  max_pdf_mb: 100

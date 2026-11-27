@@ -58,6 +58,7 @@ and configured: your timezone, currency, account and limits all live in config.
 | Milestone | State |
 |---|---|
 | M0 Repo skeleton | ✅ done |
+| Research app: paper library, paper + spec, notes, import | ✅ done |
 | M1 Data layer (calendar, synthetic data, Databento catalog) | planned |
 | M2 Spec + paper library | planned |
 | M3 Cost model + backtest runner | planned |
@@ -78,10 +79,15 @@ uv sync
 cp config/settings.example.yaml config/settings.yaml   # then edit for your setup
 cp config/costs.example.yaml config/costs.yaml
 uv run p2p config check
-uv run pytest
+uv run p2p app          # the research app at http://127.0.0.1:8000
 ```
 
-Data commands come in M1. The goal is that `uv run p2p data synth --seed 42` works with no API keys.
+The research app keeps your paper library as plain files in `library/` (gitignored): one folder
+per paper with its metadata, spec, notes and PDF. See [guide/research-library.md](guide/research-library.md)
+and [guide/config-reference.md](guide/config-reference.md).
+
+Run the tests with `uv run pytest`. Data commands come in M1: the goal is that
+`uv run p2p data synth --seed 42` works with no API keys.
 
 ## License
 

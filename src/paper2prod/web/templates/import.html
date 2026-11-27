@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% set nav = 'library' %}
+{% block title %}Import from list{% endblock %}
+{% block main %}
+<div class="breadcrumb"><a href="/papers">Library</a> / Import from list</div>
+<div class="page-head"><div class="grow">
+  <h1>Import from list</h1>
+  <p>Pick papers to add as To read. Only the title, link and asset class are copied; you fill in authors, dates, the sample period, holding period and long-only status from each paper. No performance figures are imported.</p>
+</div></div>
+{% if error %}<div class="banner banner-error" role="alert"><span class="icon" aria-hidden="true">!</span><div class="mono small">{{ error }}</div></div>{% endif %}
+
+{% if seeds %}
+<nav class="tabs-status" aria-label="Lists">
+  {% for s in seeds %}<a href="/papers/import?list={{ s.key }}" {% if current and s.key == current.key %}aria-current="true"{% endif %}>{{ s.name }} <span class="mono">{{ s.entries|length }}</span></a>{% endfor %}
+</nav>
+{% endif %}
+
+{% if not current %}
+  <div class="card empty"><h2>No seed lists</h2><p>Put list files in <span class="mono">seeds/</span>.</p></div>
+{% elif not current.entries %}
+  <div class="card empty"><h2>{{ current.name }} is empty</h2><p>Add entries to <span class="mono">seeds/{{ current.key }}.yaml</span>, each with a title, link and asset class.</p></div>
+{% else %}
+  <p class="small muted">Source: <a href="{{ current.source }}" target="_blank" rel="noopener noreferrer">{{ current.source }}</a>{% if current.retrieved %} · retrieved <span class="mono">{{ current.retrieved }}</span>{% endif %} · file <span class="mono">seeds/{{ current.key }}.yaml</span></p>
+  <form method="post" action="/papers/import">
+    <input type="hidden" name="list" value="{{ current.key }}">
+    {% for group, items in current.groups().items() %}
+    {% set gid = loop.index %}
+    {% set available = items|rejectattr('1.link', 'in', in_library)|list %}
+    <div class="card group">
+      <div class="group-head">
+        <h2>{{ group }}</h2><span class="small faint mono">{{ items|length }}</span>
+        <label class="small muted" style="margin-left:auto;display:flex;gap:6px;align-items:center">
+          <input type="checkbox" data-select-group="{{ gid }}" {% if not available %}disabled{% endif %}> Select all</label>
+      </div>
+      {% for i, e in items %}
+      {% set have = e.link in in_library %}
+      <label class="entry">
+        <input type="checkbox" name="entry" value="{{ i }}" data-group="{{ gid }}" {% if have %}disabled{% endif %}>
+        <span>{{ e.title }} <a class="small" href="{{ e.link }}" target="_blank" rel="noopener noreferrer">source ↗</a></span>
+        {% if have %}<span class="in-lib small faint">✓ In library</span>{% endif %}
+      </label>
+      {% endfor %}
+    </div>
+    {% endfor %}
+    <div class="sticky-bar">
+      <button class="btn btn-primary" id="import-submit" type="submit">Import selected as To read</button>
+      <span class="small muted" id="selected-count" aria-live="polite"></span>
+    </div>
+  </form>
+{% endif %}
+{% endblock %}

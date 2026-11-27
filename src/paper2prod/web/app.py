@@ -1,0 +1,131 @@
+"""The research app: a local FastAPI + Jinja + HTMX web app for your paper library.
+
+It runs on your own machine and only answers on 127.0.0.1. Two checks guard it:
+
+- Host must be ``127.0.0.1:<port>`` or ``localhost:<port>``. This blocks DNS-rebinding
+  attacks, where a website resolves its own name to 127.0.0.1 to reach local apps.
+- Every POST must come from the app's own pages (same ``Origin``, or ``Referer`` when a
+  browser leaves Origin out). This blocks other websites from submitting forms to it.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from fastapi import FastAPI, Request
+from fastapi.responses import PlainTextResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from starlette.middleware.base import BaseHTTPMiddleware
+
+from paper2prod import __version__
+from paper2prod.config import Settings
+from paper2prod.research.store import (
+    HOLDING_LABELS,
+    LONG_ONLY_LABELS,
+    STATUS_LABELS,
+    PaperStore,
+)
+
+WEB_DIR = Path(__file__).resolve().parent
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; font-src 'self'; frame-src 'self'; object-src 'self'; "
+    "frame-ancestors 'self'; base-uri 'none'; form-action 'self'"
+)
+
+
+class LocalOnlyMiddleware(BaseHTTPMiddleware):
+    def __init__(self, app, allowed_hosts: set[str]) -> None:
+        super().__init__(app)
+        self.allowed_hosts = allowed_hosts
+        self.allowed_origins = {f"http://{h}" for h in allowed_hosts}
+
+    async def dispatch(self, request: Request, call_next):
+        host = request.headers.get("host", "")
+        if host not in self.allowed_hosts:
+            return PlainTextResponse("Host not allowed", status_code=403)
+        if request.method not in SAFE_METHODS and not self._same_origin(request):
+            return PlainTextResponse(
+                "Refused: this request didn't come from the research app's own pages.",
+                status_code=403,
+            )
+        response = await call_next(request)
+        response.headers.setdefault("Content-Security-Policy", CSP)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "same-origin")
+        return response
+
+    def _same_origin(self, request: Request) -> bool:
+        origin = request.headers.get("origin")
+        if origin is not None:
+            return origin in self.allowed_origins
+        referer = request.headers.get("referer", "")
+        return any(referer.startswith(f"{o}/") for o in self.allowed_origins)
+
+
+def allowed_hosts_for(port: int) -> set[str]:
+    return {f"127.0.0.1:{port}", f"localhost:{port}"}
+
+
+def create_app(
+    settings: Settings,
+    *,
+    allowed_hosts: set[str],
+    base_dir: Path | None = None,
+) -> FastAPI:
+    """Build the app. ``base_dir`` is what relative config paths resolve against."""
+    base = (base_dir or Path.cwd()).resolve()
+    library = settings.research.library_path
+    seeds = settings.research.seeds_path
+    library = library if library.is_absolute() else base / library
+    seeds = seeds if seeds.is_absolute() else base / seeds
+
+    app = FastAPI(title="Paper2Prod Research", version=__version__, docs_url=None, redoc_url=None)
+    app.add_middleware(LocalOnlyMiddleware, allowed_hosts=allowed_hosts)
+    app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
+
+    templates = Jinja2Templates(directory=WEB_DIR / "templates")
+    tz = ZoneInfo(settings.display_timezone)
+
+    def local_dt(value: datetime | None, fmt: str = "%b %-d, %Y %H:%M") -> str:
+        if value is None:
+            return ""
+        return value.astimezone(tz).strftime(fmt)
+
+    env = templates.env
+    env.filters["local_dt"] = local_dt
+    env.globals.update(
+        STATUS_LABELS=STATUS_LABELS,
+        HOLDING_LABELS=HOLDING_LABELS,
+        LONG_ONLY_LABELS=LONG_ONLY_LABELS,
+        tz_name=settings.display_timezone,
+        version=__version__,
+    )
+
+    app.state.settings = settings
+    app.state.store = PaperStore(library, max_pdf_bytes=settings.research.max_pdf_mb * 1024 * 1024)
+    app.state.seeds_dir = seeds
+    app.state.templates = templates
+    app.state.library_display = _display_path(library, base)
+
+    from paper2prod.web.routes.papers import router
+
+    app.include_router(router)
+
+    @app.get("/", include_in_schema=False)
+    def home() -> RedirectResponse:
+        return RedirectResponse("/papers", status_code=303)
+
+    return app
+
+
+def _display_path(path: Path, base: Path) -> str:
+    try:
+        return str(path.relative_to(base))
+    except ValueError:
+        return str(path)

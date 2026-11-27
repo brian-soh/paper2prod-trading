@@ -1,0 +1,407 @@
+"""Routes for the paper library, a paper's page, and importing from seed lists."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from datetime import date
+from typing import Any
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from pydantic import ValidationError
+from starlette.datastructures import FormData, UploadFile
+
+from paper2prod.research.seeds import import_entries, load_seeds
+from paper2prod.research.spec import FIELD_DEFS, Citation, Spec, SpecField
+from paper2prod.research.store import (
+    PDF_FILE,
+    SPEC_FILE,
+    STATUSES,
+    USER_STATUSES,
+    LibraryError,
+    Paper,
+    PaperMeta,
+    PaperNotFound,
+    PaperStore,
+)
+
+router = APIRouter()
+
+# Messages shown after a redirect. Only fixed codes travel in the URL, never free text.
+DONE_MESSAGES = {
+    "added": "Paper added.",
+    "meta": "Details saved.",
+    "spec": "Spec saved.",
+    "notes": "Notes saved.",
+    "pdf": "PDF saved.",
+    "status": "Status changed.",
+    "rejected": "Paper rejected. The reason is kept in its history.",
+    "reopened": "Paper reopened.",
+    "opened": "Opened notes.md in your default app.",
+}
+
+
+# --- helpers ---------------------------------------------------------------------------------
+
+
+def _store(request: Request) -> PaperStore:
+    return request.app.state.store
+
+
+def _render(request: Request, name: str, status_code: int = 200, **ctx: Any) -> HTMLResponse:
+    ctx.setdefault("library_display", request.app.state.library_display)
+    return request.app.state.templates.TemplateResponse(request, name, ctx, status_code=status_code)
+
+
+def _get_paper(request: Request, paper_id: str) -> Paper:
+    try:
+        return _store(request).get(paper_id)
+    except PaperNotFound as exc:
+        raise HTTPException(status_code=404, detail="No such paper") from exc
+
+
+def _redirect(url: str, **params: str) -> RedirectResponse:
+    query = urlencode({k: v for k, v in params.items() if v})
+    return RedirectResponse(f"{url}?{query}" if query else url, status_code=303)
+
+
+def _errors(exc: ValidationError | LibraryError) -> list[str]:
+    if isinstance(exc, LibraryError):
+        return [str(exc)]
+    out = []
+    for err in exc.errors():
+        loc = ".".join(str(p) for p in err["loc"] if p != "__root__")
+        msg = err["msg"].removeprefix("Value error, ")
+        out.append(f"{loc}: {msg}" if loc else msg)
+    return out
+
+
+def _form_str(form: FormData, key: str) -> str:
+    value = form.get(key, "")
+    return value if isinstance(value, str) else ""
+
+
+def _meta_from_form(form: FormData) -> dict[str, Any]:
+    authors = _form_str(form, "authors").replace("\n", ";")
+    return {
+        "title": _form_str(form, "title"),
+        "authors": authors,
+        "venue": _form_str(form, "venue").strip(),
+        "published": _form_str(form, "published"),
+        "link": _form_str(form, "link"),
+        "asset_class": _form_str(form, "asset_class").strip(),
+        "universe": _form_str(form, "universe").strip(),
+        "holding": {
+            "bucket": _form_str(form, "holding_bucket") or "unknown",
+            "note": _form_str(form, "holding_note").strip(),
+        },
+        "long_only": _form_str(form, "long_only") or "unknown",
+        "sample": {
+            "start": _form_str(form, "sample_start"),
+            "end": _form_str(form, "sample_end"),
+        },
+    }
+
+
+async def _upload_bytes(form: FormData, key: str) -> bytes | None:
+    upload = form.get(key)
+    if not isinstance(upload, UploadFile) or not upload.filename:
+        return None
+    return await upload.read()
+
+
+# --- library ---------------------------------------------------------------------------------
+
+
+def _filtered(papers: list[Paper], q: str, holding: str, long_only: str) -> list[Paper]:
+    q = q.strip().lower()
+    out = []
+    for p in papers:
+        if q and q not in p.title.lower() and q not in " ".join(p.authors).lower():
+            continue
+        if holding == "intraday" and p.holding.bucket not in {"intraday", "unknown"}:
+            continue
+        if long_only == "exists" and p.long_only != "yes":
+            continue
+        if long_only == "missing" and p.long_only != "no":
+            continue
+        out.append(p)
+    return out
+
+
+@router.get("/papers", response_class=HTMLResponse)
+def library(
+    request: Request,
+    status: str = "all",
+    q: str = "",
+    holding: str = "intraday",
+    long_only: str = "any",
+    imported: str = "",
+    skipped: str = "",
+) -> HTMLResponse:
+    status = status if status in {"all", *STATUSES} else "all"
+    holding = holding if holding in {"intraday", "any"} else "intraday"
+    long_only = long_only if long_only in {"any", "exists", "missing"} else "any"
+
+    papers, load_errors = _store(request).all()
+    matching = _filtered(papers, q, holding, long_only)
+    counts = {s: sum(1 for p in matching if p.status == s) for s in STATUSES}
+    counts["all"] = len(matching)
+    rows = matching if status == "all" else [p for p in matching if p.status == status]
+
+    ctx = {
+        "papers": rows,
+        "total": len(papers),
+        "counts": counts,
+        "filters": {"status": status, "q": q, "holding": holding, "long_only": long_only},
+        "load_errors": load_errors,
+        "imported": imported,
+        "skipped": skipped,
+    }
+    template = (
+        "partials/library_results.html"
+        if request.headers.get("hx-request") and request.headers.get("hx-target") == "results"
+        else "library.html"
+    )
+    return _render(request, template, **ctx)
+
+
+# --- add / edit ------------------------------------------------------------------------------
+
+
+@router.get("/papers/new", response_class=HTMLResponse)
+def new_paper_form(request: Request) -> HTMLResponse:
+    return _render(request, "paper_form.html", paper=None, values=None, errors=[])
+
+
+@router.post("/papers/new", response_model=None)
+async def create_paper(request: Request) -> Response:
+    form = await request.form()
+    values = _meta_from_form(form)
+    store = _store(request)
+    try:
+        meta = PaperMeta.model_validate(values)
+        pdf = await _upload_bytes(form, "pdf")
+        if pdf is not None and not pdf.startswith(b"%PDF-"):
+            raise LibraryError("that file isn't a PDF")
+        paper = store.create(meta)
+        if pdf is not None:
+            store.save_pdf(paper.id, pdf)
+    except (ValidationError, LibraryError) as exc:
+        return _render(
+            request, "paper_form.html", 422, paper=None, values=values, errors=_errors(exc)
+        )
+    return _redirect(f"/papers/{paper.id}", done="added")
+
+
+@router.get("/papers/{paper_id}/edit", response_class=HTMLResponse)
+def edit_paper_form(request: Request, paper_id: str) -> HTMLResponse:
+    paper = _get_paper(request, paper_id)
+    return _render(request, "paper_form.html", paper=paper, values=None, errors=[])
+
+
+@router.post("/papers/{paper_id}/edit", response_model=None)
+async def edit_paper(request: Request, paper_id: str) -> Response:
+    paper = _get_paper(request, paper_id)
+    form = await request.form()
+    values = _meta_from_form(form)
+    try:
+        _store(request).update_meta(paper_id, PaperMeta.model_validate(values))
+    except (ValidationError, LibraryError) as exc:
+        return _render(
+            request, "paper_form.html", 422, paper=paper, values=values, errors=_errors(exc)
+        )
+    return _redirect(f"/papers/{paper_id}", done="meta")
+
+
+# --- import ----------------------------------------------------------------------------------
+
+
+@router.get("/papers/import", response_class=HTMLResponse)
+def import_form(request: Request, list: str = "") -> HTMLResponse:
+    try:
+        seeds = load_seeds(request.app.state.seeds_dir)
+        error = None
+    except LibraryError as exc:
+        seeds, error = [], str(exc)
+    current = next((s for s in seeds if s.key == list), seeds[0] if seeds else None)
+    return _render(
+        request,
+        "import.html",
+        seeds=seeds,
+        current=current,
+        in_library=_store(request).links(),
+        error=error,
+    )
+
+
+@router.post("/papers/import", response_model=None)
+async def import_selected(request: Request) -> Response:
+    form = await request.form()
+    key = _form_str(form, "list")
+    seeds = {s.key: s for s in load_seeds(request.app.state.seeds_dir)}
+    if key not in seeds:
+        raise HTTPException(status_code=400, detail="Unknown list")
+    try:
+        indices = [int(v) for v in form.getlist("entry") if isinstance(v, str)]
+        created, skipped = import_entries(_store(request), seeds[key], indices)
+    except (ValueError, LibraryError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _redirect(
+        "/papers",
+        status="to_read",
+        holding="any",
+        imported=str(len(created)),
+        skipped=str(skipped) if skipped else "",
+    )
+
+
+# --- one paper -------------------------------------------------------------------------------
+
+
+def _paper_context(request: Request, paper_id: str, tab: str = "spec") -> dict[str, Any]:
+    paper = _get_paper(request, paper_id)
+    store = _store(request)
+    try:
+        spec, spec_error = store.get_spec(paper_id), None
+    except LibraryError as exc:
+        spec, spec_error = Spec.empty(paper_id), str(exc)
+    return {
+        "paper": paper,
+        "spec": spec,
+        "spec_error": spec_error,
+        "field_defs": FIELD_DEFS,
+        "notes": store.get_notes(paper_id),
+        "has_pdf": store.pdf_path(paper_id) is not None,
+        "tab": tab if tab in {"spec", "notes", "history"} else "spec",
+        "done": "",
+        "user_statuses": [s for s in STATUSES if s in USER_STATUSES],
+        "spec_path": f"{request.app.state.library_display}/{paper_id}/{SPEC_FILE}",
+        "notes_path": str(store.file(paper_id, "notes.md")),
+        "today": date.today().isoformat(),
+        "errors": [],
+    }
+
+
+@router.get("/papers/{paper_id}", response_class=HTMLResponse)
+def paper_page(request: Request, paper_id: str, tab: str = "spec", done: str = "") -> HTMLResponse:
+    ctx = _paper_context(request, paper_id, tab)
+    ctx["done"] = DONE_MESSAGES.get(done, "")
+    return _render(request, "paper.html", **ctx)
+
+
+def _paper_error(
+    request: Request, paper_id: str, exc: LibraryError | ValidationError, tab: str = "spec"
+) -> Response:
+    ctx = _paper_context(request, paper_id, tab)
+    ctx["errors"] = _errors(exc)
+    return _render(request, "paper.html", 422, **ctx)
+
+
+@router.post("/papers/{paper_id}/status", response_model=None)
+async def change_status(request: Request, paper_id: str) -> Response:
+    _get_paper(request, paper_id)
+    form = await request.form()
+    action = _form_str(form, "action")
+    store = _store(request)
+    try:
+        if action == "reject":
+            store.reject(paper_id, _form_str(form, "reason"))
+            done = "rejected"
+        elif action == "reopen":
+            store.reopen(paper_id, _form_str(form, "reason"))
+            done = "reopened"
+        elif action == "set":
+            store.set_status(paper_id, _form_str(form, "to"))
+            done = "status"
+        else:
+            raise LibraryError("unknown status action")
+    except LibraryError as exc:
+        return _paper_error(request, paper_id, exc)
+    return _redirect(f"/papers/{paper_id}", done=done)
+
+
+@router.post("/papers/{paper_id}/spec", response_model=None)
+async def save_spec(request: Request, paper_id: str) -> Response:
+    _get_paper(request, paper_id)
+    form = await request.form()
+    try:
+        fields: dict[str, SpecField] = {}
+        for fd in FIELD_DEFS:
+            pages = form.getlist(f"{fd.key}-page")
+            quotes = form.getlist(f"{fd.key}-quote")
+            citations = []
+            for page, quote in zip(pages, quotes, strict=False):
+                page = page.strip() if isinstance(page, str) else ""
+                quote = quote.strip() if isinstance(quote, str) else ""
+                if not page and not quote:
+                    continue
+                if not page.isdigit():
+                    raise LibraryError(f"{fd.label}: each citation needs a page number")
+                citations.append(Citation(page=int(page), quote=quote))
+            fields[fd.key] = SpecField(
+                value=_form_str(form, f"{fd.key}-value").replace("\r\n", "\n").strip(),
+                deviation=_form_str(form, f"{fd.key}-deviation").replace("\r\n", "\n").strip(),
+                citations=citations,
+            )
+        store = _store(request)
+        current = store.get_spec(paper_id)
+        store.save_spec(Spec(paper_id=paper_id, demo=current.demo, fields=fields))
+    except (ValidationError, LibraryError) as exc:
+        return _paper_error(request, paper_id, exc)
+    return _redirect(f"/papers/{paper_id}", done="spec")
+
+
+@router.post("/papers/{paper_id}/notes", response_model=None)
+async def save_notes(request: Request, paper_id: str) -> Response:
+    _get_paper(request, paper_id)
+    form = await request.form()
+    _store(request).save_notes(paper_id, _form_str(form, "notes"))
+    return _redirect(f"/papers/{paper_id}", tab="notes", done="notes")
+
+
+@router.post("/papers/{paper_id}/notes/open", response_model=None)
+def open_notes(request: Request, paper_id: str) -> Response:
+    _get_paper(request, paper_id)
+    path = _store(request).file(paper_id, "notes.md")
+    path.touch(exist_ok=True)
+    if sys.platform == "darwin":
+        subprocess.Popen(["open", str(path)])
+    elif sys.platform.startswith("win"):
+        os.startfile(path)  # type: ignore[attr-defined]
+    else:
+        subprocess.Popen(["xdg-open", str(path)])
+    return _redirect(f"/papers/{paper_id}", tab="notes", done="opened")
+
+
+@router.get("/papers/{paper_id}/pdf", response_model=None)
+def get_pdf(request: Request, paper_id: str) -> Response:
+    _get_paper(request, paper_id)
+    path = _store(request).pdf_path(paper_id)
+    if path is None:
+        raise HTTPException(status_code=404, detail="No PDF for this paper")
+    return FileResponse(
+        path,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{paper_id}.pdf"'},
+    )
+
+
+@router.post("/papers/{paper_id}/pdf", response_model=None)
+async def upload_pdf(request: Request, paper_id: str) -> Response:
+    _get_paper(request, paper_id)
+    form = await request.form()
+    data = await _upload_bytes(form, "pdf")
+    try:
+        if data is None:
+            raise LibraryError("choose a PDF file to upload")
+        _store(request).save_pdf(paper_id, data)
+    except LibraryError as exc:
+        return _paper_error(request, paper_id, exc)
+    return _redirect(f"/papers/{paper_id}", done="pdf")
+
+
+__all__ = ["PDF_FILE", "router"]

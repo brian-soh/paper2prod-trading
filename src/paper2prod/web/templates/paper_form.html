@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% set nav = 'library' %}
+{% set editing = paper is not none %}
+{# Values come from the failed submission if there is one, else from the saved paper. #}
+{% if values %}
+  {% set v = values %}
+{% elif editing %}
+  {% set v = {'title': paper.title, 'authors': paper.authors|join('; '), 'venue': paper.venue, 'published': paper.published or '',
+              'link': paper.link or '', 'asset_class': paper.asset_class, 'universe': paper.universe,
+              'holding': {'bucket': paper.holding.bucket, 'note': paper.holding.note}, 'long_only': paper.long_only,
+              'sample': {'start': paper.sample.start or '', 'end': paper.sample.end or ''}} %}
+{% else %}
+  {% set v = {'title': '', 'authors': '', 'venue': '', 'published': '', 'link': '', 'asset_class': '', 'universe': '',
+              'holding': {'bucket': 'unknown', 'note': ''}, 'long_only': 'unknown', 'sample': {'start': '', 'end': ''}} %}
+{% endif %}
+{% block title %}{{ 'Edit ' ~ paper.title if editing else 'Add paper' }}{% endblock %}
+{% block main %}
+<div class="breadcrumb"><a href="/papers">Library</a> / {% if editing %}<a href="/papers/{{ paper.id }}">{{ paper.title }}</a> / Edit details{% else %}Add paper{% endif %}</div>
+<div class="page-head"><div class="grow">
+  <h1>{{ 'Edit details' if editing else 'Add paper' }}</h1>
+  <p>{% if editing %}The paper's ID <span class="mono">{{ paper.id }}</span> stays the same.{% else %}It starts as To read. Only the title is required; fill in the rest as you read.{% endif %}</p>
+</div></div>
+{% include "partials/messages.html" %}
+{% if editing %}
+<div class="banner banner-warn"><span class="icon" aria-hidden="true">!</span>
+  <div>Changing the publication date or the sample period marks this paper's existing reports as stale, because the post-publication and replication tests used the old values.</div></div>
+{% endif %}
+
+<form class="card form-card" method="post" action="{{ '/papers/' ~ paper.id ~ '/edit' if editing else '/papers/new' }}" enctype="multipart/form-data">
+  <div class="form-grid">
+    <label class="field wide"><span>Title (required)</span><input type="text" name="title" value="{{ v.title }}" required maxlength="500"></label>
+    <label class="field wide"><span>Authors, separated by semicolons</span>
+      <input type="text" name="authors" value="{{ v.authors if v.authors is string else v.authors|join('; ') }}" placeholder="Gao; Han; Li; Zhou">
+      <span class="hint">The first author's surname and the year make the paper's ID, e.g. gao2018.</span></label>
+    <label class="field"><span>Venue</span><input type="text" name="venue" value="{{ v.venue }}" placeholder="Journal of Financial Economics"></label>
+    <label class="field"><span>Published (YYYY or YYYY-MM-DD)</span><input type="text" name="published" value="{{ v.published or '' }}" inputmode="numeric" placeholder="2018-06-01">
+      <span class="hint">Sets where the post-publication test starts.</span></label>
+    <label class="field wide"><span>Link (DOI, SSRN or journal page)</span><input type="url" name="link" value="{{ v.link or '' }}" placeholder="https://"></label>
+  </div>
+
+  <div class="form-section">What the paper trades</div>
+  <div class="form-grid">
+    <label class="field"><span>Asset class</span><input type="text" name="asset_class" value="{{ v.asset_class }}" placeholder="Equities"></label>
+    <label class="field"><span>Universe</span><input type="text" name="universe" value="{{ v.universe }}" placeholder="SPY"></label>
+    <label class="field"><span>Holding period</span>
+      <select name="holding_bucket">
+        {% for key, label in HOLDING_LABELS.items() %}<option value="{{ key }}" {% if v.holding.bucket == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select></label>
+    <label class="field"><span>Holding detail</span><input type="text" name="holding_note" value="{{ v.holding.note }}" placeholder="30 min, last half hour"></label>
+    <label class="field"><span>Long-only version exists?</span>
+      <select name="long_only">
+        {% for key, label in LONG_ONLY_LABELS.items() %}<option value="{{ key }}" {% if v.long_only == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select></label>
+  </div>
+
+  <div class="form-section">Paper's sample period</div>
+  <div class="form-grid">
+    <label class="field"><span>Start (YYYY, YYYY-MM or YYYY-MM-DD)</span><input type="text" name="sample_start" value="{{ v.sample.start or '' }}" inputmode="numeric" placeholder="1993"></label>
+    <label class="field"><span>End</span><input type="text" name="sample_end" value="{{ v.sample.end or '' }}" inputmode="numeric" placeholder="2013"></label>
+  </div>
+
+  {% if not editing %}
+  <div class="form-section">PDF (optional)</div>
+  <label class="field"><span>The paper's PDF, stored in its folder and never committed</span><input type="file" name="pdf" accept="application/pdf,.pdf"></label>
+  {% endif %}
+
+  <div class="form-actions" style="margin-top:20px">
+    <button class="btn btn-primary" type="submit">{{ 'Save details' if editing else 'Add paper' }}</button>
+    <a class="btn" href="{{ '/papers/' ~ paper.id if editing else '/papers' }}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

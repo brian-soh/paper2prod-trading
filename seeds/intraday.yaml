@@ -1,0 +1,13 @@
+# Your own list of intraday papers to pick from in "Import from list".
+# Same format as awesome-systematic-trading.yaml. Add one entry per paper:
+#
+#   entries:
+#     - title: <paper title>
+#       link: <https:// link to the paper: DOI, SSRN or journal page>
+#       asset_class: Equities
+#
+# Only the title, link and asset class are imported. Everything else you fill in from the paper.
+name: Intraday
+source: ""
+retrieved: ""
+entries: []

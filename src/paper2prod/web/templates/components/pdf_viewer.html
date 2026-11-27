@@ -1,0 +1,30 @@
+{# PDF viewer component. Today: the browser's built-in viewer. Swap this file and
+   static/pdf_viewer.js for PDF.js later; templates only call PaperViewer.goTo(page, quote). #}
+{% macro pdf_viewer(paper, has_pdf, citation_count) -%}
+<section class="card viewer" aria-label="Paper PDF">
+  {% if has_pdf %}
+  <div class="viewer-bar">
+    <span class="mono" id="pdf-page">p. 1</span>
+    <span>{{ citation_count }} citation{{ '' if citation_count == 1 else 's' }} in the spec</span>
+    <a class="grow" href="/papers/{{ paper.id }}/pdf" target="_blank" rel="noopener">Open in new tab ↗</a>
+    <details>
+      <summary class="link-btn">Replace PDF</summary>
+      <form method="post" action="/papers/{{ paper.id }}/pdf" enctype="multipart/form-data" class="actions" style="margin-top:8px">
+        <input type="file" name="pdf" accept="application/pdf,.pdf" required aria-label="PDF file">
+        <button class="btn btn-small" type="submit">Upload</button>
+      </form>
+    </details>
+  </div>
+  <iframe id="pdf-frame" title="PDF of {{ paper.title }}" data-src="/papers/{{ paper.id }}/pdf" src="/papers/{{ paper.id }}/pdf#page=1"></iframe>
+  {% else %}
+  <div class="dropzone">
+    <h2>No PDF yet</h2>
+    <p>Add the paper's PDF to read it here beside the spec. It's stored in this paper's folder and never committed.</p>
+    <form method="post" action="/papers/{{ paper.id }}/pdf" enctype="multipart/form-data">
+      <input type="file" name="pdf" accept="application/pdf,.pdf" required aria-label="PDF file">
+      <button class="btn btn-primary" type="submit">Upload PDF</button>
+    </form>
+  </div>
+  {% endif %}
+</section>
+{%- endmacro %}

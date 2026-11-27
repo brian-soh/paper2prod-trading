@@ -20,6 +20,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationEr
 __all__ = [
     "ConfigError",
     "CostsConfig",
+    "ResearchSettings",
     "Settings",
     "config_dir",
     "load_costs",
@@ -81,6 +82,15 @@ class DataSettings(_Strict):
     catalog_path: Path = Field(default=Path("data/catalog"))
 
 
+class ResearchSettings(_Strict):
+    library_path: Path = Field(
+        default=Path("library"),
+        description="Folder holding one sub-folder per paper. Keep it out of any public repo.",
+    )
+    seeds_path: Path = Field(default=Path("seeds"), description="Folder of seed paper lists.")
+    max_pdf_mb: int = Field(default=100, ge=1, le=2000)
+
+
 class Settings(_Strict):
     display_timezone: str = Field(
         description="IANA timezone for showing times, e.g. America/Vancouver."
@@ -90,6 +100,7 @@ class Settings(_Strict):
     flatten_minutes_before_close: int = Field(default=5, ge=1, le=60)
     ibkr: IbkrSettings = Field(default_factory=IbkrSettings)
     data: DataSettings = Field(default_factory=DataSettings)
+    research: ResearchSettings = Field(default_factory=ResearchSettings)
 
     @field_validator("display_timezone")
     @classmethod

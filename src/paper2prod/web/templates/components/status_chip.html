@@ -1,0 +1,4 @@
+{# Status chip: a shape and a label, never colour alone. #}
+{% macro status_chip(status) -%}
+<span class="chip chip-{{ status }}">{{ STATUS_LABELS[status] }}</span>
+{%- endmacro %}

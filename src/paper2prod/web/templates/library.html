@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% set nav = 'library' %}
+{% block title %}Paper library{% endblock %}
+{% block main %}
+<div class="page-head">
+  <div class="grow">
+    <h1>Paper library</h1>
+    <p>{{ total }} paper{{ '' if total == 1 else 's' }} · one folder each in <span class="mono">{{ library_display }}/</span></p>
+  </div>
+  <div class="actions">
+    <a class="btn" href="/papers/import">Import from list</a>
+    <a class="btn btn-primary" href="/papers/new">Add paper</a>
+  </div>
+</div>
+
+{% if imported %}
+<div class="banner banner-good" role="status"><span class="icon" aria-hidden="true">✓</span>
+  <div>Imported {{ imported }} paper{{ '' if imported == '1' else 's' }} as To read{% if skipped %}; {{ skipped }} already in your library were skipped{% endif %}. Fill in authors, dates and the sample period from each paper.</div>
+</div>
+{% endif %}
+{% if load_errors %}
+<div class="banner banner-error" role="alert"><span class="icon" aria-hidden="true">!</span>
+  <div>Some paper folders couldn't be read and are hidden:<ul>{% for e in load_errors %}<li class="mono small">{{ e }}</li>{% endfor %}</ul></div>
+</div>
+{% endif %}
+
+<form class="filters" method="get" action="/papers"
+      hx-get="/papers" hx-target="#results" hx-push-url="true" hx-trigger="change, input delay:300ms">
+  <input type="hidden" name="status" value="{{ filters.status }}">
+  <label class="field search"><span>Search papers</span>
+    <input type="search" name="q" value="{{ filters.q }}" placeholder="Title or author" autocomplete="off">
+  </label>
+  <fieldset>
+    <legend>Holding period</legend>
+    <div class="segmented">
+      <label><input type="radio" name="holding" value="intraday" {% if filters.holding == 'intraday' %}checked{% endif %}><span>Intraday or not set</span></label>
+      <label><input type="radio" name="holding" value="any" {% if filters.holding == 'any' %}checked{% endif %}><span>Any</span></label>
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>Long-only version</legend>
+    <div class="segmented">
+      {% for v, label in [('any','Any'),('exists','Exists'),('missing','Missing')] %}
+      <label><input type="radio" name="long_only" value="{{ v }}" {% if filters.long_only == v %}checked{% endif %}><span>{{ label }}</span></label>
+      {% endfor %}
+    </div>
+  </fieldset>
+  <fieldset title="Needs the data catalog, which arrives with the data layer (M1)">
+    <legend>Data overlap <span class="faint">· needs the data catalog (M1)</span></legend>
+    <div class="segmented">
+      <label><input type="radio" disabled checked><span>Any</span></label>
+      <label><input type="radio" disabled><span>Sample inside catalog</span></label>
+      <label><input type="radio" disabled><span>Post-publication only</span></label>
+    </div>
+  </fieldset>
+  <noscript><button class="btn btn-small" type="submit">Apply</button></noscript>
+</form>
+
+<div id="results">
+{% include "partials/library_results.html" %}
+</div>
+{% endblock %}

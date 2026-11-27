@@ -1,0 +1,189 @@
+{% extends "base.html" %}
+{% from "components/status_chip.html" import status_chip %}
+{% from "components/pdf_viewer.html" import pdf_viewer %}
+{% set nav = 'library' %}
+{% block title %}{{ paper.title }}{% endblock %}
+{% block head %}<script src="/static/pdf_viewer.js" defer></script>{% endblock %}
+{% block main %}
+<div class="breadcrumb"><a href="/papers">Library</a> / {{ paper.title }}</div>
+<div class="page-head">
+  <div class="grow">
+    <h1>{{ paper.title }}</h1>
+    <p>
+      {%- set bits = [] %}
+      {%- if paper.authors %}{{ paper.authors_display }}{% else %}<span class="unset">Authors not set</span>{% endif %}
+      {%- if paper.venue %} · {{ paper.venue }}{% endif %}
+      {%- if paper.published %} · published <span class="mono">{{ paper.published }}</span>{% endif %}
+      {%- if paper.link %} · <a href="{{ paper.link }}" target="_blank" rel="noopener noreferrer">paper page ↗</a>{% endif %}
+      {%- if has_pdf %} · <a href="/papers/{{ paper.id }}/pdf" target="_blank" rel="noopener">PDF</a>{% endif %}
+      · <span class="mono faint">{{ paper.id }}</span>
+    </p>
+  </div>
+  <div class="status-box">
+    <span class="small muted">Status</span>
+    <div>{{ status_chip(paper.status) }}</div>
+    {% if paper.status == 'rejected' %}
+      {% if paper.latest_rejection %}<div class="reject-reason">Reason: {{ paper.latest_rejection.reason }}</div>{% endif %}
+      <details>
+        <summary>Reopen…</summary>
+        <form method="post" action="/papers/{{ paper.id }}/status">
+          <input type="hidden" name="action" value="reopen">
+          <label class="field"><span>Why you're reopening it (optional)</span><textarea name="reason" rows="2"></textarea></label>
+          <button class="btn btn-small" type="submit">Reopen as Reading</button>
+        </form>
+      </details>
+    {% elif paper.status in user_statuses %}
+      <form method="post" action="/papers/{{ paper.id }}/status">
+        <input type="hidden" name="action" value="set">
+        <label class="visually-hidden" for="status-to">Change status</label>
+        <select id="status-to" name="to">
+          {% for s in user_statuses %}<option value="{{ s }}" {% if s == paper.status %}selected{% endif %}>{{ STATUS_LABELS[s] }}</option>{% endfor %}
+        </select>
+        <button class="btn btn-small" type="submit">Set</button>
+      </form>
+      <details>
+        <summary>Reject…</summary>
+        <form method="post" action="/papers/{{ paper.id }}/status">
+          <input type="hidden" name="action" value="reject">
+          <label class="field"><span>Reason (required, kept in the history)</span><textarea name="reason" rows="2" required></textarea></label>
+          <button class="btn btn-small btn-danger" type="submit">Reject paper</button>
+        </form>
+      </details>
+    {% else %}
+      <span class="small faint">Set by the platform from here on.</span>
+      <details>
+        <summary>Reject…</summary>
+        <form method="post" action="/papers/{{ paper.id }}/status">
+          <input type="hidden" name="action" value="reject">
+          <label class="field"><span>Reason (required)</span><textarea name="reason" rows="2" required></textarea></label>
+          <button class="btn btn-small btn-danger" type="submit">Reject paper</button>
+        </form>
+      </details>
+    {% endif %}
+  </div>
+</div>
+
+{% include "partials/messages.html" %}
+{% for m in paper.stale_marks[-3:] %}
+<div class="banner banner-warn" role="status"><span class="icon" aria-hidden="true">!</span>
+  <div>{{ 'Publication date' if m.field == 'published' else 'Sample period' }} changed on {{ m.at|local_dt }}
+    from <span class="mono">{{ m.old or 'not set' }}</span> to <span class="mono">{{ m.new or 'not set' }}</span>.
+    Reports made before then are stale.</div>
+</div>
+{% endfor %}
+{% if spec_error %}
+<div class="banner banner-error" role="alert"><span class="icon" aria-hidden="true">!</span><div>spec.yaml couldn't be read, so an empty spec is shown. Saving will overwrite it.<div class="mono small">{{ spec_error }}</div></div></div>
+{% endif %}
+
+<dl class="meta-strip">
+  <div><dt>Universe</dt><dd>{{ paper.universe or '—' }}</dd></div>
+  <div><dt>Holding</dt><dd>{% if paper.holding.bucket == 'unknown' and not paper.holding.note %}<span class="unset">Not set</span>{% else %}{{ HOLDING_LABELS[paper.holding.bucket] }}{% if paper.holding.note %}, {{ paper.holding.note }}{% endif %}{% endif %}</dd></div>
+  <div><dt>Long-only version</dt><dd class="{{ 'note-warn' if paper.long_only == 'no' else '' }}">{% if paper.long_only == 'unknown' %}<span class="unset">Not set</span>{% else %}{{ LONG_ONLY_LABELS[paper.long_only] }}{% endif %}</dd></div>
+  <div><dt>Paper sample</dt><dd class="mono">{{ paper.sample.display() or '—' }}</dd></div>
+  <div><dt>Catalog overlap</dt><dd class="faint">No catalog yet (M1)</dd></div>
+  <div><dt>Post-publication window</dt><dd class="mono">{% if paper.published %}{{ paper.published }} → today{% else %}<span class="unset">needs a publication date</span>{% endif %}</dd></div>
+  <div><dt>Strategy</dt><dd class="faint">—</dd></div>
+  <a class="edit" href="/papers/{{ paper.id }}/edit">Edit details</a>
+</dl>
+
+{% set citation_count = namespace(n=0) %}
+{% for key, f in spec.fields.items() %}{% set citation_count.n = citation_count.n + f.citations|length %}{% endfor %}
+
+<div class="split">
+  {{ pdf_viewer(paper, has_pdf, citation_count.n) }}
+
+  <section aria-label="Spec, notes and history">
+    <div class="tabbar" role="tablist">
+      <a role="tab" href="/papers/{{ paper.id }}?tab=spec" aria-selected="{{ 'true' if tab == 'spec' else 'false' }}">Spec</a>
+      <a role="tab" href="/papers/{{ paper.id }}?tab=notes" aria-selected="{{ 'true' if tab == 'notes' else 'false' }}">Notes</a>
+      <span class="tab" role="tab" aria-disabled="true" title="Arrives with the backtest runner (M3)">Runs</span>
+      <a role="tab" href="/papers/{{ paper.id }}?tab=history" aria-selected="{{ 'true' if tab == 'history' else 'false' }}">History <span class="mono faint">{{ paper.history|length }}</span></a>
+      {% if tab == 'spec' %}<span class="status-note {{ 'note-good' if spec.filled_count == 5 else 'faint' }}">{{ spec.filled_count }} of 5 fields · <span class="mono">{{ spec_path }}</span></span>{% endif %}
+    </div>
+
+    {% if tab == 'spec' %}
+    <form method="post" action="/papers/{{ paper.id }}/spec">
+      {% for fd in field_defs %}
+      {% set f = spec.fields[fd.key] %}
+      <div class="card spec-field">
+        <div class="spec-field-head">
+          <label for="f-{{ fd.key }}">{{ loop.index }}. {{ fd.label }}</label>
+          <span class="help">{{ fd.help }}</span>
+          <span class="cites">{% for c in f.citations %}<a href="/papers/{{ paper.id }}/pdf#page={{ c.page }}" data-goto-page="{{ c.page }}" data-quote="{{ c.quote }}" class="mono">p. {{ c.page }}</a>{% endfor %}</span>
+        </div>
+        <textarea id="f-{{ fd.key }}" name="{{ fd.key }}-value" rows="3">{{ f.value }}</textarea>
+        {% if f.citations|selectattr('quote')|list %}
+        <ul class="quotes">
+          {% for c in f.citations if c.quote %}
+          <li><a href="/papers/{{ paper.id }}/pdf#page={{ c.page }}" data-goto-page="{{ c.page }}" data-quote="{{ c.quote }}" class="mono">p. {{ c.page }}</a><blockquote>“{{ c.quote }}”</blockquote></li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+        <details class="citations" {% if not f.citations %}{% endif %}>
+          <summary>Edit citations ({{ f.citations|length }})</summary>
+          <div id="cites-{{ fd.key }}">
+            {% for c in f.citations %}
+            <div class="cite-row">
+              <input type="number" name="{{ fd.key }}-page" value="{{ c.page }}" min="1" required aria-label="Page">
+              <textarea name="{{ fd.key }}-quote" rows="2" aria-label="Exact sentence from the paper" placeholder="Exact sentence copied from the paper">{{ c.quote }}</textarea>
+              <button class="btn btn-small" type="button" data-remove-citation aria-label="Remove citation">Remove</button>
+            </div>
+            {% endfor %}
+            <noscript>
+            <div class="cite-row">
+              <input type="number" name="{{ fd.key }}-page" min="1" aria-label="Page" placeholder="Page">
+              <textarea name="{{ fd.key }}-quote" rows="2" aria-label="Exact sentence from the paper" placeholder="Exact sentence copied from the paper"></textarea>
+              <span></span>
+            </div>
+            </noscript>
+          </div>
+          <button class="btn btn-small" type="button" data-add-citation="{{ fd.key }}" style="margin-top:8px">Add citation</button>
+        </details>
+        <label class="field deviation"><span>Deviation from paper (optional, copied into every report)</span>
+          <textarea name="{{ fd.key }}-deviation" rows="2">{{ f.deviation }}</textarea>
+        </label>
+      </div>
+      {% endfor %}
+      <div class="form-actions">
+        <button class="btn btn-primary" type="submit">Save spec</button>
+        <button class="btn" type="button" disabled title="Arrives after the backtest runner (M3)">Create strategy file from template · after M3</button>
+        <span class="small faint">Deviations are copied into every report for this strategy.</span>
+      </div>
+    </form>
+    <template id="cite-template">
+      <div class="cite-row">
+        <input type="number" name="__KEY__-page" min="1" required aria-label="Page" placeholder="Page">
+        <textarea name="__KEY__-quote" rows="2" aria-label="Exact sentence from the paper" placeholder="Exact sentence copied from the paper"></textarea>
+        <button class="btn btn-small" type="button" data-remove-citation aria-label="Remove citation">Remove</button>
+      </div>
+    </template>
+
+    {% elif tab == 'notes' %}
+    <form method="post" action="/papers/{{ paper.id }}/notes">
+      <label class="visually-hidden" for="notes">Notes</label>
+      <textarea id="notes" name="notes" rows="24" placeholder="Your notes on this paper. Plain text or Markdown; saved to notes.md.">{{ notes }}</textarea>
+      <div class="form-actions" style="margin-top:10px">
+        <button class="btn btn-primary" type="submit">Save notes</button>
+        <span class="small faint mono">{{ notes_path }}</span>
+      </div>
+    </form>
+    <form method="post" action="/papers/{{ paper.id }}/notes/open" style="margin-top:8px">
+      <button class="btn btn-small" type="submit" title="Opens notes.md in your default app. Save here first if you've typed above.">Open in editor ↗</button>
+      <span class="small faint">Save first: unsaved text in the box above isn't in the file yet.</span>
+    </form>
+
+    {% else %}
+    <ul class="history">
+      {% for h in paper.history|reverse %}
+      <li><span class="mono faint">{{ h.at|local_dt }}</span>
+        <span>{% if h.from_status %}{{ STATUS_LABELS[h.from_status] }} → {% endif %}<strong>{{ STATUS_LABELS[h.to] }}</strong>{% if h.reason %}<div class="muted">{{ h.reason }}</div>{% endif %}</span></li>
+      {% endfor %}
+      {% for m in paper.stale_marks|reverse %}
+      <li><span class="mono faint">{{ m.at|local_dt }}</span><span>{{ 'Publication date' if m.field == 'published' else 'Sample period' }} changed: <span class="mono">{{ m.old }}</span> → <span class="mono">{{ m.new or 'not set' }}</span> (reports before this are stale)</span></li>
+      {% endfor %}
+    </ul>
+    <p class="small faint">Times in {{ tz_name }}. The history is append-only.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

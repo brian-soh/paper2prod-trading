@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Research{% endblock %} · Paper2Prod</title>
+  <link rel="stylesheet" href="/static/tokens.css">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/vendor/htmx/htmx.min.js" defer></script>
+  <script src="/static/app.js" defer></script>
+  {% block head %}{% endblock %}
+</head>
+<body>
+<header class="app-header">
+  <a class="brand" href="/papers">Paper2Prod <span>Research</span></a>
+  <nav class="nav" aria-label="Main">
+    <span aria-disabled="true" title="Coming with the validation suite (M5)">Pipeline</span>
+    <a href="/papers" {% if nav == 'library' %}aria-current="page"{% endif %}>Library</a>
+    <span aria-disabled="true" title="Coming with the Gate 1 report (M6)">Reports</span>
+    <span aria-disabled="true" title="Coming with the backtest runner (M3)">Runs</span>
+  </nav>
+  <div class="header-meta">Library <span class="mono">{{ library_display }}/</span> · Data catalog: not built yet</div>
+</header>
+<main>
+{% block main %}{% endblock %}
+</main>
+</body>
+</html>

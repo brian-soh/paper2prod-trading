@@ -1,8 +1,9 @@
 # Local-only design docs, plan and UI mockups (never published)
 docs/
 
-# Personal notes, account details, to-dos
+# Personal notes, account details, to-dos, and your paper library
 local/
+library/
 
 # Market data, papers and generated output (never committed)
 data/

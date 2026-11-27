@@ -13,6 +13,10 @@ dependencies = [
     "pydantic>=2.14,<3",
     "pyyaml>=6.0,<7",
     "typer>=0.29,<1",
+    "fastapi>=0.165,<1",
+    "uvicorn>=0.54,<1",
+    "jinja2>=3.1,<4",
+    "python-multipart>=0.0.34,<1",
 ]
 
 [project.scripts]
@@ -20,6 +24,7 @@ p2p = "paper2prod.cli:app"
 
 [dependency-groups]
 dev = [
+    "httpx2>=2.16",
     "pytest>=9.2",
     "ruff>=0.17",
 ]
