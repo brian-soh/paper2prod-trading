@@ -62,6 +62,7 @@ and configured: your timezone, currency, account and limits all live in config.
 | M1 Data layer (calendar, synthetic data, Databento catalog) | ✅ done |
 | M2 Spec + paper library | planned |
 | M3 Cost model + backtest runner | ✅ done |
+| M3.1 Backtest charts (fills and recorded signals per session) | ✅ done |
 | M4 Demo strategy (Gao et al. 2018, synthetic data) | planned |
 | M5 Gate 1 validation suite | planned |
 | M6 Gate 1 report | planned |

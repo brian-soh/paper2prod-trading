@@ -1,6 +1,11 @@
 {% extends "base.html" %}
 {% set nav = 'runs' %}
 {% block title %}Run {{ run.id }}{% endblock %}
+{% block head %}{% if run.status == 'ok' %}
+  <link rel="stylesheet" href="/static/vendor/uplot/uPlot.min.css">
+  <script src="/static/vendor/uplot/uPlot.iife.min.js" defer></script>
+  <script src="/static/run_chart.js" defer></script>
+{% endif %}{% endblock %}
 {% block main %}
 {% set m = run.metrics or {} %}
 <nav class="breadcrumb"><a href="/runs">Runs</a> / <a href="/runs?strategy={{ run.strategy }}" class="mono">{{ run.strategy }}</a> / <span class="mono">{{ run.id }}</span></nav>
@@ -24,6 +29,38 @@
 <div class="banner banner-warn" role="status"><span class="icon" aria-hidden="true">!</span><div>{{ w }}</div></div>
 {% endfor %}
 
+{% if run.status == 'ok' %}
+<section class="card chart-card" id="run-chart" data-run="{{ run.id }}" aria-labelledby="chart-heading">
+  <div class="chart-head">
+    <h2 class="h2" id="chart-heading">Chart</h2>
+    <span class="mono" id="chart-title"></span>
+    {% if run.synthetic %}<span class="tag tag-synthetic">SYNTHETIC</span>{% endif %}
+    <div class="chart-nav">
+      <button type="button" class="btn btn-small" id="chart-prev" disabled>◀ Previous trade</button>
+      <label class="sr-only" for="chart-date">Session</label>
+      <input type="date" id="chart-date" min="{{ run.start }}" max="{{ run.end }}">
+      <button type="button" class="btn btn-small" id="chart-next" disabled>Next trade ▶</button>
+    </div>
+  </div>
+  <p class="small faint" id="chart-status" role="status">Loading the chart …</p>
+  <div id="chart-notes"></div>
+  <div class="chart-plot" id="chart-price"></div>
+  <div id="chart-panels"></div>
+  <p class="small faint chart-key"><span class="key-buy" aria-hidden="true">▲</span> buy fill · <span class="key-sell" aria-hidden="true">▼</span> sell fill · dashed line: flatten time · times in {{ tz_name }}</p>
+  <div class="table-wrap">
+    <table class="runs chart-fills" id="chart-fills" hidden>
+      <caption class="sr-only">Fills in this session</caption>
+      <thead><tr><th>Time</th><th>Side</th><th class="num">Shares</th><th class="num">Price</th><th class="num">Value</th><th class="num">Costs</th><th>Placed by</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  <h3 class="h3">Daily equity</h3>
+  <div class="chart-plot" id="chart-daily"></div>
+  <p class="small faint">Click a day to open that session above.</p>
+  <noscript><p class="small">The chart needs JavaScript. The results below don't.</p></noscript>
+</section>
+{% endif %}
+
 {% if m %}
 <div class="card">
   <h2 class="h2">Results</h2>
@@ -44,7 +81,7 @@
     <div><dt>Traded value</dt><dd class="mono">{{ m.traded_value|usd }}</dd></div>
     <div><dt>Guards</dt><dd>{% if m.blocked_orders %}{% for k, v in m.blocked_orders.items() %}{{ k }} ×{{ v }}{% if not loop.last %}, {% endif %}{% endfor %}{% else %}no orders blocked{% endif %} · {{ m.forced_flattens }} forced flattens · {{ m.not_flat_sessions }} sessions not flat</dd></div>
   </dl>
-  <p class="small faint">Spread adjustment: at cost level <span class="mono">none</span>, the half-spread credited back so market orders fill at the midpoint; at <span class="mono">2x</span>, the extra half spread charged. Charts and the comparison with the paper come with the Gate 1 report (M6).</p>
+  <p class="small faint">Spread adjustment: at cost level <span class="mono">none</span>, the half-spread credited back so market orders fill at the midpoint; at <span class="mono">2x</span>, the extra half spread charged. The comparison with the paper comes with the Gate 1 report (M6).</p>
 </div>
 {% endif %}
 

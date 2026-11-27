@@ -53,7 +53,7 @@ class GaoLong(Paper2ProdStrategy):
         if self.session is None:
             return
         self.minutes += 1
-        if self.position == 0 and ...:      # your signal
+        if self.position == 0 and ...:  # your signal
             self.buy(self.affordable_shares())
 ```
 
@@ -68,6 +68,7 @@ What the base class gives you:
 | `buy(shares, limit=None)`, `sell(shares, limit=None)` | Market, or limit (a day order). Return `False` when a guard blocks the order |
 | `flatten()` | Cancel working orders and sell everything at market |
 | `on_ready()`, `on_session_open(session)` | Hooks for setup |
+| `record(name, value, on_price=False)` | Log a signal's value for the run's chart (see below) |
 
 Override `on_ready` rather than `on_start`. If you do override `on_start` or `handle_event`, call
 the base class's version first.
@@ -84,6 +85,34 @@ They can only block or flatten, never add an order:
   calendar.
 - **Flatten time:** working orders are cancelled and any position is sold at market. Each one is
   counted in the run, because a strategy should flatten itself.
+
+## Signals on the chart
+
+Call `record` wherever you compute a signal, and the run's chart shows it under the price, on
+the same time axis as the buys and sells:
+
+```python
+def on_bar(self, bar):
+    z = self.zscore(bar)
+    self.record("zscore", z)  # its own panel under the price
+    self.record("vwap", self.vwap, on_price=True)  # drawn over the price line
+    if self.position == 0 and z > self.config.entry:
+        self.buy(self.affordable_shares())
+```
+
+- It logs the value at the current time. It only writes to the log: it can't place, change or
+  block an order.
+- Names start with a letter, use letters, digits, `_`, `.` or `-`, and are at most 40
+  characters. A signal stays where you first put it: on the price or in its own panel.
+- `None` (or NaN) leaves a gap in the line.
+- Values are saved to `data/runs/<run-id>/signals.parquet` (`ts`, `name`, `value`, `on_price`).
+  Paper trading will use the same log to check that signals match the backtest (Gate 2).
+
+The chart is on the run's page in the research app (`uv run p2p app`, then **Runs**). It
+shows one session at a time: the 1-minute close, a ▲ at each buy fill and a ▼ at each sell,
+the flatten time, and each signal. Below it are that session's fills and the run's daily
+equity; click a day to open it. Prices come from the catalog the run used. If that catalog has
+changed since, the chart says so.
 
 ## Fills
 

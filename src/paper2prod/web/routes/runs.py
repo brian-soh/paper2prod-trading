@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from datetime import date
 
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse
+
+from paper2prod.backtest.chart import ChartError, load_frames, overview, session_chart
 from paper2prod.web.routes.papers import _render
 
 router = APIRouter()
+
+
+def _run_or_404(request: Request, run_id: str):
+    run = request.app.state.runs.get(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail=f"No run {run_id}")
+    return run
 
 
 @router.get("/runs", response_class=HTMLResponse)
@@ -18,7 +28,37 @@ def runs_page(request: Request, strategy: str = "") -> HTMLResponse:
 
 @router.get("/runs/{run_id}", response_class=HTMLResponse)
 def run_page(request: Request, run_id: str) -> HTMLResponse:
-    run = request.app.state.runs.get(run_id)
-    if run is None:
-        raise HTTPException(status_code=404, detail=f"No run {run_id}")
-    return _render(request, "run.html", run=run)
+    return _render(request, "run.html", run=_run_or_404(request, run_id))
+
+
+def _error(message: str, status: int = 404) -> JSONResponse:
+    return JSONResponse({"error": message}, status_code=status)
+
+
+@router.get("/runs/{run_id}/chart")
+def run_chart(request: Request, run_id: str) -> JSONResponse:
+    """The whole run: daily equity, sessions with trades, and the signals it recorded."""
+    run = _run_or_404(request, run_id)
+    try:
+        frames = load_frames(run, request.app.state.runs_dir / run.id)
+    except ChartError as exc:
+        return _error(str(exc))
+    tz = request.app.state.settings.display_timezone
+    return JSONResponse(overview(run, frames, display_timezone=tz))
+
+
+@router.get("/runs/{run_id}/chart/{session}")
+def run_session_chart(request: Request, run_id: str, session: str) -> JSONResponse:
+    """One session: the 1-minute close, the fills and the signals."""
+    run = _run_or_404(request, run_id)
+    try:
+        day = date.fromisoformat(session)
+    except ValueError:
+        return _error(f"{session!r} is not a date (YYYY-MM-DD)", 400)
+    try:
+        frames = load_frames(run, request.app.state.runs_dir / run.id)
+        symbol = run.symbol or request.app.state.strategy_symbol(run.strategy)
+        data = session_chart(run, frames, request.app.state.calendar, day, symbol=symbol)
+    except ChartError as exc:
+        return _error(str(exc))
+    return JSONResponse(data)

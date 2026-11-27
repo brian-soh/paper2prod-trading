@@ -133,11 +133,7 @@ def _settings_or_exit():
 def _calendar(settings):
     from paper2prod.calendar import TradingCalendar
 
-    return TradingCalendar(
-        settings.data.exchange_calendar,
-        flatten_minutes_before_close=settings.flatten_minutes_before_close,
-        display_timezone=settings.display_timezone,
-    )
+    return TradingCalendar.from_settings(settings)
 
 
 def _date(value: str, name: str):

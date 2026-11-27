@@ -138,9 +138,12 @@ def create_app(
 
     from paper2prod.backtest.runner import Paths
     from paper2prod.backtest.runs import RunStore
+    from paper2prod.calendar import TradingCalendar
 
     paths = Paths(base, settings)
     app.state.runs = RunStore(paths.db)
+    app.state.runs_dir = paths.runs_dir
+    app.state.calendar = TradingCalendar.from_settings(settings)
 
     def strategies_by_paper() -> dict[str, list[str]]:
         """Strategy IDs per paper ID, found fresh so a new strategy folder shows up at once."""
@@ -154,6 +157,15 @@ def create_app(
         return out
 
     app.state.strategies_by_paper = strategies_by_paper
+
+    def strategy_symbol(strategy_id: str) -> str | None:
+        """The symbol in a strategy's strategy.yaml, for runs logged before runs kept it."""
+        from paper2prod.backtest.strategies import discover
+
+        found, _ = discover(paths.strategy_roots)
+        return found[strategy_id].definition.symbol if strategy_id in found else None
+
+    app.state.strategy_symbol = strategy_symbol
 
     from paper2prod.web.routes.papers import router
     from paper2prod.web.routes.runs import router as runs_router

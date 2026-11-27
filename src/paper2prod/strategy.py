@@ -23,10 +23,16 @@ Write a strategy like this (signals in ``on_bar``; orders through ``buy``/``sell
 
 Override ``on_ready`` instead of ``on_start``, and ``on_session_open`` for per-day setup. If you
 override ``on_start``, call ``super().on_start()`` first.
+
+``record(name, value)`` logs a signal's value at the current time, for the run's chart (and,
+later, for comparing paper signals with the backtest's). It only writes to the log: it can't
+place, change or block an order.
 """
 
 from __future__ import annotations
 
+import math
+import re
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -55,6 +61,7 @@ NS = 1_000_000_000
 # Partial fills are charged cent-rounded pieces, so a buy can cost a cent or two more than the
 # whole-order estimate. Keeping this much back means the cash balance never dips below zero.
 ROUNDING_MARGIN = Decimal("0.02")
+SIGNAL_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,39}")
 
 
 class StrategyError(Exception):
@@ -75,6 +82,9 @@ class TradingContext:
     blocked: Counter = field(default_factory=Counter)
     fills: list[dict] = field(default_factory=list)
     daily: list[dict] = field(default_factory=list)
+    # record(): (ts_ns, name, value) rows, and per name whether it's drawn on the price chart
+    signals: list[tuple[int, str, float]] = field(default_factory=list)
+    signal_on_price: dict[str, bool] = field(default_factory=dict)
     forced_flattens: int = 0
     not_flat_sessions: list[date] = field(default_factory=list)
 
@@ -247,6 +257,33 @@ class Paper2ProdStrategy(Strategy):
 
     def _window(self) -> tuple[datetime, datetime, datetime] | None:
         return self._windows.get(self.session) if self.session else None
+
+    # --- signals -------------------------------------------------------------------------
+
+    def record(self, name: str, value, *, on_price: bool = False) -> None:
+        """Log a signal's value now, for the run's chart. It never affects orders.
+
+        ``on_price=True`` draws it over the price line (for values in price units, such as a
+        VWAP); otherwise it gets its own panel under the price. ``None`` or NaN leaves a gap.
+        """
+        if not isinstance(name, str) or not SIGNAL_NAME.fullmatch(name):
+            raise StrategyError(
+                f"signal name {name!r}: start with a letter; letters, digits, _ . - only; "
+                "at most 40 characters"
+            )
+        known = self.p2p.signal_on_price.setdefault(name, on_price)
+        if known != on_price:
+            raise StrategyError(f"signal {name!r} was first recorded with on_price={known}")
+        if value is None:
+            v = math.nan
+        else:
+            try:
+                v = float(value)
+            except (TypeError, ValueError):
+                raise StrategyError(f"signal {name!r}: {value!r} is not a number") from None
+            if math.isinf(v):
+                raise StrategyError(f"signal {name!r}: value is infinite")
+        self.p2p.signals.append((self.clock.timestamp_ns(), name, v))
 
     # --- orders --------------------------------------------------------------------------
 

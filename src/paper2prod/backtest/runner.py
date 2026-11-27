@@ -11,8 +11,9 @@ What a run does, in order:
    the chosen cost level, and the fill model. Signals come from bars; orders fill against the
    1-minute quotes (buys at the ask, sells at the bid). With ``bars_only`` they fill on bars,
    and the run is flagged.
-4. Records the run as ``running``, runs it, then saves metrics, ``fills.parquet`` and
-   ``daily.parquet`` under ``data/runs/<run-id>/`` and marks it ``ok`` or ``failed``.
+4. Records the run as ``running``, runs it, then saves metrics, ``fills.parquet``,
+   ``daily.parquet`` and ``signals.parquet`` (what the strategy passed to ``record``) under
+   ``data/runs/<run-id>/`` and marks it ``ok`` or ``failed``.
 
 No look-ahead: a quote and a bar can carry the same timestamp (the minute's close). Quotes are
 added to the engine first, so an order placed on a bar fills at that minute's closing quote,
@@ -98,14 +99,6 @@ def new_run_id() -> str:
     return datetime.now(UTC).strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(2)
 
 
-def _calendar(settings: Settings) -> TradingCalendar:
-    return TradingCalendar(
-        settings.data.exchange_calendar,
-        flatten_minutes_before_close=settings.flatten_minutes_before_close,
-        display_timezone=settings.display_timezone,
-    )
-
-
 def _costs(
     level: CostLevel, costs_path: Path
 ) -> tuple[CommissionModel | None, CostsConfig | None, str | None]:
@@ -148,7 +141,13 @@ def _in_session(items: list, opens, closes, *, include_open: bool) -> list:
     return [x for x, keep in zip(items, ok, strict=True) if keep]
 
 
-def _write_frames(folder: Path, fills: list[dict], daily: list[dict]) -> None:
+def _write_frames(
+    folder: Path,
+    fills: list[dict],
+    daily: list[dict],
+    signals: list[tuple[int, str, float]],
+    signal_on_price: dict[str, bool],
+) -> None:
     import pandas as pd
 
     folder.mkdir(parents=True, exist_ok=True)
@@ -160,6 +159,11 @@ def _write_frames(folder: Path, fills: list[dict], daily: list[dict]) -> None:
 
     frame(fills).to_parquet(folder / "fills.parquet", index=False)
     frame(daily).to_parquet(folder / "daily.parquet", index=False)
+    sig = pd.DataFrame(signals, columns=["ts", "name", "value"]).astype(
+        {"ts": "int64", "name": "string", "value": "float64"}
+    )
+    sig["on_price"] = sig["name"].map(signal_on_price).astype("bool")
+    sig.to_parquet(folder / "signals.parquet", index=False)
 
 
 def run_backtest(
@@ -222,7 +226,7 @@ def run_backtest(
         raise BacktestError(f"{catalog_path} is empty")
     start = max(req.start or coverage[0], coverage[0])
     end = min(req.end or coverage[1], coverage[1])
-    cal = _calendar(settings)
+    cal = TradingCalendar.from_settings(settings)
     sessions = cal.sessions(start, end) if start <= end else []
     if not sessions:
         raise BacktestError(
@@ -238,6 +242,7 @@ def run_backtest(
     run = Run(
         id=run_id,
         strategy=d.id,
+        symbol=d.symbol,
         paper_id=d.paper_id,
         demo=d.demo,
         status="running",
@@ -462,7 +467,7 @@ def _execute(
     if ctx.not_flat_sessions:
         warnings.append(f"not flat at the close in {len(ctx.not_flat_sessions)} sessions")
 
-    _write_frames(folder, ctx.fills, ctx.daily)
+    _write_frames(folder, ctx.fills, ctx.daily, ctx.signals, ctx.signal_on_price)
     return compute(
         ctx.daily,
         ctx.fills,

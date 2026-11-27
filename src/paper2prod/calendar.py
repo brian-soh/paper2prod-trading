@@ -33,6 +33,14 @@ class TradingCalendar:
         self.display_tz = ZoneInfo(display_timezone)
         self._start = pd.Timestamp(start)
 
+    @classmethod
+    def from_settings(cls, settings) -> TradingCalendar:
+        return cls(
+            settings.data.exchange_calendar,
+            flatten_minutes_before_close=settings.flatten_minutes_before_close,
+            display_timezone=settings.display_timezone,
+        )
+
     @cached_property
     def _cal(self) -> xc.ExchangeCalendar:
         return xc.get_calendar(self.exchange, start=self._start)

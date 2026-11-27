@@ -17,7 +17,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS strategies (
@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS strategies (
 CREATE TABLE IF NOT EXISTS runs (
     id               TEXT PRIMARY KEY,
     strategy         TEXT NOT NULL REFERENCES strategies(id),
+    symbol           TEXT,                    -- from v2; null on older runs
     paper_id         TEXT,
     demo             INTEGER NOT NULL,
     status           TEXT NOT NULL,           -- running | ok | failed
@@ -64,12 +65,18 @@ CREATE INDEX IF NOT EXISTS runs_by_strategy ON runs(strategy, created_at);
 CREATE INDEX IF NOT EXISTS runs_by_paper ON runs(paper_id, created_at);
 """
 
+# Each step takes the log from version N to N + 1.
+MIGRATIONS = {
+    1: "ALTER TABLE runs ADD COLUMN symbol TEXT;",
+}
+
 
 class Run(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str
     strategy: str
+    symbol: str | None = None
     paper_id: str | None
     demo: bool
     status: str
@@ -122,7 +129,13 @@ class RunStore:
             if version == 0:
                 con.executescript(SCHEMA)
                 con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-            elif version != SCHEMA_VERSION:
+                version = SCHEMA_VERSION
+            while 0 < version < SCHEMA_VERSION:
+                con.executescript(MIGRATIONS[version])
+                version += 1
+                con.execute(f"PRAGMA user_version = {version}")
+                con.commit()
+            if version != SCHEMA_VERSION:
                 raise RuntimeError(f"{self.path} has schema v{version}; expected v{SCHEMA_VERSION}")
             yield con
             con.commit()

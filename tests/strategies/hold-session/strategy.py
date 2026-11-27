@@ -14,11 +14,16 @@ class HoldSessionConfig(Paper2ProdConfig, frozen=True):
 class HoldSession(Paper2ProdStrategy):
     def on_session_open(self, session):
         self.minutes = 0
+        self.closes_sum = 0.0
 
     def on_bar(self, bar):
         if self.session is None:
             return
         self.minutes += 1
+        self.closes_sum += float(bar.close)
+        # Signals for the chart: one in its own panel, one drawn over the price.
+        self.record("minutes_open", self.minutes)
+        self.record("avg_close", self.closes_sum / self.minutes, on_price=True)
         cfg = self.config
         if self.minutes == cfg.buy_after_minutes:
             shares = cfg.shares or self.affordable_shares()
