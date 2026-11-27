@@ -1,0 +1,35 @@
+# Local-only design docs, plan and UI mockups (never published)
+docs/
+
+# Personal notes, account details, to-dos
+local/
+
+# Market data, papers and generated output (never committed)
+data/
+papers/pdf/
+reports/
+*.db
+*.sqlite
+
+# Secrets and personal config
+.env
+.env.*
+!.env.example
+config/settings.yaml
+config/costs.yaml
+config/risk.yaml
+
+# Python / tooling
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,8 @@
+Paper2Prod
+Copyright 2026 Brian Soh
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It depends on, but does not include or modify, NautilusTrader
+(https://nautilustrader.io), which is licensed under the GNU Lesser General
+Public License v3.0.

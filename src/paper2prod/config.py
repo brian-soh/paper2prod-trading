@@ -1,0 +1,185 @@
+"""Load and validate the YAML files in ``config/``.
+
+Personal values (timezone, currency, account type, usernames) live in config, never in code.
+Money and rates are ``Decimal``. Config files must write them as quoted strings, because YAML
+reads an unquoted ``0.005`` as a float, and a float can't hold an exact money value.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Annotated, Any, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import yaml
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, field_validator
+
+__all__ = [
+    "ConfigError",
+    "CostsConfig",
+    "Settings",
+    "config_dir",
+    "load_costs",
+    "load_settings",
+]
+
+
+class ConfigError(Exception):
+    """A config file is missing, unreadable or invalid."""
+
+
+def _to_decimal(value: Any) -> Any:
+    """Accept str, int or Decimal; reject floats so money is never rounded on load."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ValueError("expected a decimal number, got a boolean")
+    if isinstance(value, float):
+        raise ValueError(
+            f'write money and rates as quoted strings (e.g. "{value}"), not bare numbers: '
+            "YAML reads them as floats, which can't hold exact decimal values"
+        )
+    if isinstance(value, int | str | Decimal):
+        try:
+            result = Decimal(str(value).strip())
+        except InvalidOperation as exc:
+            raise ValueError(f"{value!r} is not a decimal number") from exc
+        if not result.is_finite():
+            raise ValueError(f"{value!r} is not a finite decimal number")
+        return result
+    raise ValueError(f"expected a decimal number, got {type(value).__name__}")
+
+
+Money = Annotated[Decimal, BeforeValidator(_to_decimal)]
+"""A money amount. Always ``Decimal``; floats are rejected."""
+
+Rate = Annotated[Decimal, BeforeValidator(_to_decimal)]
+"""A fraction such as 0.01 for 1%. Always ``Decimal``; floats are rejected."""
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+# --- settings.yaml -------------------------------------------------------------------------
+
+
+class IbkrSettings(_Strict):
+    manual_username: str | None = Field(
+        default=None,
+        description=(
+            "Your second IBKR username, for IBKR Mobile when the bot can't be reached. "
+            "Signing in with the bot's username would disconnect IB Gateway."
+        ),
+    )
+
+
+class DataSettings(_Strict):
+    catalog_path: Path = Field(default=Path("data/catalog"))
+
+
+class Settings(_Strict):
+    display_timezone: str = Field(
+        description="IANA timezone for showing times, e.g. America/Vancouver."
+    )
+    base_currency: str = Field(description="Your IBKR account's base currency, e.g. CAD or USD.")
+    account_type: Literal["cash", "margin"] = "cash"
+    flatten_minutes_before_close: int = Field(default=5, ge=1, le=60)
+    ibkr: IbkrSettings = Field(default_factory=IbkrSettings)
+    data: DataSettings = Field(default_factory=DataSettings)
+
+    @field_validator("display_timezone")
+    @classmethod
+    def _valid_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"{value!r} is not an IANA timezone name") from exc
+        return value
+
+    @field_validator("base_currency")
+    @classmethod
+    def _valid_currency(cls, value: str) -> str:
+        if not re.fullmatch(r"[A-Z]{3}", value):
+            raise ValueError(f"{value!r} is not a 3-letter ISO currency code such as USD or CAD")
+        return value
+
+    @field_validator("account_type")
+    @classmethod
+    def _margin_not_built(cls, value: str) -> str:
+        if value == "margin":
+            raise ValueError(
+                "account_type 'margin' isn't supported yet. Only 'cash' is implemented: its "
+                "settled-cash rules are what the risk layer enforces"
+            )
+        return value
+
+
+# --- costs.yaml ----------------------------------------------------------------------------
+# Structure only for now. Values are filled in, and applied to backtests, in milestone M3.
+
+
+class FixedSchedule(_Strict):
+    per_share: Money | None = None
+    min_per_order: Money | None = None
+    max_pct_of_trade: Rate | None = None
+
+
+class Tier(_Strict):
+    up_to_shares_per_month: int | None = Field(default=None, ge=1)
+    per_share: Money | None = None
+
+
+class TieredSchedule(_Strict):
+    tiers: list[Tier] = Field(default_factory=list)
+    min_per_order: Money | None = None
+    max_pct_of_trade: Rate | None = None
+
+
+class CostsConfig(_Strict):
+    schedule: Literal["fixed", "tiered"]
+    currency: str = "USD"
+    fixed: FixedSchedule = Field(default_factory=FixedSchedule)
+    tiered: TieredSchedule = Field(default_factory=TieredSchedule)
+
+
+# --- loading -------------------------------------------------------------------------------
+
+
+def config_dir() -> Path:
+    """The config folder: ``$P2P_CONFIG_DIR`` if set, else ``./config``."""
+    return Path(os.environ.get("P2P_CONFIG_DIR", "config"))
+
+
+def _read_yaml(path: Path, example_name: str) -> dict[str, Any]:
+    if not path.is_file():
+        raise ConfigError(f"{path} not found. Copy config/{example_name} to {path} and edit it.")
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"{path} is not valid YAML: {exc}") from exc
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise ConfigError(f"{path} must contain a mapping at the top level")
+    return data
+
+
+def _validate[T: BaseModel](model: type[T], data: dict[str, Any], path: Path) -> T:
+    try:
+        return model.model_validate(data)
+    except ValidationError as exc:
+        raise ConfigError(f"{path} is invalid:\n{exc}") from exc
+
+
+def load_settings(path: Path | None = None) -> Settings:
+    path = path or config_dir() / "settings.yaml"
+    return _validate(Settings, _read_yaml(path, "settings.example.yaml"), path)
+
+
+def load_costs(path: Path | None = None) -> CostsConfig:
+    path = path or config_dir() / "costs.yaml"
+    return _validate(CostsConfig, _read_yaml(path, "costs.example.yaml"), path)

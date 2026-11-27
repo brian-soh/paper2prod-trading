@@ -1,0 +1,23 @@
+# Copy to config/settings.yaml (gitignored) and edit for your own setup.
+# Check it with:  uv run p2p config check
+
+# IANA timezone for showing times. Session open/close always come from the exchange calendar.
+display_timezone: America/New_York
+
+# Your IBKR account's base currency (3-letter ISO code). Settled cash is tracked per currency.
+base_currency: USD
+
+# Only "cash" is implemented. "margin" is rejected until it's built.
+account_type: cash
+
+# Intraday positions are flattened this many minutes before the session's close
+# (taken from the calendar, so early closes are handled).
+flatten_minutes_before_close: 5
+
+ibkr:
+  # A second IBKR username for IBKR Mobile, used as the last-resort kill path.
+  # Never the bot's username: signing in with it disconnects IB Gateway.
+  manual_username: null
+
+data:
+  catalog_path: data/catalog

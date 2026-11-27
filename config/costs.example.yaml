@@ -1,0 +1,17 @@
+# Copy to config/costs.yaml (gitignored). STRUCTURE ONLY: values are filled in at milestone M3,
+# when backtests start applying them. Write money and rates as quoted strings, e.g. "0.005".
+# Take the numbers from IBKR's current commission page for your account; don't guess them.
+
+# Which IBKR pricing plan your account uses: fixed or tiered.
+schedule: fixed
+currency: USD
+
+fixed:
+  per_share: null          # e.g. "0.005"
+  min_per_order: null      # per-order minimum; dominates costs at small sizes
+  max_pct_of_trade: null   # cap as a fraction of trade value, e.g. "0.01" for 1%
+
+tiered:
+  tiers: []                # list of {up_to_shares_per_month: <int or null>, per_share: "<decimal>"}
+  min_per_order: null
+  max_pct_of_trade: null

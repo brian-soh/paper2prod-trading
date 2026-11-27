@@ -1,0 +1,88 @@
+# Paper2Prod
+
+**From quant research paper to production trade — built with Claude Code, one gated step at a time.**
+
+> ⚠️ Work in progress, and not investment advice. Nothing here is a recommendation to trade.
+> Use paper trading first, and you are responsible for your broker's and your tax authority's rules.
+> See [DISCLAIMER.md](DISCLAIMER.md).
+
+## Why this exists
+
+This project has two goals.
+
+1. **To learn quantitative finance by doing it.** Reading papers about intraday return
+   predictability is one thing. Turning one into a spec, coding it and finding out whether its
+   edge survives costs, out-of-sample data and the years after publication teaches a lot more.
+   Paper2Prod is the workbench I wanted for that: research papers go in, honest validation
+   reports come out, and only the strategies that survive move on to paper and then live trading.
+
+2. **To test what Claude Code can do as an engineering partner on a real, high-stakes project.**
+   This isn't a toy. It touches market data, statistics, broker APIs, cash-account settlement rules
+   and a kill switch, and getting it wrong costs real money. I want to see how far a careful
+   human–AI workflow can take one person from an idea to working software.
+
+## How I'm building it with Claude Code
+
+- **Plan first.** Before any code, Claude Code and I wrote a full design together: architecture,
+  constraints from IBKR's rules, the validation tests, risk controls and UI mockups.
+- **Small milestones, each one approved by me.** Claude proposes a design for each milestone. I
+  approve or change it, Claude implements only that milestone, and then I review it before the
+  next one starts.
+- **Rules Claude can't override.** [`CLAUDE.md`](CLAUDE.md) holds the project's non-negotiables.
+  The risk layer can only block or shrink trades. Only a human passes a gate. Money is `Decimal`.
+  Live trading is never the default.
+- **I write the strategies.** Claude builds the platform. Turning papers into trading strategies
+  is my part, apart from one clearly labelled demo in `examples/`.
+- **No AI inside the product.** Claude helps build the tool, but the tool itself makes no LLM
+  calls and gives no "AI insights". Every research judgement is mine.
+
+## What it does (the target)
+
+paper → spec → strategy code → backtest → **Gate 1** → paper trading → **Gate 2** → small live → **Gate 3** → scale up
+
+- **Research:** a paper library, strategy specs that cite the paper, and backtests on
+  [NautilusTrader](https://nautilustrader.io) with a realistic IBKR cost model, commission
+  minimums included.
+- **Gate 1 validation:** replication, in-sample and walk-forward permutation tests, a
+  post-publication test, cost stress at 2×, a deflated Sharpe that counts every variant tried, and
+  trade reshuffles. All of it goes into one self-contained HTML report.
+- **Trading:** the same strategy code runs on IBKR paper and then live through IB Gateway, behind a
+  risk layer that enforces cash-account settlement rules, plus a three-layer kill switch and a
+  phone-first monitor.
+
+Scope: Interactive Brokers, US stocks and ETFs, long only, intraday. It's built to be forked
+and configured: your timezone, currency, account and limits all live in config.
+
+## Status
+
+| Milestone | State |
+|---|---|
+| M0 Repo skeleton | ✅ done |
+| M1 Data layer (calendar, synthetic data, Databento catalog) | planned |
+| M2 Spec + paper library | planned |
+| M3 Cost model + backtest runner | planned |
+| M4 Demo strategy (Gao et al. 2018, synthetic data) | planned |
+| M5 Gate 1 validation suite | planned |
+| M6 Gate 1 report | planned |
+| M7 Promotion CLI | planned |
+| Paper trading, monitor, live | later |
+
+## Quickstart
+
+Needs [uv](https://docs.astral.sh/uv/). Nothing here needs API keys yet.
+
+```bash
+git clone https://github.com/Brian-Soh/paper2prod-trading.git
+cd paper2prod-trading
+uv sync
+cp config/settings.example.yaml config/settings.yaml   # then edit for your setup
+cp config/costs.example.yaml config/costs.yaml
+uv run p2p config check
+uv run pytest
+```
+
+Data commands come in M1. The goal is that `uv run p2p data synth --seed 42` works with no API keys.
+
+## License
+
+Apache-2.0. Built on [NautilusTrader](https://nautilustrader.io) (LGPL-3.0).
