@@ -45,12 +45,12 @@
       {% endfor %}
     </div>
   </fieldset>
-  <fieldset title="Needs the data catalog, which arrives with the data layer (M1)">
-    <legend>Data overlap <span class="faint">· needs the data catalog (M1)</span></legend>
+  <fieldset {% if not coverage %}title="Build the real data catalog first: uv run p2p data fetch"{% endif %}>
+    <legend>Data overlap{% if not coverage %} <span class="faint">· needs the data catalog</span>{% endif %}</legend>
     <div class="segmented">
-      <label><input type="radio" disabled checked><span>Any</span></label>
-      <label><input type="radio" disabled><span>Sample inside catalog</span></label>
-      <label><input type="radio" disabled><span>Post-publication only</span></label>
+      {% for v, label in [('any','Any'),('inside','Sample inside catalog'),('post_pub','Post-publication only')] %}
+      <label><input type="radio" name="data" value="{{ v }}" {% if filters.data == v %}checked{% endif %} {% if not coverage %}disabled{% endif %}><span>{{ label }}</span></label>
+      {% endfor %}
     </div>
   </fieldset>
   <noscript><button class="btn btn-small" type="submit">Apply</button></noscript>

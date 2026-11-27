@@ -59,7 +59,7 @@ and configured: your timezone, currency, account and limits all live in config.
 |---|---|
 | M0 Repo skeleton | ✅ done |
 | Research app: paper library, paper + spec, notes, import | ✅ done |
-| M1 Data layer (calendar, synthetic data, Databento catalog) | planned |
+| M1 Data layer (calendar, synthetic data, Databento catalog) | ✅ done |
 | M2 Spec + paper library | planned |
 | M3 Cost model + backtest runner | planned |
 | M4 Demo strategy (Gao et al. 2018, synthetic data) | planned |
@@ -86,8 +86,15 @@ The research app keeps your paper library as plain files in `library/` (gitignor
 per paper with its metadata, spec, notes and PDF. See [guide/research-library.md](guide/research-library.md)
 and [guide/config-reference.md](guide/config-reference.md).
 
-Run the tests with `uv run pytest`. Data commands come in M1: the goal is that
-`uv run p2p data synth --seed 42` works with no API keys.
+Market data, free and with no keys first:
+
+```bash
+uv run p2p data synth --seed 42          # synthetic 1-minute SPY bars, 2018 to today
+uv run p2p data info --synthetic
+uv run p2p data estimate                 # real data: shows the Databento cost, downloads nothing
+```
+
+See [guide/setup.md](guide/setup.md). Run the tests with `uv run pytest`.
 
 ## License
 

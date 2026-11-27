@@ -245,3 +245,73 @@ def test_library_path_setting_is_honoured(tmp_path):
     client = make_client(tmp_path, library_path=str(tmp_path / "elsewhere"))
     add_gao(client)
     assert (tmp_path / "elsewhere" / "gao2018" / "paper.yaml").is_file()
+
+
+# --- data overlap (M1) -----------------------------------------------------------------
+
+
+def write_catalog_manifest(path: Path, *, synthetic: bool = False) -> None:
+    from datetime import UTC, date, datetime
+
+    from paper2prod.data.manifest import Entry, GeneratorInfo, Manifest, save_manifest
+
+    entry = Entry(
+        source="synthetic" if synthetic else "databento",
+        dataset="gbm-ushape-v1" if synthetic else "XNAS.ITCH",
+        schema="ohlcv-1m",
+        symbols=["SPY"],
+        start=date(2018, 5, 1),
+        end=date(2026, 11, 26),
+        records=1,
+        loaded_at=datetime(2026, 11, 27, tzinfo=UTC),
+    )
+    generator = GeneratorInfo(model="m", seed=1, effect="0", start_price="1") if synthetic else None
+    save_manifest(path, Manifest(synthetic=synthetic, generator=generator, entries=[entry]))
+
+
+def make_client_with_catalog(tmp_path: Path, *, synthetic: bool = False) -> TestClient:
+    catalog = tmp_path / "catalog"
+    write_catalog_manifest(catalog, synthetic=synthetic)
+    settings = Settings.model_validate(
+        {
+            "display_timezone": "America/Vancouver",
+            "base_currency": "CAD",
+            "data": {"catalog_path": str(catalog)},
+            "research": {
+                "library_path": str(tmp_path / "library"),
+                "seeds_path": str(ROOT / "seeds"),
+            },
+        }
+    )
+    app = create_app(settings, allowed_hosts={"testserver"}, base_dir=tmp_path)
+    return TestClient(app, follow_redirects=False)
+
+
+def test_overlap_shown_and_filterable_with_real_catalog(tmp_path):
+    client = make_client_with_catalog(tmp_path)
+    add_gao(client)  # sample 1993-2013, published 2018
+    add_gao(
+        client,
+        title="Recent paper",
+        authors="Zarattini",
+        published="2024",
+        sample_start="2019",
+        sample_end="2023",
+    )
+    page = client.get("/papers").text
+    assert "2018-05-01 → 2026-11-26" in page
+    assert "None in catalog · post-pub only" in page and ">Full<" in page
+    inside = client.get("/papers?data=inside").text
+    assert "Recent paper" in inside and "Market Intraday Momentum" not in inside
+    post = client.get("/papers?data=post_pub").text
+    assert "Market Intraday Momentum" in post and "Recent paper" not in post
+    assert "None in catalog · post-pub only" in client.get("/papers/gao2018").text
+
+
+def test_synthetic_catalog_never_counts_as_coverage(tmp_path):
+    client = make_client_with_catalog(tmp_path, synthetic=True)
+    add_gao(client)
+    page = client.get("/papers").text
+    assert "not built yet" in page and "No catalog yet" in page
+    # The filter is disabled and ignored without a real catalog.
+    assert "Market Intraday Momentum" in client.get("/papers?data=inside").text

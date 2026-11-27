@@ -84,6 +84,8 @@ def create_app(
     seeds = settings.research.seeds_path
     library = library if library.is_absolute() else base / library
     seeds = seeds if seeds.is_absolute() else base / seeds
+    catalog = settings.data.catalog_path
+    catalog = catalog if catalog.is_absolute() else base / catalog
 
     app = FastAPI(title="Paper2Prod Research", version=__version__, docs_url=None, redoc_url=None)
     app.add_middleware(LocalOnlyMiddleware, allowed_hosts=allowed_hosts)
@@ -112,6 +114,21 @@ def create_app(
     app.state.seeds_dir = seeds
     app.state.templates = templates
     app.state.library_display = _display_path(library, base)
+    app.state.catalog_path = catalog
+
+    def catalog_coverage():
+        """Coverage of the real catalog, read fresh so a new download shows up at once."""
+        from paper2prod.data.manifest import load_manifest
+
+        try:
+            manifest = load_manifest(catalog)
+        except (OSError, ValueError):
+            return None
+        if manifest is None or manifest.synthetic:
+            return None
+        return manifest.coverage()
+
+    app.state.catalog_coverage = catalog_coverage
 
     from paper2prod.web.routes.papers import router
 

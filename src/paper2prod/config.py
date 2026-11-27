@@ -79,7 +79,34 @@ class IbkrSettings(_Strict):
 
 
 class DataSettings(_Strict):
-    catalog_path: Path = Field(default=Path("data/catalog"))
+    catalog_path: Path = Field(
+        default=Path("data/catalog"), description="Catalog of real market data (Databento)."
+    )
+    synthetic_catalog_path: Path = Field(
+        default=Path("data/catalog-synthetic"),
+        description="Catalog of generated bars, kept apart so it never mixes with real data.",
+    )
+    raw_path: Path = Field(
+        default=Path("data/raw"),
+        description="Downloaded Databento files, kept so reloads are free.",
+    )
+    dataset: str = Field(
+        default="XNAS.ITCH",
+        description="Databento dataset. XNAS.ITCH (Nasdaq TotalView) has history from 2018-05-01.",
+    )
+    symbols: list[str] = Field(default_factory=lambda: ["SPY"], min_length=1)
+    schemas: list[str] = Field(default_factory=lambda: ["ohlcv-1m", "bbo-1m"], min_length=1)
+    history_start: str = Field(default="2018-05-01", pattern=r"^\d{4}-\d{2}-\d{2}$")
+    exchange_calendar: str = Field(default="XNYS")
+
+    @field_validator("schemas")
+    @classmethod
+    def _known_schemas(cls, value: list[str]) -> list[str]:
+        allowed = {"ohlcv-1m", "bbo-1m"}
+        unknown = sorted(set(value) - allowed)
+        if unknown:
+            raise ValueError(f"unsupported schemas {unknown}; supported: {sorted(allowed)}")
+        return value
 
 
 class ResearchSettings(_Strict):

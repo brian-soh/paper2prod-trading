@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from pydantic import ValidationError
 from starlette.datastructures import FormData, UploadFile
 
+from paper2prod.research.overlap import Overlap, overlap
 from paper2prod.research.seeds import import_entries, load_seeds
 from paper2prod.research.spec import FIELD_DEFS, Citation, Spec, SpecField
 from paper2prod.research.store import (
@@ -53,6 +54,7 @@ def _store(request: Request) -> PaperStore:
 
 def _render(request: Request, name: str, status_code: int = 200, **ctx: Any) -> HTMLResponse:
     ctx.setdefault("library_display", request.app.state.library_display)
+    ctx.setdefault("coverage", request.app.state.catalog_coverage())
     return request.app.state.templates.TemplateResponse(request, name, ctx, status_code=status_code)
 
 
@@ -116,10 +118,22 @@ async def _upload_bytes(form: FormData, key: str) -> bytes | None:
 # --- library ---------------------------------------------------------------------------------
 
 
-def _filtered(papers: list[Paper], q: str, holding: str, long_only: str) -> list[Paper]:
+def _filtered(
+    papers: list[Paper],
+    q: str,
+    holding: str,
+    long_only: str,
+    data: str = "any",
+    overlaps: dict[str, Overlap] | None = None,
+) -> list[Paper]:
     q = q.strip().lower()
     out = []
     for p in papers:
+        kind = overlaps[p.id].kind if overlaps else None
+        if data == "inside" and kind not in {"full", "partial"}:
+            continue
+        if data == "post_pub" and kind != "post_pub_only":
+            continue
         if q and q not in p.title.lower() and q not in " ".join(p.authors).lower():
             continue
         if holding == "intraday" and p.holding.bucket not in {"intraday", "unknown"}:
@@ -139,15 +153,19 @@ def library(
     q: str = "",
     holding: str = "intraday",
     long_only: str = "any",
+    data: str = "any",
     imported: str = "",
     skipped: str = "",
 ) -> HTMLResponse:
     status = status if status in {"all", *STATUSES} else "all"
     holding = holding if holding in {"intraday", "any"} else "intraday"
     long_only = long_only if long_only in {"any", "exists", "missing"} else "any"
+    coverage = request.app.state.catalog_coverage()
+    data = data if data in {"any", "inside", "post_pub"} and coverage else "any"
 
     papers, load_errors = _store(request).all()
-    matching = _filtered(papers, q, holding, long_only)
+    overlaps = {p.id: overlap(p, coverage) for p in papers}
+    matching = _filtered(papers, q, holding, long_only, data, overlaps)
     counts = {s: sum(1 for p in matching if p.status == s) for s in STATUSES}
     counts["all"] = len(matching)
     rows = matching if status == "all" else [p for p in matching if p.status == status]
@@ -156,7 +174,15 @@ def library(
         "papers": rows,
         "total": len(papers),
         "counts": counts,
-        "filters": {"status": status, "q": q, "holding": holding, "long_only": long_only},
+        "filters": {
+            "status": status,
+            "q": q,
+            "holding": holding,
+            "long_only": long_only,
+            "data": data,
+        },
+        "overlaps": overlaps,
+        "coverage": coverage,
         "load_errors": load_errors,
         "imported": imported,
         "skipped": skipped,
@@ -269,8 +295,11 @@ def _paper_context(request: Request, paper_id: str, tab: str = "spec") -> dict[s
         spec, spec_error = store.get_spec(paper_id), None
     except LibraryError as exc:
         spec, spec_error = Spec.empty(paper_id), str(exc)
+    coverage = request.app.state.catalog_coverage()
     return {
         "paper": paper,
+        "coverage": coverage,
+        "paper_overlap": overlap(paper, coverage),
         "spec": spec,
         "spec_error": spec_error,
         "field_defs": FIELD_DEFS,

@@ -19,7 +19,7 @@
     <span aria-disabled="true" title="Coming with the Gate 1 report (M6)">Reports</span>
     <span aria-disabled="true" title="Coming with the backtest runner (M3)">Runs</span>
   </nav>
-  <div class="header-meta">Library <span class="mono">{{ library_display }}/</span> · Data catalog: not built yet</div>
+  <div class="header-meta">Library <span class="mono">{{ library_display }}/</span> · Data catalog {% if coverage %}<span class="mono">{{ coverage[0] }} → {{ coverage[1] }}</span>{% else %}not built yet{% endif %}</div>
 </header>
 <main>
 {% block main %}{% endblock %}

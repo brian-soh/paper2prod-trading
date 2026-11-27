@@ -20,7 +20,17 @@ ibkr:
   manual_username: null
 
 data:
+  # Real market data (Databento), and generated bars, in separate catalogs.
   catalog_path: data/catalog
+  synthetic_catalog_path: data/catalog-synthetic
+  raw_path: data/raw              # downloaded files, kept so reloading never costs again
+  # XNAS.ITCH (Nasdaq TotalView) has 1-minute history from 2018-05-01. It's Nasdaq's own
+  # prints and quotes, not the consolidated tape. `p2p data estimate` shows each dataset's range.
+  dataset: XNAS.ITCH
+  symbols: [SPY]
+  schemas: [ohlcv-1m, bbo-1m]     # 1-minute bars for signals; 1-minute best bid/offer for costs
+  history_start: "2018-05-01"
+  exchange_calendar: XNYS
 
 research:
   # Your paper library: one folder per paper (paper.yaml, spec.yaml, notes.md, paper.pdf).

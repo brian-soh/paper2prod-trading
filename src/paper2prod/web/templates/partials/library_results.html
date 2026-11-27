@@ -1,5 +1,5 @@
 {% from "components/status_chip.html" import status_chip %}
-{% set base_params = {'q': filters.q, 'holding': filters.holding, 'long_only': filters.long_only} %}
+{% set base_params = {'q': filters.q, 'holding': filters.holding, 'long_only': filters.long_only, 'data': filters.data} %}
 <nav class="tabs-status" aria-label="Status">
   {% for key in ['all', 'to_read', 'reading', 'spec_written', 'backtested', 'paper_trading', 'live', 'rejected'] %}
   {% set params = dict(base_params, status=key) %}
@@ -31,7 +31,8 @@
         <td class="mono">{% if p.published %}{{ p.published }}{% else %}<span class="unset">—</span>{% endif %}</td>
         <td>
           {% if p.sample.display() %}<span class="mono">{{ p.sample.display() }}</span>{% else %}<span class="unset">Not set</span>{% endif %}
-          <div class="paper-sub faint">No catalog yet</div>
+          {% set ov = overlaps[p.id] %}
+          <div class="paper-sub {{ 'note-good' if ov.tone == 'good' else 'note-warn' if ov.tone == 'warn' else 'faint' }}">{{ ov.label }}</div>
         </td>
         <td>{% if p.holding.bucket == 'unknown' %}<span class="unset">Not set</span>{% else %}{{ HOLDING_LABELS[p.holding.bucket] }}{% endif %}
             {% if p.holding.note %}<div class="paper-sub">{{ p.holding.note }}</div>{% endif %}</td>
@@ -44,7 +45,7 @@
     </tbody>
   </table>
   </div>
-  <div class="table-foot">Showing {{ papers|length }} of {{ total }}. Data overlap will compare each paper's sample with the data catalog once it's built (M1).
+  <div class="table-foot">Showing {{ papers|length }} of {{ total }}. {% if coverage %}Data overlap compares each paper's sample with the data catalog, which covers <span class="mono">{{ coverage[0] }} → {{ coverage[1] }}</span>; older samples can't be replicated in full.{% else %}Data overlap will compare each paper's sample with the data catalog once you build it (<span class="mono">p2p data fetch</span>).{% endif %}
     {% if filters.holding == 'intraday' %}Holding filter: intraday papers plus papers whose holding period isn't set yet.{% endif %}</div>
 {% elif total == 0 %}
   <div class="empty">
