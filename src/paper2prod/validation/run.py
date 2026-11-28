@@ -177,6 +177,45 @@ def evaluate(returns: list[np.ndarray], windows: list[tuple[slice, slice]]) -> d
     }
 
 
+def post_publication(
+    sessions: list[date],
+    returns: list[np.ndarray],
+    variants: list[dict],
+    fit_best: int,
+    published: str,
+) -> dict[str, Any] | None:
+    """The post-publication test's numbers, for a variant chosen without post-publication data.
+
+    The fit picks its variant over the whole period, which includes the sessions this test
+    scores. So with more than one variant the choice is made again here, on the sessions up to
+    the publication date only. With no session before publication there is nothing to choose
+    on: the fit's variant is used and ``selected_on`` says so.
+    """
+    pub = _period_bounds(published)
+    if pub is None:
+        return None
+    after = np.array([s > pub[1] for s in sessions], dtype=bool)
+    variant, selected_on = fit_best, "single variant"
+    if len(variants) > 1:
+        before = [stats.sharpe(r[~after]) for r in returns]
+        if any(s is not None for s in before):
+            variant, selected_on = _rank(before), "pre-publication"
+        else:
+            selected_on = "full sample"
+    r = returns[variant]
+    return {
+        "published": published,
+        "from": next((s.isoformat() for s, a in zip(sessions, after, strict=True) if a), None),
+        "sessions": int(after.sum()),
+        "total_return": stats.total_return(r[after]) if after.any() else None,
+        "sharpe": stats.sharpe(r[after]),
+        "sharpe_before": stats.sharpe(r[~after]),
+        "variant": variant,
+        "params": variants[variant],
+        "selected_on": selected_on,
+    }
+
+
 def daily_returns(daily: list[dict] | pd.DataFrame, starting_cash) -> np.ndarray:
     eq = [float(starting_cash)] + [
         float(e)
@@ -466,21 +505,11 @@ def _real_phase(
         for k, r in cost_runs.items()
     }
 
-    # Post-publication: the chosen variant's sessions after the publication date.
-    pub = _period_bounds(paper.published) if paper is not None else None
+    # Post-publication: the sessions after the publication date, for the variant that was
+    # best before it.
     post = None
-    if pub is not None:
-        after = np.array([s > pub[1] for s in sess_dates])
-        post = {
-            "published": paper.published,
-            "from": next(
-                (s.isoformat() for s, a in zip(sess_dates, after, strict=True) if a), None
-            ),
-            "sessions": int(after.sum()),
-            "total_return": stats.total_return(chosen_r[after]) if after.any() else None,
-            "sharpe": stats.sharpe(chosen_r[after]),
-            "sharpe_before": stats.sharpe(chosen_r[~after]),
-        }
+    if paper is not None and paper.published:
+        post = post_publication(sess_dates, returns, variants, ev["best"], paper.published)
 
     # Replication: the paper's own version over the paper's sample, where the data covers it.
     replication = _replication(
@@ -778,13 +807,19 @@ def _score(rules, real, perms, n_perm, version) -> dict[str, Any]:
         )
     else:
         ok = post["total_return"] > floor
-        cards["post_publication"] = _card(
-            "pass" if ok else "fail",
+        text = (
             f"{_fmt(post['total_return'], 'pct')} over {post['sessions']} sessions; Sharpe "
-            f"{_fmt(post['sharpe'])} after vs {_fmt(post['sharpe_before'])} before",
-            rule,
-            **post,
+            f"{_fmt(post['sharpe'])} after vs {_fmt(post['sharpe_before'])} before"
         )
+        state = "pass" if ok else "fail"
+        selected_on = post.get("selected_on")
+        if selected_on == "pre-publication" and post.get("params") != real["chosen_params"]:
+            text += f"; variant best before publication: {post['params']}"
+        elif selected_on == "full sample":
+            # The variant was chosen with these sessions in view: not an out-of-sample result.
+            text += "; no data before publication to choose the variant on, so not out of sample"
+            state = "partial" if ok else "fail"
+        cards["post_publication"] = _card(state, text, rule, **post)
 
     # Cost stress
     ct = real["cost_table"]

@@ -324,3 +324,24 @@ def test_quick_uses_fewer_shuffles_and_never_counts(project):
 def test_unknown_strategy_is_refused(project):
     with pytest.raises(vrun.ValidationError, match="no strategy"):
         validate(project, strategy="nope")
+
+
+def test_post_publication_variant_is_chosen_on_pre_publication_data_only():
+    # Variant 1 is the best over the whole sample only because of its post-publication run.
+    sessions = [date(2024, 1, d) for d in range(2, 12)] + [date(2024, 2, d) for d in range(1, 11)]
+    pre = np.array([0.01, 0.012, 0.009, 0.011, 0.01, 0.012, 0.009, 0.011, 0.01, 0.012])
+    steady = np.concatenate([pre, -pre])  # good before publication, bad after
+    late = np.concatenate([-pre / 10, pre * 5])  # poor before, lucky after
+    variants = [{"k": 1}, {"k": 2}]
+    best = evaluate([steady, late], [])["best"]
+    assert best == 1  # the fit's choice has seen the post-publication sessions
+    post = vrun.post_publication(sessions, [steady, late], variants, best, "2024-01")
+    assert post["variant"] == 0 and post["params"] == {"k": 1}
+    assert post["selected_on"] == "pre-publication"
+    assert post["sessions"] == 10 and post["total_return"] < 0
+    # One variant: nothing to choose, nothing to leak.
+    one = vrun.post_publication(sessions, [late], [{"k": 2}], 0, "2024-01")
+    assert one["variant"] == 0 and one["total_return"] > 0
+    # No sessions before publication: the fit's choice is all there is, and it is flagged.
+    none_before = vrun.post_publication(sessions, [steady, late], variants, best, "2023")
+    assert none_before["variant"] == 1 and none_before["selected_on"] == "full sample"
