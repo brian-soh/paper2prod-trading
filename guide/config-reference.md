@@ -40,6 +40,21 @@ uv run p2p config check
 
 Unknown keys are refused, so a typo fails `p2p config check` rather than being silently ignored.
 
+### ibkr.paper (settings.yaml)
+
+The IBKR paper account, reached through IB Gateway (see [gateway.md](gateway.md)). The login
+itself lives in `.env`, never in settings.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `host` | `127.0.0.1` | Only this machine is accepted |
+| `port` | `4002` | IB Gateway's paper port; nothing else is accepted |
+| `client_ids` | `{node: 1, kill: 2, check: 9}` | One IBKR client ID per connection, all different |
+| `account_id` | `null` | Your paper account ID (`DU...`); checked against what IBKR reports |
+| `restart_time` | `null` | IBC's daily Gateway restart, `HH:MM` in `display_timezone` |
+
+An `ibkr.live` block is refused until live trading is built (phase 3).
+
 ## costs.yaml
 
 Backtests apply this file at cost levels `1x` and `2x` (level `none` doesn't need it). Write money and rates as **quoted strings** (`"0.005"`): YAML reads bare decimals as floats, and the loader refuses floats so money is never rounded. Take every value from IBKR's commission page for your account; the code has no defaults, and a run names any value it still needs.

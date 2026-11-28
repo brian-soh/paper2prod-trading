@@ -36,6 +36,11 @@ strategy_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(strategy_app, name="strategy")
+gateway_app = typer.Typer(
+    help="IB Gateway for the IBKR paper account: build, start, check. Paper only.",
+    no_args_is_help=True,
+)
+app.add_typer(gateway_app, name="gateway")
 validate_app = typer.Typer(
     help="Gate 1: the eight tests that separate a real edge from luck and overfitting.",
     no_args_is_help=True,
@@ -918,6 +923,288 @@ def promotions_cmd() -> None:
     except PromotionError as exc:
         typer.echo(f"ERROR  {exc}", err=True)
         raise typer.Exit(code=1) from exc
+
+
+# --- gateway (IBKR paper) ---------------------------------------------------------------------
+
+PAPER = "PAPER"
+
+
+def _gw(fn, *args, **kwargs):
+    from paper2prod.gateway import GatewayError
+
+    try:
+        return fn(*args, **kwargs)
+    except GatewayError as exc:
+        typer.echo(f"{PAPER}  ERROR  {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+
+@gateway_app.command("pin")
+def gateway_pin(
+    ibc_version: Annotated[
+        str | None, typer.Option(help="IBC release to pin (default: the lock's).")
+    ] = None,
+) -> None:
+    """Pin what the image is built from: base image digest, Gateway installer, IBC zip.
+
+    Downloads IBKR's stable Gateway installer and IBC's release zip to data/gateway/, shows
+    each file's size and sha256, and writes docker/ib-gateway/versions.lock once you confirm.
+    """
+    from paper2prod import gateway as gw
+
+    base = Path.cwd().resolve()
+    lock = _gw(gw.read_lock, base)
+    channel = lock.get("IBG_CHANNEL") or "stable"
+    ibc_v = ibc_version or lock.get("IBC_VERSION") or ""
+    ibg_url = gw.IBG_URL.format(channel=channel)
+    ibc_url = gw.IBC_URL.format(v=ibc_v)
+    typer.echo(f"{PAPER}  This downloads, to data/gateway/ (gitignored):")
+    typer.echo(f"  IB Gateway ({channel}), from IBKR:  {ibg_url}")
+    typer.echo(f"  IBC {ibc_v}, from GitHub:        {ibc_url}")
+    typer.echo("  and looks up the debian:bookworm-slim image's current digest with Docker.")
+    if not typer.confirm("Download them?", default=False):
+        raise typer.Exit(code=1)
+    dl = base / "data" / "gateway"
+    base_image = _gw(gw.resolve_base_image)
+    typer.echo(f"Base image: {base_image}")
+    ibg = _gw(gw.download, ibg_url, dl / f"ibgateway-{channel}.sh", say=typer.echo)
+    ibg_sha = gw.sha256_file(ibg)
+    typer.echo(f"IB Gateway installer: {ibg.stat().st_size / 1e6:.1f} MB, sha256 {ibg_sha}")
+    shown = typer.prompt(
+        f"Which IB Gateway version is IBKR's {channel} download page showing (e.g. 10.37)?"
+    )
+    ibg_version = _gw(gw.ibg_version_number, shown)
+    ibc = _gw(gw.download, ibc_url, dl / f"IBCLinux-{ibc_v}.zip", say=typer.echo)
+    ibc_sha = gw.sha256_file(ibc)
+    typer.echo(f"IBC {ibc_v}: {ibc.stat().st_size / 1e6:.1f} MB, sha256 {ibc_sha}")
+    new = {
+        "BASE_IMAGE": base_image,
+        "IBG_CHANNEL": channel,
+        "IBG_VERSION": ibg_version,
+        "IBG_SHA256": ibg_sha,
+        "IBC_VERSION": ibc_v,
+        "IBC_SHA256": ibc_sha,
+    }
+    for k in gw.LOCK_KEYS:
+        if lock.get(k, "") != new[k]:
+            typer.echo(f"  {k}: {lock.get(k) or '(empty)'} -> {new[k]}")
+    if not typer.confirm("Write these to docker/ib-gateway/versions.lock?", default=False):
+        raise typer.Exit(code=1)
+    gw.write_lock(base, new)
+    typer.echo(f"{PAPER}  Pinned. Build with: uv run p2p gateway build")
+
+
+@gateway_app.command("build")
+def gateway_build() -> None:
+    """Build the IB Gateway image from the pinned versions (checksums are verified)."""
+    from paper2prod import gateway as gw
+
+    settings = _settings_or_exit()
+    proc = _gw(gw.compose, Path.cwd().resolve(), settings, "build", gw.SERVICE)
+    raise typer.Exit(code=proc.returncode)
+
+
+@gateway_app.command("up")
+def gateway_up() -> None:
+    """Start IB Gateway for the paper account, on 127.0.0.1:4002 only."""
+    from paper2prod import gateway as gw
+
+    settings = _settings_or_exit()
+    base = Path.cwd().resolve()
+    missing = gw.env_file_ready(base)
+    if missing:
+        typer.echo(
+            f"{PAPER}  ERROR  .env needs {', '.join(missing)} (copy .env.example; your paper "
+            "login, typed by you)",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    proc = _gw(gw.compose, base, settings, "up", "-d", gw.SERVICE)
+    if proc.returncode == 0:
+        typer.echo(
+            f"{PAPER}  Starting. The first login takes a minute or two: uv run p2p gateway status"
+        )
+    raise typer.Exit(code=proc.returncode)
+
+
+@gateway_app.command("down")
+def gateway_down() -> None:
+    """Stop IB Gateway."""
+    from paper2prod import gateway as gw
+
+    proc = _gw(gw.compose, Path.cwd().resolve(), _settings_or_exit(), "down")
+    raise typer.Exit(code=proc.returncode)
+
+
+@gateway_app.command("logs")
+def gateway_logs(
+    tail: Annotated[int, typer.Option(help="How many lines.")] = 100,
+) -> None:
+    """Show IB Gateway's and IBC's log (the login is never logged)."""
+    from paper2prod import gateway as gw
+
+    proc = _gw(
+        gw.compose,
+        Path.cwd().resolve(),
+        _settings_or_exit(),
+        "logs",
+        "--tail",
+        str(tail),
+        gw.SERVICE,
+    )
+    raise typer.Exit(code=proc.returncode)
+
+
+@gateway_app.command("status")
+def gateway_status() -> None:
+    """Is the container running and healthy, and does the paper port answer?"""
+    from paper2prod import gateway as gw
+
+    settings = _settings_or_exit()
+    base = Path.cwd().resolve()
+    p = settings.ibkr.paper
+    lock = _gw(gw.read_lock, base)
+    missing = gw.unpinned(lock)
+    typer.echo(
+        f"{PAPER}  versions.lock: "
+        + (
+            "not pinned yet (uv run p2p gateway pin)"
+            if missing
+            else f"IB Gateway {lock['IBG_VERSION']} ({lock['IBG_CHANNEL']}), "
+            f"IBC {lock['IBC_VERSION']}"
+        )
+    )
+    if not missing:
+        proc = _gw(
+            gw.compose,
+            base,
+            settings,
+            "ps",
+            "--format",
+            "{{.Service}} {{.State}} {{.Status}}",
+            capture=True,
+        )
+        typer.echo(f"{PAPER}  container: {(proc.stdout or '').strip() or 'not running'}")
+    answers = gw.port_open(p.host, p.port)
+    typer.echo(f"{PAPER}  {p.host}:{p.port}: {'answers' if answers else 'no answer'}")
+    if not answers:
+        raise typer.Exit(code=1)
+
+
+def _last_close(settings):
+    """The last completed session's close: where IBKR historical bars are asked to end."""
+    cal = _calendar(settings)
+    return cal.open_close(cal.last_completed_session())[1]
+
+
+def _session(settings):
+    from paper2prod import gateway as gw
+
+    p = settings.ibkr.paper
+    return _gw(gw.ib_session, p.host, p.port, p.client_ids.check)
+
+
+@gateway_app.command("check")
+def gateway_check(
+    symbol: Annotated[str, typer.Option(help="The symbol to check.")] = "SPY",
+) -> None:
+    """Read-only: account, settled cash, positions, a contract, one day of bars, data type."""
+    from paper2prod import gateway as gw
+
+    settings = _settings_or_exit()
+    session = _session(settings)
+    try:
+        rep = gw.run_check(
+            session,
+            symbol=symbol,
+            expected_account=settings.ibkr.paper.account_id,
+            bars_end=_last_close(settings),
+        )
+    finally:
+        session.close()
+    acct = ", ".join(rep.accounts) or "none"
+    match = (
+        ""
+        if rep.account_ok is None
+        else (" (matches settings)" if rep.account_ok else " (NOT the one in settings)")
+    )
+    typer.echo(f"{PAPER}  account: {acct}{match}")
+    for currency, tags in sorted(rep.summary.items()):
+        keys = ("NetLiquidation", "TotalCashValue", "CashBalance", "SettledCash", "AvailableFunds")
+        shown = ", ".join(f"{k} {tags[k]}" for k in keys if k in tags)
+        if shown:
+            typer.echo(f"{PAPER}  {currency}: {shown}")
+    typer.echo(
+        f"{PAPER}  positions: {len(rep.positions)}"
+        + "".join(f"\n          {s} {q} @ {c:.2f}" for _, s, q, c in rep.positions)
+    )
+    typer.echo(f"{PAPER}  open orders: {len(rep.open_orders)}")
+    if rep.contract:
+        c = rep.contract
+        typer.echo(
+            f"{PAPER}  {c['symbol']}: conId {c['con_id']}, {c['primary_exchange']}, "
+            f"{c['currency']}, tick {c['min_tick']}"
+        )
+    if rep.bars:
+        first, last = rep.bars[0], rep.bars[-1]
+        typer.echo(
+            f"{PAPER}  bars: {len(rep.bars)} x 1 min, {first['time']} -> {last['time']}, "
+            f"last close {last['close']}"
+        )
+    price = f", last {rep.last_price:.2f}" if rep.last_price else ""
+    typer.echo(f"{PAPER}  market data: {rep.data_type}{price}")
+    if rep.data_type.startswith("delayed"):
+        typer.echo(
+            f"{PAPER}  (delayed: real-time data needs US$500+ equity, a subscription, "
+            "and sharing it with paper)"
+        )
+    for note in rep.notes:
+        typer.echo(f"{PAPER}  note: {note}")
+    for prob in rep.problems:
+        typer.echo(f"{PAPER}  PROBLEM  {prob}", err=True)
+    if rep.problems:
+        raise typer.Exit(code=1)
+    typer.echo(f"{PAPER}  OK: the paper gateway connects.")
+    if rep.waiting:
+        typer.echo(
+            f"{PAPER}  Waiting on a market data subscription: {', '.join(rep.waiting)}. "
+            "Research history comes from Databento, which doesn't need one."
+        )
+
+
+@gateway_app.command("order-test")
+def gateway_order_test(
+    symbol: Annotated[str, typer.Option(help="The symbol to test with.")] = "SPY",
+    yes: Annotated[bool, typer.Option("--yes", help="Skip the confirmation.")] = False,
+) -> None:
+    """Paper only: place one 1-share limit buy at half the last price, then cancel it."""
+    from paper2prod import gateway as gw
+
+    settings = _settings_or_exit()
+    if not yes and not typer.confirm(
+        f"{PAPER}: place one 1-share {symbol} limit buy at half the last price on the paper "
+        "account, then cancel it?",
+        default=False,
+    ):
+        raise typer.Exit(code=1)
+    session = _session(settings)
+    try:
+        rep = _gw(
+            gw.run_order_test,
+            session,
+            symbol=symbol,
+            expected_account=settings.ibkr.paper.account_id,
+            bars_end=_last_close(settings),
+        )
+    finally:
+        session.close()
+    for step in rep.steps:
+        typer.echo(f"{PAPER}  {step}")
+    if not rep.ok:
+        typer.echo(f"{PAPER}  FAILED: the order wasn't both acknowledged and cancelled", err=True)
+        raise typer.Exit(code=1)
+    typer.echo(f"{PAPER}  OK: orders reach IBKR and cancel cleanly.")
 
 
 if __name__ == "__main__":

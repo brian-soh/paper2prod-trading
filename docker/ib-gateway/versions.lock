@@ -1,0 +1,9 @@
+# What the IB Gateway image is built from. Written by `uv run p2p gateway pin` after you
+# confirm each version and checksum; the build refuses anything that doesn't match.
+# Committed with the repo: versions and checksums only, never credentials.
+BASE_IMAGE=debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+IBG_CHANNEL=stable
+IBG_VERSION=1050
+IBG_SHA256=eb578b23b636e19c8417fc969264853a22792bcffa8fc79990cf15ff032fe7aa
+IBC_VERSION=3.24.1
+IBC_SHA256=d99ee28cc3539e3843fb00d28dc484c255006b0063d38f0808ac3ef07dd88bb8

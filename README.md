@@ -68,6 +68,9 @@ paper → spec → strategy code → backtest → **Gate 1** → paper trading �
   acknowledged one by one, stale code and unset risk values are refused, and each decision is
   pinned to its commit in a hash-chained, append-only log.
 
+**Started:** IB Gateway for the IBKR paper account, in a Docker image built from this repo,
+with a connection check and a safe order test ([guide/gateway.md](guide/gateway.md)).
+
 **Still to come:** paper and live trading through IB Gateway behind a risk layer, a
 three-layer kill switch and a phone-first monitor.
 
@@ -88,7 +91,9 @@ and configured: your timezone, currency, account and limits all live in config.
 | M5b Pipeline (home page) and validation page | ✅ done |
 | M6 Gate 1 report: one self-contained HTML file per validation, and the Reports tab | ✅ done |
 | M7 Promotion: the Gate 1 review, `p2p promote`, the append-only promotions log | ✅ done |
-| Paper trading, monitor, live | later |
+| M8 IB Gateway for the paper account: our own image, `p2p gateway check` and `order-test` | ✅ done |
+| M9–M14 Risk layer, trading node, kill switch and alerts, monitor, VM, Gate 2 | planned |
+| Live trading | phase 3 |
 
 ## Quickstart
 
@@ -167,6 +172,7 @@ Your library, strategies, data and runs stay in gitignored folders (`library/`, 
 - [guide/strategies.md](guide/strategies.md): writing a strategy, the guards, signals on the chart
 - [guide/validation.md](guide/validation.md): the eight Gate 1 tests, how prices are shuffled, and the report
 - [guide/promotion.md](guide/promotion.md): Gate 1 promotion, what it refuses and what it records
+- [guide/gateway.md](guide/gateway.md): IB Gateway for the IBKR paper account (Phase 2)
 
 Run the tests with `uv run pytest`.
 

@@ -1,0 +1,34 @@
+# IB Gateway for the IBKR paper account. Start it with `uv run p2p gateway up`, which passes the
+# pinned versions from docker/ib-gateway/versions.lock. The login comes from .env (gitignored).
+services:
+  ib-gateway-paper:
+    build:
+      context: docker/ib-gateway
+      args:
+        BASE_IMAGE: ${BASE_IMAGE:?run uv run p2p gateway pin}
+        IBG_CHANNEL: ${IBG_CHANNEL:-stable}
+        IBG_VERSION: ${IBG_VERSION:?run uv run p2p gateway pin}
+        IBG_SHA256: ${IBG_SHA256:?run uv run p2p gateway pin}
+        IBC_VERSION: ${IBC_VERSION:?run uv run p2p gateway pin}
+        IBC_SHA256: ${IBC_SHA256:?run uv run p2p gateway pin}
+    image: paper2prod/ib-gateway-paper:${IBG_VERSION:-unpinned}
+    platform: linux/amd64
+    restart: unless-stopped
+    environment:
+      TWS_USERID_PAPER: ${TWS_USERID_PAPER:?set TWS_USERID_PAPER in .env}
+      TWS_PASSWORD_PAPER: ${TWS_PASSWORD_PAPER:?set TWS_PASSWORD_PAPER in .env}
+      IBC_RESTART_TIME: ${IBC_RESTART_TIME:-}
+      TZ: ${TZ:-America/New_York}
+    ports:
+      - "127.0.0.1:4002:4004"     # this machine only, never the LAN
+    tmpfs:
+      - /tmp                      # IBC's config.ini (with the login) lives here, in memory only
+      - /tmp/.X11-unix:mode=1777  # Xvfb needs this; it will not create it as a non-root user
+    volumes:
+      - ib-gateway-paper-settings:/home/ibg/Jts
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
+volumes:
+  ib-gateway-paper-settings:

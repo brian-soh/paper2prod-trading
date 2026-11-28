@@ -15,7 +15,15 @@ from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 __all__ = [
     "BacktestSettings",
@@ -69,7 +77,80 @@ class _Strict(BaseModel):
 # --- settings.yaml -------------------------------------------------------------------------
 
 
+PAPER_PORT = 4002  # IB Gateway's paper port. Live (4001) isn't built until phase 3.
+_HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+class IbkrClientIds(_Strict):
+    """One IBKR client ID per connection, so each can be told apart (and cancelled) by IBKR."""
+
+    node: int = Field(default=1, ge=0, le=32767)
+    kill: int = Field(default=2, ge=0, le=32767)
+    check: int = Field(default=9, ge=0, le=32767)
+
+    @model_validator(mode="after")
+    def _distinct(self) -> IbkrClientIds:
+        ids = [self.node, self.kill, self.check]
+        if len(set(ids)) != len(ids):
+            raise ValueError("node, kill and check need different client IDs")
+        return self
+
+
+class IbkrPaperSettings(_Strict):
+    """The IBKR paper account, through our IB Gateway container (bound to 127.0.0.1)."""
+
+    host: str = "127.0.0.1"
+    port: int = PAPER_PORT
+    client_ids: IbkrClientIds = Field(default_factory=IbkrClientIds)
+    account_id: str | None = Field(
+        default=None, description="Your paper account ID (starts with DU); checked against IBKR."
+    )
+    restart_time: str | None = Field(
+        default=None, description="IBC's daily Gateway restart, HH:MM in display_timezone."
+    )
+
+    @field_validator("host")
+    @classmethod
+    def _local(cls, v: str) -> str:
+        if v not in ("127.0.0.1", "localhost", "::1"):
+            raise ValueError("the gateway is only reached on this machine: use 127.0.0.1")
+        return v
+
+    @field_validator("port")
+    @classmethod
+    def _paper_port(cls, v: int) -> int:
+        if v != PAPER_PORT:
+            raise ValueError(f"only the paper port, {PAPER_PORT}, is allowed (live is phase 3)")
+        return v
+
+    @field_validator("account_id")
+    @classmethod
+    def _paper_account(cls, v: str | None) -> str | None:
+        if v is not None and not re.fullmatch(r"DU[A-Z0-9]+", v):
+            raise ValueError("an IBKR paper account ID starts with DU")
+        return v
+
+    @field_validator("restart_time")
+    @classmethod
+    def _hhmm(cls, v: str | None) -> str | None:
+        if v is not None and not _HHMM.fullmatch(v):
+            raise ValueError("use 24-hour HH:MM, e.g. 23:45")
+        return v
+
+
 class IbkrSettings(_Strict):
+    paper: IbkrPaperSettings = Field(default_factory=IbkrPaperSettings)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_live(cls, data):
+        if isinstance(data, dict) and "live" in data:
+            raise ValueError(
+                "ibkr.live isn't supported: live trading needs a Gate 2 promotion, P2P_ENV=live "
+                "and live.enabled, and is built in phase 3"
+            )
+        return data
+
     manual_username: str | None = Field(
         default=None,
         description=(

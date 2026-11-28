@@ -18,6 +18,14 @@ ibkr:
   # A second IBKR username for IBKR Mobile, used as the last-resort kill path.
   # Never the bot's username: signing in with it disconnects IB Gateway.
   manual_username: null
+  # The IBKR paper account, through our IB Gateway container (`uv run p2p gateway up`).
+  # The login itself lives in .env (TWS_USERID_PAPER, TWS_PASSWORD_PAPER), never here.
+  paper:
+    host: 127.0.0.1             # the gateway is only ever reached on this machine
+    port: 4002                  # IB Gateway's paper port; nothing else is accepted
+    client_ids: {node: 1, kill: 2, check: 9}
+    account_id: null            # your paper account ID (DU...), checked against what IBKR reports
+    restart_time: null          # IBC's daily Gateway restart, HH:MM in display_timezone
 
 data:
   # Real market data (Databento), and generated bars, in separate catalogs.
