@@ -104,9 +104,17 @@ class PromotionLog:
         return [json.loads(ln) for ln in self.lines()]
 
     def verify(self) -> None:
-        """Raise if any line was edited, removed or reordered."""
+        """Raise if any line was edited, removed, reordered or added by hand.
+
+        Two checks. The chain: each line names the hash of the line before it, which catches a
+        change to any line that has a successor. The mirror: every line was also written to the
+        runs log when it was appended, so the file must match it line for line. That catches
+        what the chain alone can't: a changed, removed or hand-written last line, and a
+        deleted file.
+        """
+        lines = self.lines()
         prev = None
-        for i, line in enumerate(self.lines(), 1):
+        for i, line in enumerate(lines, 1):
             rec = json.loads(line)
             if rec.get("prev") != prev:
                 raise PromotionError(
@@ -114,6 +122,23 @@ class PromotionLog:
                     "history was edited. Restore it from backup before promoting anything."
                 )
             prev = _sha(line)
+        mirrored = self._mirrored()
+        hashes = [_sha(line) for line in lines]
+        if hashes != mirrored:
+            pairs = enumerate(zip(hashes, mirrored, strict=False), 1)
+            at = next((i for i, (a, b) in pairs if a != b), min(len(hashes), len(mirrored)) + 1)
+            raise PromotionError(
+                f"{self.path} doesn't match the runs log's copy from line {at} "
+                f"({len(hashes)} lines in the file, {len(mirrored)} recorded): the promotion "
+                "history was edited. Restore both from the same backup before promoting anything."
+            )
+
+    def _mirrored(self) -> list[str]:
+        """The hash of every line ever appended, in order, from the runs log."""
+        if not self.runs.path.exists():
+            return []
+        with self.runs._db() as con:
+            return [r[0] for r in con.execute("SELECT hash FROM promotions ORDER BY seq")]
 
     def append(self, record: dict[str, Any]) -> dict[str, Any]:
         self.verify()
@@ -150,7 +175,12 @@ class PromotionLog:
             )
 
     def active(self) -> dict[str, dict[str, Any]]:
-        """Strategy ID -> its standing promotion (promoted and not revoked since)."""
+        """Strategy ID -> its standing promotion (promoted and not revoked since).
+
+        Verifies the log first and raises ``PromotionError`` if it can't be vouched for: a
+        promotion is a key, so an edited log must never answer "yes, promoted".
+        """
+        self.verify()
         out: dict[str, dict[str, Any]] = {}
         for rec in self.records():
             if rec["kind"] == "promote":
@@ -158,6 +188,14 @@ class PromotionLog:
             elif rec["kind"] == "revoke":
                 out.pop(rec["strategy"], None)
         return out
+
+    def shown(self) -> dict[str, dict[str, Any]]:
+        """``active()`` for pages that only display: nothing counts as promoted if the log
+        can't be verified (the Gate 1 review and ``p2p promotions`` say why)."""
+        try:
+            return self.active()
+        except PromotionError:
+            return {}
 
 
 def log_for(paths: Paths) -> PromotionLog:
@@ -253,10 +291,10 @@ def review(
 
     log = log_for(paths)
     try:
-        log.verify()
+        active = log.active()
     except PromotionError as exc:
         rv.refusals.append(str(exc))
-    active = log.active()
+        active = {}
     if strategy_id in active:
         rv.refusals.append(
             f"{strategy_id} is already promoted (on {active[strategy_id]['at'][:10]})"

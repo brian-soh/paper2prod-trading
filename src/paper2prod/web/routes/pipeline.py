@@ -27,7 +27,7 @@ def _promotions(state) -> dict:
     from paper2prod.backtest.runner import Paths
     from paper2prod.promotion import log_for
 
-    return log_for(Paths(state.base_dir, state.settings)).active()
+    return log_for(Paths(state.base_dir, state.settings)).shown()
 
 
 @router.get("/", response_class=HTMLResponse)

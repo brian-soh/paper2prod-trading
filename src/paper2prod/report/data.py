@@ -306,7 +306,7 @@ def build(
 
     from paper2prod.promotion import log_for
 
-    standing = log_for(paths).active().get(v.strategy)
+    standing = log_for(paths).shown().get(v.strategy)
     return {
         "v": v,
         "promotion": standing if standing and standing.get("validation_id") == v.id else None,

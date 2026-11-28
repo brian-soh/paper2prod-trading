@@ -45,8 +45,11 @@ the time, the gate and stages, the strategy and paper, the validation, the repor
 sha256, the pinned git commit and strategy code hash, the gate rules version, each result you
 acknowledged, your note, and the setup (sizing capital, cash share, auto-pause drawdown).
 
-Each line carries the sha256 of the line before it. If a line is edited, removed or reordered,
-`p2p promotions` says so and nothing more can be promoted until the file is restored.
+Each line carries the sha256 of the line before it, and the runs log keeps the hash of every
+line as it was appended. If a line is edited, removed, reordered or added by hand, or the file
+is deleted, the two no longer agree: `p2p promotions` says so, nothing counts as promoted and
+nothing more can be promoted or revoked until both are restored from the same backup. So back
+up `data/promotions.jsonl` and the runs database (`research.db_path`) together.
 
 The paper moves to **Paper trading** in the library, and the strategy to the Paper trading
 column of the Pipeline. Revoking needs only a note: it lowers risk, so it never needs the full

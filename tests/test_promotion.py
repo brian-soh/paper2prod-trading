@@ -386,3 +386,59 @@ def test_a_validation_run_on_uncommitted_platform_code_refuses(proj, vid):
     folder = proj / "strategies" / SID
     assert stale_reasons(run, folder, proj, False) == []
     assert any("uncommitted platform changes" in r for r in stale_reasons(run, folder, proj, True))
+
+
+# --- the log's tail and its mirror ----------------------------------------------------------------
+
+
+def _promote_then_revoke(proj):
+    rec = promote(
+        SID, settings(proj), note="n", typed_id=SID, acknowledged=all_acks(proj), **kw(proj)
+    )
+    revoke(SID, settings(proj), note="r", base_dir=proj)
+    return rec, proj / "data" / "promotions.jsonl", log_for(Paths(proj, settings(proj)))
+
+
+def _refused(proj, log):
+    with pytest.raises(PromotionError, match="history was edited"):
+        log.verify()
+    with pytest.raises(PromotionError, match="history was edited"):
+        log.active()  # never answers from a log it can't vouch for
+    assert any("history was edited" in r for r in review(SID, settings(proj), **kw(proj)).refusals)
+
+
+def test_a_removed_last_line_is_detected(proj):
+    _, path, log = _promote_then_revoke(proj)
+    assert log.active() == {}
+    path.write_text(path.read_text().splitlines()[0] + "\n")  # drop the revoke
+    _refused(proj, log)
+
+
+def test_an_edited_last_line_is_detected(proj):
+    _, path, log = _promote_then_revoke(proj)
+    first, last = path.read_text().splitlines()
+    edited = json.loads(last) | {"note": "rewritten"}
+    path.write_text(first + "\n" + json.dumps(edited, sort_keys=True) + "\n")
+    _refused(proj, log)
+
+
+def test_a_hand_written_line_is_detected(proj):
+    rec, path, log = _promote_then_revoke(proj)
+    lines = path.read_text().splitlines()
+    import hashlib
+
+    prev = "sha256:" + hashlib.sha256(lines[-1].encode()).hexdigest()
+    forged = rec | {"id": "forged", "prev": prev}  # chains correctly, but was never logged
+    path.write_text("\n".join([*lines, json.dumps(forged, sort_keys=True)]) + "\n")
+    _refused(proj, log)
+
+
+def test_a_deleted_log_is_detected(proj):
+    _, path, log = _promote_then_revoke(proj)
+    path.unlink()
+    _refused(proj, log)
+    with pytest.raises(PromotionError, match="history was edited"):
+        promote(
+            SID, settings(proj), note="n", typed_id=SID, acknowledged=all_acks(proj), **kw(proj)
+        )
+    assert not path.exists()  # nothing starts a fresh chain over the missing one
