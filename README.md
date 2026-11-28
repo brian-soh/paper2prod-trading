@@ -112,9 +112,14 @@ cp config/costs.example.yaml config/costs.yaml         # your IBKR commission pl
 uv run p2p config check                                # also checks the shipped gates.yaml
 ```
 
-Backtests refuse to run until `backtest.starting_cash` is set in `settings.yaml`, and cost
-levels 1× and 2× need the numbers from your IBKR commission page in `costs.yaml`. Both files
-are gitignored. See [guide/config-reference.md](guide/config-reference.md).
+Then make two edits before step 2, or its first backtest will refuse to run (`config check`
+lists both):
+
+- in `config/settings.yaml`, set `backtest.starting_cash`, e.g. `starting_cash: "25000"`;
+- in `config/costs.yaml`, fill in your plan's numbers from your IBKR commission page (cost
+  levels 1× and 2× need them), or add `--costs none` to the commands in step 2 for now.
+
+Both files are gitignored. See [guide/config-reference.md](guide/config-reference.md).
 
 ### 2. Try the demo end to end
 
@@ -127,6 +132,10 @@ uv run p2p backtest run gao2018-demo --data synthetic  # one backtest, logged
 uv run p2p validate run gao2018-demo --data synthetic --quick   # the eight Gate 1 tests
 uv run p2p app                                         # http://127.0.0.1:8000
 ```
+
+The quick validation takes about six minutes over the full synthetic history. Two of the eight
+tests, Replication and Post-publication, show as *Partial* here: they need the paper in your
+library (its sample period and publication date), and the demo ships without one.
 
 The validation writes its Gate 1 report to `data/reports/<validation-id>.html`, a single file
 that opens anywhere. The app opens on the Pipeline: the demo's card leads to the same report
