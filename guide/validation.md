@@ -36,7 +36,7 @@ full 1,000-shuffle validation of 8 years takes the better part of an hour per va
 
 | Test | How | Pass rule (gates.yaml v0.4, proposed) |
 | --- | --- | --- |
-| Replication | The paper's own version, in research-only *replication mode* (shorts allowed), over the part of the paper's sample period the data covers, at the cost level the paper's Sharpe was quoted at (the spec's target says before or after costs), compared with the spec's **Replication target** | Sharpe within 25% of the paper's; a gap with an explanation in the spec is Partial |
+| Replication | The paper's own version, in research-only *replication mode* (shorts allowed), over the part of the paper's sample period the data covers, at the cost level the paper's Sharpe was quoted at (the spec's target says before or after costs), compared with the spec's **Replication target** | Sharpe within 25% of the paper's, over the paper's whole sample; Partial when the data covers only part of the sample, or when a gap is explained in the spec. It runs the strategy's default `params` with `paper_version` on top, never the fitted variant |
 | In-sample permutation | The fit's best Sharpe on the real prices against the fit's best on each shuffle | p < 0.05 |
 | Walk-forward | Rolling windows of 24 months of training and 6 of testing, every 6 months: the variant best over each training window is traded over the next test window | Positive after costs overall, and in more than half the windows |
 | Walk-forward permutation | The walk-forward's out-of-sample Sharpe against the same on each shuffle | p < 0.05 |

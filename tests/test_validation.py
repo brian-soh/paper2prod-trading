@@ -386,3 +386,45 @@ def test_shuffle_keeps_a_quote_stamped_at_the_open(loaded):
         assert float(q.bid_price) == pytest.approx(float(bars[o].open) - 0.03, abs=1e-9)
         assert float(q.ask_price) - float(q.bid_price) == pytest.approx(0.05, abs=1e-9)
         assert (int(q.bid_size), int(q.ask_size)) == (300, 400)
+
+
+def test_replication_runs_the_papers_parameters_not_the_fitted_ones():
+    from paper2prod.backtest.strategies import StrategyDef
+
+    d = StrategyDef.model_validate(
+        {
+            "id": "x",
+            "entry": "strategy:X",
+            "config": "strategy:XConfig",
+            "params": {"lookback": 30, "long_only": True},
+            "search": {"lookback": [20, 30, 60]},
+            "paper_version": {"params": {"long_only": False}},
+        }
+    )
+    fitted = {"lookback": 60, "long_only": True}
+    # The paper's version: the strategy's defaults with paper_version on top, never the fit.
+    assert vrun.replication_params(d, fitted) == {"lookback": 30, "long_only": False}
+    # No paper_version: the comparison is the long-only strategy as chosen (and scored Partial).
+    plain = d.model_copy(update={"paper_version": None})
+    assert vrun.replication_params(plain, fitted) == fitted
+
+
+def test_replication_on_part_of_the_papers_sample_is_partial():
+    rep = {
+        "sharpe": 1.0,
+        "paper_sharpe": 1.1,
+        "paper_version": True,
+        "costs": "none",
+        "explanation": "",
+        "sample": ["1993-01-01", "2013-12-31"],
+        "covered": ["2018-05-01", "2018-12-31"],
+    }
+    card = vrun.replication_card(rep, 0.25)
+    assert card["state"] == "partial"
+    assert "2018-05-01 to 2018-12-31 of the paper's 1993-01-01 to 2013-12-31" in card["result"]
+    whole = vrun.replication_card(rep | {"covered": rep["sample"]}, 0.25)
+    assert whole["state"] == "pass"
+    assert (
+        vrun.replication_card(rep | {"covered": rep["sample"], "sharpe": 0.5}, 0.25)["state"]
+        == "fail"
+    )

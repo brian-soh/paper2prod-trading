@@ -578,6 +578,19 @@ def _real_phase(
     return real
 
 
+def replication_params(d, chosen: dict[str, Any]) -> dict[str, Any]:
+    """The params the Replication test runs.
+
+    The paper's own version is the strategy's default params with ``paper_version`` on top. It
+    never starts from the fitted variant: that was chosen on our data, and the point of the test
+    is to reproduce the paper's rules. With no ``paper_version`` there is no paper's version to
+    run, so the chosen long-only variant is compared instead (and the test is scored Partial).
+    """
+    if d.paper_version is None:
+        return dict(chosen)
+    return {**d.params, **d.paper_version.params}
+
+
 def _replication(
     req, settings, d, chosen, paper, spec, paths, costs_path, library, say, sess_dates
 ):
@@ -611,7 +624,7 @@ def _replication(
         )
         return out
     out["covered"] = [lo.isoformat(), hi.isoformat()]
-    params = {**chosen, **(d.paper_version.params if d.paper_version else {})}
+    params = replication_params(d, chosen)
     say("Replication: the paper's own version over the paper's sample ...")
     sub = ValidationRequest(req.strategy_id, data=req.data, start=lo, end=hi)
     res = _logged_run(
@@ -709,34 +722,43 @@ def _fmt(x: float | None, kind: str = "num") -> str:
     return f"{x:.2f}"
 
 
+def replication_card(rep: dict[str, Any], band: float) -> dict[str, Any]:
+    """The Replication test's card. It can only pass on the paper's whole sample period."""
+    rule = f"Sharpe within {band:.0%} of the paper's, or the gap explained"
+    if rep.get("sharpe") is None or rep.get("paper_sharpe") is None:
+        why = rep.get("note") or (
+            "no replication target in the spec" if rep.get("paper_sharpe") is None else "no result"
+        )
+        return _card("partial", f"Not compared: {why}", rule, **rep)
+    ours, theirs = rep["sharpe"], rep["paper_sharpe"]
+    gap = abs(ours - theirs) / abs(theirs) if theirs else math.inf
+    basis = "before costs" if rep.get("costs", "none") == "none" else "after 1x costs"
+    text = f"Sharpe {_fmt(ours)} vs the paper's {_fmt(theirs)}, {basis} ({gap:.0%} apart)"
+    sample, covered = rep.get("sample"), rep.get("covered")
+    part = bool(sample and covered and list(covered) != list(sample))
+    if not rep["paper_version"]:
+        state, text = "partial", text + "; no paper_version, so this is the long-only version"
+    elif gap > band and not rep.get("explanation"):
+        state = "fail"
+    elif gap > band:
+        state, text = "partial", text + "; gap explained in the spec"
+    else:
+        state = "pass"
+    if part:
+        # The data covers only part of the paper's sample: a match there isn't a replication.
+        text += f"; on {covered[0]} to {covered[1]} of the paper's {sample[0]} to {sample[1]} only"
+        if state == "pass":
+            state = "partial"
+    return _card(state, text, rule, gap=gap, **rep)
+
+
 def _score(rules, real, perms, n_perm, version) -> dict[str, Any]:
     ev = real["evaluation"]
     p_max = rules.permutation.p_max
     cards: dict[str, dict] = {}
 
     # Replication
-    rep = real["replication"]
-    band = rules.replication.sharpe_band
-    rule = f"Sharpe within {band:.0%} of the paper's, or the gap explained"
-    if rep.get("sharpe") is None or rep.get("paper_sharpe") is None:
-        why = rep.get("note") or (
-            "no replication target in the spec" if rep.get("paper_sharpe") is None else "no result"
-        )
-        cards["replication"] = _card("partial", f"Not compared: {why}", rule, **rep)
-    else:
-        ours, theirs = rep["sharpe"], rep["paper_sharpe"]
-        gap = abs(ours - theirs) / abs(theirs) if theirs else math.inf
-        basis = "before costs" if rep.get("costs", "none") == "none" else "after 1x costs"
-        text = f"Sharpe {_fmt(ours)} vs the paper's {_fmt(theirs)}, {basis} ({gap:.0%} apart)"
-        if not rep["paper_version"]:
-            state, text = "partial", text + "; no paper_version, so this is the long-only version"
-        elif gap <= band:
-            state = "pass"
-        elif rep.get("explanation"):
-            state, text = "partial", text + "; gap explained in the spec"
-        else:
-            state = "fail"
-        cards["replication"] = _card(state, text, rule, gap=gap, **rep)
+    cards["replication"] = replication_card(real["replication"], rules.replication.sharpe_band)
 
     # In-sample permutation
     is_perm = [p.get("is_sharpe") for p in perms]
