@@ -662,8 +662,22 @@ def strategy_new(
         typer.echo(f"ERROR  {exc}", err=True)
         raise typer.Exit(code=1) from exc
     typer.echo(f"Created {folder}/strategy.py and strategy.yaml")
-    typer.echo("Next: write your signal in on_bar, then run it:")
-    typer.echo(f"  uv run p2p backtest run {folder.name} --data synthetic")
+    for line in _next_steps(folder.name, settings, Path.cwd().resolve()):
+        typer.echo(line)
+
+
+def _next_steps(strategy_id: str, settings, base: Path) -> list[str]:
+    """What to do after `strategy new`, including what a first backtest still needs."""
+    from paper2prod.backtest.runner import Paths
+    from paper2prod.data.manifest import load_manifest
+
+    lines = ["Next: write your signal in on_bar, then run it:"]
+    if settings.backtest.starting_cash is None:
+        lines.append("  (first set backtest.starting_cash in config/settings.yaml)")
+    if load_manifest(Paths(base, settings).catalog("synthetic")) is None:
+        lines.append("  uv run p2p data synth")
+    lines.append(f"  uv run p2p backtest run {strategy_id} --data synthetic")
+    return lines
 
 
 # --- validate (Gate 1) ------------------------------------------------------------------------
