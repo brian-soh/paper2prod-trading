@@ -150,7 +150,10 @@ changed since, the chart says so.
 
 Signals come from 1-minute bars; orders fill against the 1-minute quotes. An order placed on a
 bar fills at the quote stamped at that bar's close: buys at the ask, sells at the bid. Shares
-beyond the size shown at the ask fill one tick worse. See
+beyond the size shown at the ask fill one tick worse, however many there are: fine at a small
+account's size, but it understates the cost of an order much larger than the quote. There is
+no delay between the bar's close and the fill, so a result that depends on trading that exact
+quote will look better here than live. See
 [config-reference.md](config-reference.md#cost-levels) for what each cost level charges.
 
 ## Running
