@@ -268,9 +268,18 @@ class PaperStore:
             raise PaperNotFound(f"no paper {paper_id!r} in {self.root}")
         try:
             data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-            return Paper.model_validate(data)
+            paper = Paper.model_validate(data)
         except (yaml.YAMLError, ValidationError) as exc:
             raise LibraryError(f"{path} is invalid:\n{exc}") from exc
+        if paper.id != paper_id:
+            # Saves go to the folder named by the id, so a copied or renamed folder would
+            # otherwise edit the paper it was copied from.
+            raise LibraryError(
+                f"{path} says its id is {paper.id!r}, but its folder is {paper_id!r}. A paper's "
+                "folder is named after its id: rename the folder back, or set id (and "
+                "spec.yaml's paper_id) to match the folder."
+            )
+        return paper
 
     def all(self) -> tuple[list[Paper], list[str]]:
         """All papers, newest change first, plus error messages for unreadable ones."""
@@ -402,9 +411,15 @@ class PaperStore:
         if not path.is_file():
             return Spec.empty(paper_id)
         try:
-            return Spec.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")) or {})
+            spec = Spec.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")) or {})
         except (yaml.YAMLError, ValidationError) as exc:
             raise LibraryError(f"{path} is invalid:\n{exc}") from exc
+        if spec.paper_id != paper_id:
+            raise LibraryError(
+                f"{path} says its paper_id is {spec.paper_id!r}, but its folder is {paper_id!r}; "
+                "set paper_id to match the folder."
+            )
+        return spec
 
     def save_spec(self, spec: Spec) -> Spec:
         self.folder(spec.paper_id)  # validates the id

@@ -208,8 +208,12 @@ def project(tmp_path, catalog):
     meta = yaml.safe_load((tmp_path / "library/gao2018/paper.yaml").read_text())
     meta["id"] = "gao2018"
     (tmp_path / "library/gao2018/paper.yaml").write_text(yaml.safe_dump(meta))
+    spec_file = tmp_path / "library/gao2018/spec.yaml"  # the renamed folder's files name it
+    if spec_file.exists():
+        data = yaml.safe_load(spec_file.read_text())
+        data["paper_id"] = "gao2018"
+        spec_file.write_text(yaml.safe_dump(data))
     spec = lib.get_spec("gao2018")
-    spec.paper_id = "gao2018"
     spec.replication.sharpe = 4.0
     lib.save_spec(spec)
     return tmp_path

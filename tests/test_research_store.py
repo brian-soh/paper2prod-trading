@@ -243,3 +243,25 @@ def test_notes_round_trip(store):
     pid = store.create(gao()).id
     store.save_notes(pid, "line 1\r\nline 2")
     assert store.get_notes(pid) == "line 1\nline 2"
+
+
+def test_a_copied_folder_never_writes_to_the_original(store):
+    import shutil
+
+    from paper2prod.research.store import LibraryError
+
+    paper = store.create(gao())
+    shutil.copytree(store.folder(paper.id), store.root / "gao2018-copy")
+    with pytest.raises(LibraryError, match="says its id is 'gao2018'"):
+        store.get("gao2018-copy")
+    with pytest.raises(LibraryError):
+        store.reject("gao2018-copy", "not for us")
+    assert store.get(paper.id).status == "to_read"  # the original is untouched
+    papers, errors = store.all()  # the library still lists, and names the bad folder
+    assert [p.id for p in papers] == [paper.id] and "gao2018-copy" in errors[0]
+    # The spec file carries the paper's id too.
+    (store.root / "gao2018-copy" / "paper.yaml").unlink()
+    store.save_spec(store.get_spec(paper.id))
+    shutil.copy(store.file(paper.id, "spec.yaml"), store.root / "gao2018-copy" / "spec.yaml")
+    with pytest.raises(LibraryError, match="says its paper_id is 'gao2018'"):
+        store.get_spec("gao2018-copy")
