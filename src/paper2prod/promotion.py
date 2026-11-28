@@ -45,6 +45,8 @@ from paper2prod.backtest.strategies import (
 from paper2prod.validation.store import Validation, ValidationStore
 from paper2prod.web.pipeline import TEST_NAMES
 
+# What each acknowledgement is about: the eight tests, plus the overlap with running strategies.
+ACK_NAMES = TEST_NAMES | {"overlap": "Overlap with running strategies"}
 GATE1 = {"gate": 1, "from_stage": "backtest", "to_stage": "paper_trading"}
 
 
@@ -369,6 +371,19 @@ def review(
                 Ack(key, "fail", f"I'm promoting despite a failed {name}: {card['result']}")
             )
 
+    # The plan's rule is to promote only below a set correlation with running strategies.
+    # Nothing computes that yet, so with another strategy promoted it is yours to accept.
+    others_running = sorted(sid for sid in active if sid != strategy_id)
+    if others_running:
+        rv.acks.append(
+            Ack(
+                "overlap",
+                "partial",
+                "I'm promoting without a correlation check against the running "
+                f"strategies ({', '.join(others_running)}): it isn't built yet",
+            )
+        )
+
     t = v.result["tests"]
     r = v.result
     rv.evidence = [
@@ -393,11 +408,12 @@ def review(
             "detail": t["cost_stress"]["result"],
         },
         {
-            "state": "pass",
+            "state": "partial" if others_running else "pass",
             "title": "Different enough from running strategies",
             "detail": "No strategy is paper trading or live yet: nothing to overlap with."
-            if not active
-            else f"{len(active)} promoted; correlation arrives with the paper node (phase 2).",
+            if not others_running
+            else f"{len(others_running)} promoted; not checked: correlation arrives with the "
+            "paper node (phase 2). Acknowledge it below.",
         },
     ]
 
@@ -513,7 +529,7 @@ def promote(
     if missing:
         problems.append(
             "acknowledge each result that didn't pass: "
-            + ", ".join(TEST_NAMES[a.key] for a in missing)
+            + ", ".join(ACK_NAMES.get(a.key, a.key) for a in missing)
         )
     note = (note or "").strip()
     if not note:

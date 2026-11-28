@@ -493,3 +493,31 @@ def test_a_rejected_paper_refuses_even_when_its_file_cant_be_read(proj):
     shutil.rmtree(proj / "library" / "testpaper2020")  # nor does a missing paper pass
     refusals = review(SID, settings(proj), **kw(proj)).refusals
     assert any("paper testpaper2020 can't be read" in r for r in refusals)
+
+
+def test_overlap_with_running_strategies_is_not_shown_as_checked(proj):
+    def overlap(rv):
+        return next(e for e in rv.evidence if e["title"].startswith("Different enough"))
+
+    rv = review(SID, settings(proj), **kw(proj))
+    assert overlap(rv)["state"] == "pass" and "overlap" not in {a.key for a in rv.acks}
+    log_for(Paths(proj, settings(proj))).append(
+        {
+            "id": "prom-x",
+            "at": "2026-11-28T00:00:00+00:00",
+            "kind": "promote",
+            "gate": 1,
+            "from_stage": "backtest",
+            "to_stage": "paper_trading",
+            "strategy": "other",
+            "note": "x",
+        }
+    )
+    rv = review(SID, settings(proj), **kw(proj))
+    # Nothing compares the two strategies yet, so it must not read as a pass.
+    assert overlap(rv)["state"] == "partial" and "not checked" in overlap(rv)["detail"]
+    ack = next(a for a in rv.acks if a.key == "overlap")
+    assert "other" in ack.text
+    tests_only = {a.key for a in rv.acks} - {"overlap"}
+    with pytest.raises(PromotionError, match="acknowledge"):
+        promote(SID, settings(proj), note="n", typed_id=SID, acknowledged=tests_only, **kw(proj))
