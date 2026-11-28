@@ -88,10 +88,20 @@ def config_check(
     settings_path, costs_path = _paths(example)
     gates_path = config_dir() / "gates.yaml"
     try:
-        load_settings(settings_path)
+        settings = load_settings(settings_path)
         typer.echo(f"OK  {settings_path}")
-        load_costs(costs_path)
+        if settings.backtest.starting_cash is None:
+            typer.echo("--    backtests still need backtest.starting_cash (what a run starts with)")
+        costs = load_costs(costs_path)
         typer.echo(f"OK  {costs_path}")
+        try:
+            from paper2prod.costs import CommissionModel, CostsError
+
+            CommissionModel(costs)
+        except CostsError as exc:
+            need = str(exc).removeprefix("costs.yaml: ").split(". ")[0]
+            typer.echo(f"--    cost levels 1x and 2x still need it filled in: {need}")
+            typer.echo("--    until then, backtests run only with --costs none")
         gates = load_gates(gates_path)
         typer.echo(f"OK  {gates_path} (rules v{gates.version})")
         from paper2prod.config import load_risk
