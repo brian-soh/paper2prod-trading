@@ -480,3 +480,16 @@ def test_a_scorecard_edited_in_the_database_refuses(proj, vid):
 def test_a_missing_result_file_refuses(proj, vid):
     (proj / "data" / "validations" / vid / "result.json").unlink()
     assert any("result.json" in r for r in review(SID, settings(proj), **kw(proj)).refusals)
+
+
+def test_a_rejected_paper_refuses_even_when_its_file_cant_be_read(proj):
+    lib = PaperStore(proj / "library")
+    lib.reject("testpaper2020", "No edge after costs.")
+    assert any("is rejected" in r for r in review(SID, settings(proj), **kw(proj)).refusals)
+    path = proj / "library" / "testpaper2020" / "paper.yaml"
+    path.write_text(path.read_text() + "not_a_field: 1\n")  # now it won't load
+    refusals = review(SID, settings(proj), **kw(proj)).refusals
+    assert any("paper testpaper2020 can't be read" in r for r in refusals)
+    shutil.rmtree(proj / "library" / "testpaper2020")  # nor does a missing paper pass
+    refusals = review(SID, settings(proj), **kw(proj)).refusals
+    assert any("paper testpaper2020 can't be read" in r for r in refusals)

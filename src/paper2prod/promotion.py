@@ -331,8 +331,12 @@ def review(
     if library is not None and v.paper_id:
         try:
             paper = library.get(v.paper_id)
-        except Exception:
-            paper = None
+        except Exception as exc:
+            # Not knowing whether the paper is rejected is a reason to stop, not to go on.
+            first = (str(exc).splitlines() or [type(exc).__name__])[0]
+            rv.refusals.append(
+                f"paper {v.paper_id} can't be read, so its status can't be checked: {first}"
+            )
     if paper is not None and paper.status == "rejected":
         rv.refusals.append(f"paper {paper.id} is rejected: reopen it first")
 
