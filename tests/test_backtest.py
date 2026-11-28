@@ -249,3 +249,17 @@ def test_a_run_the_engine_stops_early_is_failed(project, monkeypatch):
     )
     result = run(project, shares=0, settings_=settings(project, starting_cash="2000000"))
     assert result.run.status == "failed" and "stopped early" in result.run.error
+
+
+def test_a_market_order_at_the_open_never_fills_at_yesterdays_quote(project):
+    # In on_session_open the newest quote is the previous session's close. Filling against it
+    # would hand the strategy the overnight gap, so the order is blocked: no price yet.
+    shutil.copytree(HERE / "strategies_extra" / "open-buyer", project / "strategies" / "open-buyer")
+    req = RunRequest("open-buyer", data="synthetic", costs="none")
+    result = run_backtest(
+        req, settings(project), base_dir=project, costs_path=project / "costs.yaml"
+    )
+    assert result.run.status == "ok", result.run.error
+    sessions = len(TradingCalendar().sessions(START, END))
+    assert result.run.metrics["fills"] == 0
+    assert result.run.metrics["blocked_orders"] == {"no price yet": sessions}

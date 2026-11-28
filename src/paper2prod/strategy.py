@@ -8,6 +8,8 @@ an order the account couldn't place. The guards can only block or flatten, never
   buys. Sale proceeds settle T+2 (before 2024-05-28) or T+1 (see ``paper2prod.settlement``).
 - **Session hours:** buys only from the open until flatten time, sells until the close. Both
   come from the exchange calendar, early closes included.
+- **Today's price:** a market order waits for a quote stamped at or after today's open, so it
+  can never fill at the previous session's closing quote.
 - **Flat by flatten time:** at flatten time every working order is cancelled and any position
   is sold at market. Each one is counted, because a strategy should flatten itself.
 
@@ -117,6 +119,7 @@ class Paper2ProdStrategy(Strategy):
         self._selling: dict[str, int] = {}  # working sells: shares not yet filled
         self._tags: dict[str, str] = {}
         self._last_price: Decimal | None = None
+        self._bar_at: int | None = None  # ts of the newest bar (ns), for runs with bars only
         self._windows: dict[date, tuple[datetime, datetime, datetime]] = {}
 
     def attach(self, context: TradingContext) -> None:
@@ -214,6 +217,7 @@ class Paper2ProdStrategy(Strategy):
     def handle_bar(self, bar) -> None:
         # Track the last price even when only bars are loaded, then pass the bar on.
         self._last_price = bar.close.as_decimal()
+        self._bar_at = bar.ts_event
         if self.p2p is not None and self.p2p.risk is not None:
             self.p2p.risk.mark(self.config.symbol, self._last_price)
         super().handle_bar(bar)
@@ -241,6 +245,22 @@ class Paper2ProdStrategy(Strategy):
         if quote is not None:
             return quote.ask_price.as_decimal()
         return self._last_price
+
+    def _price_is_fresh(self) -> bool:
+        """Whether a quote of the current session has arrived (a bar, in runs with bars only).
+
+        At the open the newest quote can still be the previous session's close. A market order
+        priced and filled against it would capture the overnight gap, so market orders wait for
+        a quote stamped at or after today's open.
+        """
+        window = self._window()
+        if window is None:
+            return False
+        open_ns = int(window[0].timestamp()) * NS
+        quote = self.cache.quote_tick(self.instrument_id)
+        if quote is not None:
+            return quote.ts_event >= open_ns
+        return self._bar_at is not None and self._bar_at > open_ns
 
     def _buy_cost(self, shares: int, price: Decimal, limit: Decimal | None = None) -> Decimal:
         """A cautious estimate of what a buy will cost, fees included.
@@ -338,7 +358,7 @@ class Paper2ProdStrategy(Strategy):
         if window is None or not (window[0] <= now < window[1]):
             return self._block("buy outside hours")
         price = self._buy_price(limit)
-        if price is None:
+        if price is None or (limit is None and not self._price_is_fresh()):
             return self._block("no price yet")
         risk = self.p2p.risk
         if risk is not None:
@@ -373,6 +393,8 @@ class Paper2ProdStrategy(Strategy):
         now = self.clock.utc_now()
         if window is None or not (window[0] <= now <= window[2]):
             return self._block("sell outside hours")
+        if limit is None and not self._price_is_fresh():
+            return self._block("no price yet")
         if not self.p2p.replication_mode and shares > self.position - self._working_sells():
             return self._block("long only")
         self._submit(OrderSide.SELL, shares, limit, tag="strategy")

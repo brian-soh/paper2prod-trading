@@ -108,6 +108,9 @@ They can only block or flatten, never add an order:
   of days the exchange opens, so cash can come back one day early on those days.)
 - **Hours:** buys from the open to flatten time, sells until the close, from the exchange
   calendar.
+- **Today's price:** a market order waits for a quote stamped at or after today's open. In
+  `on_session_open` the newest quote can still be yesterday's close, so a market order there is
+  blocked ("no price yet"); place it on the first bar, or use a limit.
 - **Flatten time:** working orders are cancelled and any position is sold at market. Each one is
   counted in the run, because a strategy should flatten itself.
 

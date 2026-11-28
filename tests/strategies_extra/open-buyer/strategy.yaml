@@ -1,0 +1,6 @@
+id: open-buyer
+entry: strategy:OpenBuyer
+config: strategy:OpenBuyerConfig
+symbol: SPY
+description: Test strategy that buys at market in on_session_open, before any quote of the day.
+params: {shares: 10}

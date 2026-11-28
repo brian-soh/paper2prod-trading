@@ -10,6 +10,8 @@ real edge would depend on:
 - The overnight gaps (one session's close to the next one's first open) are reordered across
   sessions. The first session keeps its first open, so the shuffled path starts at the same
   price.
+- A quote stamped exactly at a session's open (real 1-minute quote data has one) stays at the
+  open, at the same offset from that session's shuffled first price.
 - Timestamps stay where they were: the session still opens at the open and closes at the close,
   so session times, early closes and flatten times are unchanged.
 
@@ -40,6 +42,9 @@ class Prepared:
     rel: np.ndarray  # columns: log(high/open), log(low/open), log(close/open)
     volume: np.ndarray
     quote: np.ndarray | None  # columns: bid - close (ticks), ask - bid (ticks), bid size, ask size
+    # A quote stamped exactly at a session's open (real bbo-1m data has one), per session:
+    # its ts, bid - first open (ticks), ask - bid (ticks), bid size, ask size. NaN ts if none.
+    open_quote: np.ndarray | None
     tick: float
     precision: int
     volume_precision: int
@@ -68,7 +73,7 @@ def prepare(data: MarketData, session_opens_ns: np.ndarray) -> Prepared:
     gap = np.log(o / prev_close)
     rel = np.column_stack((np.log(h / o), np.log(lo / o), np.log(c / o)))
 
-    quote = None
+    quote = open_quote = None
     if data.quotes:
         q_ts = np.fromiter(
             (q.ts_event for q in data.quotes), dtype=np.int64, count=len(data.quotes)
@@ -88,6 +93,18 @@ def prepare(data: MarketData, session_opens_ns: np.ndarray) -> Prepared:
                 np.where(has, asz[j], 100),
             )
         )
+        open_quote = np.full((len(sessions), 5), np.nan)
+        for k, (s, _e) in enumerate(sessions):
+            open_ts = session_opens_ns[sid[s]]
+            i = int(np.searchsorted(q_ts, open_ts, side="left"))
+            if i < len(q_ts) and q_ts[i] == open_ts:
+                open_quote[k] = (
+                    open_ts,
+                    np.round((bid[i] - o[s]) / tick),
+                    max(1, np.round((ask[i] - bid[i]) / tick)),
+                    bsz[i],
+                    asz[i],
+                )
     return Prepared(
         data=MarketData(data.instrument, data.venue, [], []),
         bar_type=bars[0].bar_type,
@@ -98,6 +115,7 @@ def prepare(data: MarketData, session_opens_ns: np.ndarray) -> Prepared:
         rel=rel,
         volume=vol,
         quote=quote,
+        open_quote=open_quote,
         tick=tick,
         precision=data.instrument.price_precision,
         volume_precision=bars[0].volume.precision,
@@ -177,4 +195,23 @@ def permute(p: Prepared, seed: int) -> MarketData:
             )
             for i in range(n)
         ]
+        if p.open_quote is not None:
+            # Keep each session's opening quote where it was, at the same offset from the
+            # (shuffled) first open, so an order at the open is priced as in the real run.
+            for (s, _e), (ts, off, spread, bsz, asz) in zip(p.sessions, p.open_quote, strict=True):
+                if np.isnan(ts):
+                    continue
+                open_bid = max(p.tick, o[s] + off * p.tick)
+                quotes.append(
+                    QuoteTick(
+                        iid,
+                        Price(open_bid, prec),
+                        Price(open_bid + spread * p.tick, prec),
+                        Quantity(bsz, 0),
+                        Quantity(asz, 0),
+                        int(ts),
+                        int(ts),
+                    )
+                )
+            quotes.sort(key=lambda q: q.ts_event)
     return MarketData(data.instrument, data.venue, bars, quotes)

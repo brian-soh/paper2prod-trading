@@ -345,3 +345,40 @@ def test_post_publication_variant_is_chosen_on_pre_publication_data_only():
     # No sessions before publication: the fit's choice is all there is, and it is flagged.
     none_before = vrun.post_publication(sessions, [steady, late], variants, best, "2023")
     assert none_before["variant"] == 1 and none_before["selected_on"] == "full sample"
+
+
+def test_shuffle_keeps_a_quote_stamped_at_the_open(loaded):
+    # Real bbo-1m data has a quote at each session's open; a shuffle must keep one there, or an
+    # order at the open would be priced differently in the shuffles than in the real run.
+    from nautilus_trader.model.data import QuoteTick
+    from nautilus_trader.model.objects import Price, Quantity
+
+    from paper2prod.backtest.runner import MarketData
+
+    data, _, sessions = loaded
+    opens, _closes = _session_windows(TradingCalendar(), sessions)
+    first_open = {b.ts_event - 60 * 10**9: float(b.open) for b in data.bars}
+    at_open = [
+        QuoteTick(
+            data.instrument.id,
+            Price(first_open[o] - 0.03, 2),
+            Price(first_open[o] + 0.02, 2),
+            Quantity(300, 0),
+            Quantity(400, 0),
+            o,
+            o,
+        )
+        for o in opens.tolist()
+    ]
+    quotes = sorted(data.quotes + at_open, key=lambda q: q.ts_event)
+    shuffled = permute(
+        prepare(MarketData(data.instrument, data.venue, data.bars, quotes), opens), 5
+    )
+    assert [q.ts_event for q in shuffled.quotes] == [q.ts_event for q in quotes]
+    opening = {q.ts_event: q for q in shuffled.quotes if q.ts_event in set(opens.tolist())}
+    bars = {b.ts_event - 60 * 10**9: b for b in shuffled.bars}
+    for o in opens.tolist():  # same offset from the (shuffled) first open, same spread and sizes
+        q = opening[o]
+        assert float(q.bid_price) == pytest.approx(float(bars[o].open) - 0.03, abs=1e-9)
+        assert float(q.ask_price) - float(q.bid_price) == pytest.approx(0.05, abs=1e-9)
+        assert (int(q.bid_size), int(q.ask_size)) == (300, 400)
