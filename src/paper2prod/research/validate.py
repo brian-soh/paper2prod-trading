@@ -114,7 +114,16 @@ def pdf_pages(path: Path) -> list[str]:
 def check_spec(spec: Spec, paper=None, pdf_path: Path | None = None) -> SpecCheck:
     """Check a spec. ``paper`` is its ``Paper`` (or None); ``pdf_path`` its PDF, if any."""
     out = SpecCheck()
-    demo = spec.demo
+    # demo: true relaxes the citation and PDF rules for the specs shipped in examples/, which
+    # are checked from a file with no paper. For a paper in the library it relaxes nothing:
+    # the strategy created from that spec is an ordinary, promotable one.
+    demo = spec.demo and paper is None
+    if spec.demo and paper is not None:
+        out.warnings.append(
+            Issue(
+                None, "demo: true is ignored for a paper in the library; remove it from spec.yaml"
+            )
+        )
     soft = out.warnings if demo else out.errors
 
     pages: list[str] | None = None

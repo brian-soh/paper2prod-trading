@@ -233,3 +233,18 @@ def test_a_quote_of_only_dashes_is_empty_not_found_everywhere(store, quote):
     pid = add_paper(store)
     store.save_spec(full_spec(pid, costs=(2, quote)))
     assert errors(check_paper(store, pid)) == ["costs: p. 2: the quote is empty"]
+
+
+def test_the_demo_flag_relaxes_nothing_for_a_paper_in_the_library(store):
+    # demo: true is for the specs shipped in examples/. Hand-set on a library paper, it must not
+    # wave through a spec with no citations and no PDF (its strategy would be promotable).
+    pid = add_paper(store, pdf=False)
+    fields = {k: SpecField(value=f"Our {k}") for k in FIELD_KEYS}
+    store.save_spec(Spec(paper_id=pid, fields=fields, demo=True))
+    check = check_paper(store, pid)
+    assert not check.ok
+    errs = errors(check)
+    assert any("no paper.pdf" in e for e in errs) and sum("no citation" in e for e in errs) == 5
+    assert any("demo: true is ignored" in w.message for w in check.warnings)
+    with pytest.raises(LibraryError):
+        store.set_status(pid, "spec_written")
