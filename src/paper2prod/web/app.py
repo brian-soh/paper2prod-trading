@@ -16,7 +16,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Request
-from fastapi.responses import PlainTextResponse, RedirectResponse
+from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -159,6 +159,7 @@ def create_app(
         return out
 
     app.state.strategies_by_paper = strategies_by_paper
+    app.state.strategy_roots = paths.strategy_roots
 
     def strategy_symbol(strategy_id: str) -> str | None:
         """The symbol in a strategy's strategy.yaml, for runs logged before runs kept it."""
@@ -170,14 +171,12 @@ def create_app(
     app.state.strategy_symbol = strategy_symbol
 
     from paper2prod.web.routes.papers import router
+    from paper2prod.web.routes.pipeline import router as pipeline_router
     from paper2prod.web.routes.runs import router as runs_router
 
+    app.include_router(pipeline_router)
     app.include_router(router)
     app.include_router(runs_router)
-
-    @app.get("/", include_in_schema=False)
-    def home() -> RedirectResponse:
-        return RedirectResponse("/papers", status_code=303)
 
     return app
 

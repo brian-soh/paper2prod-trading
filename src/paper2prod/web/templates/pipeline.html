@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% set nav = 'pipeline' %}
+{% block title %}Pipeline{% endblock %}
+{% block main %}
+<div class="page-head">
+  <div class="grow">
+    <h1>Pipeline</h1>
+    <p>{{ n_strategies }} {{ 'strategy' if n_strategies == 1 else 'strategies' }} from {{ n_papers }} {{ 'paper' if n_papers == 1 else 'papers' }} · {{ n_runs }} {{ 'run' if n_runs == 1 else 'runs' }} logged · every move past a gate is yours to make</p>
+  </div>
+  <div class="pipeline-meta small">
+    <span class="faint">Gate rules</span>
+    {% if gates_version %}<span class="mono">v{{ gates_version }}</span> <span class="faint">(proposed)</span>{% else %}<span class="note-warn">config/gates.yaml not found</span>{% endif %}
+  </div>
+  <a class="btn" href="/papers?status=spec_written">New strategy from a paper</a>
+</div>
+
+{% for w in waiting %}
+<div class="banner banner-gate" role="status"><span class="gate-mark" aria-hidden="true"></span>
+  <div class="grow"><strong>Gate 1 review waiting.</strong> {{ w.name }} met {{ w.passed }} of {{ w.of }} pass rules.
+    {% if w.reasons %}<ul class="gate-reasons">{% for r in w.reasons %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}</div>
+  <a class="btn btn-small" href="{{ w.href }}">Review →</a>
+</div>
+{% endfor %}
+{% for p in problems %}
+<div class="banner banner-warn" role="status"><span class="icon" aria-hidden="true">!</span><div class="mono small">{{ p }}</div></div>
+{% endfor %}
+
+<div class="pipeline" role="list" aria-label="Stages">
+  {% for col in columns %}
+  {% if col.gate_before %}
+  <div class="gate-divider" role="presentation"><span class="gate-mark" aria-hidden="true"></span><span class="gate-label">{{ col.gate_before }}</span></div>
+  {% endif %}
+  <section class="stage" role="listitem" aria-labelledby="stage-{{ loop.index }}">
+    <h2 class="stage-head" id="stage-{{ loop.index }}">{{ col.title }} <span class="mono faint">{{ col.cards|length }}</span></h2>
+    {% for c in col.cards %}
+    <a class="pcard {% if c.tone %}pcard-{{ c.tone }}{% endif %}" href="{{ c.href }}">
+      <span class="pcard-name">{{ c.name }}</span>
+      <span class="pcard-paper">{{ c.paper }}{% if c.strategy_id %} · <span class="mono">{{ c.strategy_id }}</span>{% endif %}</span>
+      <span class="pcard-metric mono">{{ c.metric }}</span>
+      <span class="pcard-foot"><span>{{ c.variants }}</span><span>{{ c.when }}</span></span>
+      {% if c.flag %}<span class="pcard-flag">{{ c.flag }}</span>{% endif %}
+    </a>
+    {% else %}
+    <p class="stage-empty">{{ col.empty }}</p>
+    {% endfor %}
+  </section>
+  {% endfor %}
+</div>
+
+{% if rejected %}
+<section class="card rejected-list" aria-labelledby="rejected-h">
+  <h2 class="h3" id="rejected-h">Rejected <span class="mono faint">{{ rejected|length }}</span></h2>
+  <ul>
+    {% for r in rejected %}
+    <li><span class="pcard-name">{{ r.name }}</span> <span class="faint">{{ r.paper }}</span>
+      <div class="small">{{ r.reason or 'No reason recorded' }}{% if r.when %} · rejected {{ r.when }}{% endif %}{% if r.strategies %} · strategies <span class="mono">{{ r.strategies|join(', ') }}</span>{% endif %}</div></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% set nav = 'pipeline' %}
+{% block title %}Validation {{ v.id }}{% endblock %}
+{% block main %}
+{% set r = v.result or {} %}
+<nav class="breadcrumb"><a href="/">Pipeline</a> / <a href="/runs?strategy={{ v.strategy }}" class="mono">{{ v.strategy }}</a> / <span class="mono">validation {{ v.id }}</span></nav>
+<div class="page-head">
+  <div class="grow">
+    <h1>Gate 1 validation <span class="mono">{{ v.id }}</span></h1>
+    <p>{{ v.created_at|local_dt }} ({{ tz_name }}) ·
+      {% if v.status == 'ok' %}<span class="note-good">Finished</span>{% elif v.status == 'failed' %}<span class="note-warn">Failed</span>{% else %}Running · {{ v.permutations_done }} of {{ v.n_permutations }} shuffles{% endif %}
+      · rules <span class="mono">v{{ v.gates_version }}</span>
+      {% if v.synthetic %} <span class="tag tag-synthetic">SYNTHETIC</span>{% endif %}
+      {% if v.demo %} <span class="tag tag-warn">DEMO</span>{% endif %}
+      {% if v.quick %} <span class="tag tag-warn">QUICK</span>{% endif %}</p>
+  </div>
+</div>
+
+{% if not v.gate_eligible %}
+<div class="banner banner-warn" role="status"><span class="icon" aria-hidden="true">!</span>
+  <div><strong>Can't count toward Gate 1:</strong>
+    {% set why = [] %}{% if v.synthetic %}{% set _ = why.append('synthetic data') %}{% endif %}{% if v.demo %}{% set _ = why.append('a demo strategy') %}{% endif %}{% if v.quick %}{% set _ = why.append('--quick (' ~ v.n_permutations ~ ' shuffles)') %}{% endif %}
+    {{ why|join(', ') }}. It's scored the same way, for testing the code.</div>
+</div>
+{% endif %}
+{% if v.error %}
+<div class="banner banner-error" role="alert"><span class="icon" aria-hidden="true">!</span>
+  <div><div class="mono small">{{ v.error }}</div><div class="small">Carry on with <span class="mono">uv run p2p validate run --resume {{ v.id }}</span></div></div></div>
+{% endif %}
+
+{% if r %}
+<div class="verdict card">
+  <span class="verdict-score mono">{{ r.passed }} of {{ r.of }}</span>
+  <span>pass rules met{% if r.passed < r.of %}: see each test below for the reason{% endif %}. Only you pass a gate; promotion arrives in M7.</span>
+</div>
+
+<div class="scorecard">
+  {% for key, c in r.tests.items() %}
+  <article class="score score-{{ c.state }}">
+    <div class="score-state"><span class="score-icon" aria-hidden="true">{{ {'pass': '✓', 'fail': '✕', 'partial': '◐', 'info': 'i'}[c.state] }}</span>{{ {'pass': 'Pass', 'fail': 'Fail', 'partial': 'Partial', 'info': 'Info'}[c.state] }}</div>
+    <h2 class="score-name">{{ test_names[key] }}</h2>
+    <p class="score-result">{{ c.result }}</p>
+    <p class="score-rule small faint">{{ c.rule }}</p>
+  </article>
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="card validation-meta">
+  <h2 class="h2">What it ran on</h2>
+  <dl class="meta-strip">
+    <div><dt>Data</dt><dd>{% if v.synthetic %}<span class="tag tag-synthetic">SYNTHETIC</span>{% else %}Real{% endif %} · <span class="mono">{{ v.start or '?' }} → {{ v.end or '?' }}</span></dd></div>
+    <div><dt>Shuffles</dt><dd class="mono">{{ v.permutations_done }} of {{ v.n_permutations }}</dd></div>
+    <div><dt>Chosen params</dt><dd class="mono small">{% for k, val in (v.chosen_params or {}).items() %}{{ k }}={{ val }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</dd></div>
+    {% if r %}<div><dt>Variants tried</dt><dd class="mono">{{ r.variants }}</dd></div>
+    <div><dt>Snapshot</dt><dd class="mono small">{{ r.snapshot_id }}</dd></div>{% endif %}
+  </dl>
+  <h2 class="h2">Runs it made</h2>
+  {% if runs %}
+  <div class="table-wrap"><table class="runs">
+    <thead><tr><th>Run</th><th>Costs</th><th>Params</th><th class="num">Return</th><th class="num">Sharpe</th></tr></thead>
+    <tbody>
+    {% for run in runs %}
+      <tr><td><a class="mono" href="/runs/{{ run.id }}">{{ run.id }}</a>{% if run.paper_mode %} <span class="tag tag-warn">PAPER MODE</span>{% endif %}{% if r and run.id == r.chosen_run_id %} <span class="tag">CHOSEN</span>{% endif %}</td>
+        <td class="mono">{{ run.cost_level }}</td>
+        <td class="mono small">{% for k, val in run.params.items() %}{{ k }}={{ val }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+        <td class="num mono">{{ (run.metrics or {}).total_return|pct }}</td>
+        <td class="num mono">{{ (run.metrics or {}).sharpe|num }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<p class="small faint">None yet.</p>{% endif %}
+  <p class="small faint">Shuffled runs aren't listed: they aren't variants you tried. The full Gate 1 report, with charts, arrives in M6.</p>
+</div>
+{% endblock %}

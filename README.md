@@ -65,7 +65,7 @@ and configured: your timezone, currency, account and limits all live in config.
 | M3.1 Backtest charts (fills and recorded signals per session) | ✅ done |
 | M4 Demo strategy (Gao et al. 2018, synthetic data), spec check, strategy template | ✅ done |
 | M5a Gate 1 validation: the eight tests, `p2p validate`, gates.yaml v0.4 | ✅ done |
-| M5b Pipeline screen | planned |
+| M5b Pipeline screen (home page) and validation page | ✅ done |
 | M6 Gate 1 report | planned |
 | M7 Promotion CLI | planned |
 | Paper trading, monitor, live | later |
@@ -81,7 +81,7 @@ uv sync
 cp config/settings.example.yaml config/settings.yaml   # then edit for your setup
 cp config/costs.example.yaml config/costs.yaml
 uv run p2p config check
-uv run p2p app          # the research app at http://127.0.0.1:8000
+uv run p2p app          # the research app at http://127.0.0.1:8000 (opens on the Pipeline)
 ```
 
 The research app keeps your paper library as plain files in `library/` (gitignored): one folder

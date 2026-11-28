@@ -12,9 +12,9 @@
 </head>
 <body>
 <header class="app-header">
-  <a class="brand" href="/papers">Paper2Prod <span>Research</span></a>
+  <a class="brand" href="/">Paper2Prod <span>Research</span></a>
   <nav class="nav" aria-label="Main">
-    <span aria-disabled="true" title="Coming with the validation suite (M5)">Pipeline</span>
+    <a href="/" {% if nav == 'pipeline' %}aria-current="page"{% endif %}>Pipeline</a>
     <a href="/papers" {% if nav == 'library' %}aria-current="page"{% endif %}>Library</a>
     <span aria-disabled="true" title="Coming with the Gate 1 report (M6)">Reports</span>
     <a href="/runs" {% if nav == 'runs' %}aria-current="page"{% endif %}>Runs</a>

@@ -265,3 +265,45 @@ table.runs th.num, table.runs td.num { text-align: right; white-space: nowrap; }
 .issue-warn .issue-kind { color: var(--warning-ink); }
 .template-form { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: flex-end; }
 .template-form input { min-width: 160px; }
+
+/* --- pipeline and validation (M5b) ---------------------------------------------------------- */
+.pipeline-meta { display: flex; gap: 6px; align-items: center; margin-right: var(--space-3); }
+.gate-mark { display: inline-block; width: 10px; height: 10px; background: var(--accent); transform: rotate(45deg); flex: none; }
+.banner-gate { align-items: center; border-color: #3a4a6b; background: var(--chip-info-bg); }
+.banner-gate .gate-mark { margin: 0 4px; }
+.gate-reasons { margin: 4px 0 0; padding-left: 18px; color: var(--text-2); font-size: var(--fs-meta); }
+.pipeline { display: flex; gap: var(--space-3); align-items: stretch; overflow-x: auto; padding-bottom: var(--space-3); margin-bottom: var(--space-5); }
+.stage { flex: 1 0 200px; min-width: 200px; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); }
+.stage-head { margin: 0 0 4px; font-size: var(--fs-dense); font-weight: 600; display: flex; justify-content: space-between; }
+.stage-empty { margin: 0; color: var(--text-faint); font-size: var(--fs-meta); line-height: 1.5; }
+.gate-divider { flex: 0 0 22px; display: flex; flex-direction: column; align-items: center; gap: 8px; padding-top: 14px; border-left: 1px dashed var(--border-strong); border-right: 1px dashed var(--border-strong); }
+.gate-label { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 11px; font-weight: 600; letter-spacing: .08em; color: var(--accent); }
+.pcard { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-control); background: var(--surface-2); color: var(--text); text-decoration: none; }
+.pcard:hover { border-color: var(--border-control); background: var(--raised); }
+.pcard-name { font-weight: 500; font-size: var(--fs-dense); line-height: 1.35; }
+.pcard-paper { color: var(--text-muted); font-size: var(--fs-meta); }
+.pcard-metric { font-size: var(--fs-meta); color: var(--text-2); }
+.pcard-foot { display: flex; justify-content: space-between; gap: 8px; color: var(--text-faint); font-size: var(--fs-meta); }
+.pcard-flag { align-self: flex-start; margin-top: 2px; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 600; border: 1px solid currentColor; color: var(--text-muted); }
+.pcard-ready { border-color: #3a4a6b; }
+.pcard-ready .pcard-flag { color: var(--accent); }
+.pcard-running .pcard-flag { color: var(--gain); }
+.pcard-warn .pcard-flag { color: var(--warning-ink); }
+.rejected-list { padding: var(--space-3) var(--space-4); }
+.rejected-list ul { margin: 0; padding: 0; list-style: none; }
+.rejected-list li { padding: 8px 0; border-bottom: 1px solid var(--divider); font-size: var(--fs-dense); }
+.rejected-list li:last-child { border-bottom: 0; }
+.verdict { display: flex; gap: var(--space-3); align-items: baseline; padding: var(--space-3) var(--space-4); margin-bottom: var(--space-4); }
+.verdict-score { font-size: var(--fs-title); font-weight: 600; }
+.scorecard { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--space-3); margin-bottom: var(--space-5); }
+.score { padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); }
+.score-state { display: flex; gap: 6px; align-items: center; font-size: var(--fs-meta); font-weight: 600; }
+.score-icon { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid currentColor; font-size: 10px; }
+.score-pass .score-state { color: var(--chip-good-fg); }
+.score-fail .score-state { color: var(--critical-ink); }
+.score-partial .score-state { color: var(--warning-ink); }
+.score-info .score-state { color: var(--accent); }
+.score-name { margin: 6px 0 4px; font-size: var(--fs-body); font-weight: 600; }
+.score-result { margin: 0 0 6px; font-size: var(--fs-dense); }
+.score-rule { margin: 0; }
+.validation-meta { padding: var(--space-3) var(--space-4); }
