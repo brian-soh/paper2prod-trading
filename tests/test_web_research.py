@@ -315,3 +315,10 @@ def test_synthetic_catalog_never_counts_as_coverage(tmp_path):
     assert "not built yet" in page and "No catalog yet" in page
     # The filter is disabled and ignored without a real catalog.
     assert "Market Intraday Momentum" in client.get("/papers?data=inside").text
+
+
+def test_a_page_number_in_non_ascii_digits_is_a_form_error_not_a_crash(client):
+    pid = add_gao(client)
+    form = {"costs-value": "x", "costs-page": "\N{SUPERSCRIPT TWO}", "costs-quote": "A quote."}
+    resp = client.post(f"/papers/{pid}/spec", data=form, headers=ORIGIN)
+    assert resp.status_code == 422 and "page number" in resp.text

@@ -378,7 +378,7 @@ def _citations_from_form(form: FormData, key: str, label: str) -> list[Citation]
         quote = quote.strip() if isinstance(quote, str) else ""
         if not page and not quote:
             continue
-        if not page.isdigit():
+        if not (page.isascii() and page.isdigit()):  # "²".isdigit() is True; int("²") fails
             raise LibraryError(f"{label}: each citation needs a page number")
         citations.append(Citation(page=int(page), quote=quote))
     return citations
