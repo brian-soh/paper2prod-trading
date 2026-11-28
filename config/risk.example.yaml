@@ -16,6 +16,8 @@ limits:
   max_open_positions: null      # count
   max_position_share: null      # fraction of sizing capital in any one position
   max_orders_per_minute: null   # count
+  price_band_pct: null          # fraction: block limit prices this far from the last trade or midpoint
+  max_quote_age_seconds: null   # seconds: block market orders when the latest quote is older
 
 # One entry per promoted strategy, by its ID.
 strategies: {}

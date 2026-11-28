@@ -38,6 +38,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Any
 
 import pandas as pd
 from nautilus_trader.config import StrategyConfig
@@ -81,6 +82,10 @@ class TradingContext:
     # Research-only: the paper's own version, shorts allowed, for the Replication test.
     # Never tradable; the runner gives it a margin account and a ledger with no settlement.
     replication_mode: bool = False
+    # The account-wide risk layer (paper and live trading, and backtests with --with-risk).
+    # It can only block or shrink entries; see paper2prod.risk.
+    risk: Any = None
+    strategy_id: str = ""
     fill_costs: dict | None = None  # client order id -> FillCost of its latest fill
     blocked: Counter = field(default_factory=Counter)
     fills: list[dict] = field(default_factory=list)
@@ -89,6 +94,7 @@ class TradingContext:
     signals: list[tuple[int, str, float]] = field(default_factory=list)
     signal_on_price: dict[str, bool] = field(default_factory=dict)
     forced_flattens: int = 0
+    risk_shrinks: int = 0
     not_flat_sessions: list[date] = field(default_factory=list)
 
 
@@ -160,6 +166,8 @@ class Paper2ProdStrategy(Strategy):
     def _on_open(self, event) -> None:
         session = self._session_of(event)
         self.p2p.ledger.roll(session)
+        if self.p2p.risk is not None:
+            self.p2p.risk.on_session_open(session)
         self.session = session
         self.on_session_open(session)
 
@@ -197,11 +205,17 @@ class Paper2ProdStrategy(Strategy):
 
     def handle_quote_tick(self, tick) -> None:
         self._last_price = (tick.bid_price.as_decimal() + tick.ask_price.as_decimal()) / 2
+        if self.p2p is not None and self.p2p.risk is not None:
+            self.p2p.risk.mark(
+                self.config.symbol, self._last_price, self.clock.utc_now(), quote=True
+            )
         super().handle_quote_tick(tick)
 
     def handle_bar(self, bar) -> None:
         # Track the last price even when only bars are loaded, then pass the bar on.
         self._last_price = bar.close.as_decimal()
+        if self.p2p is not None and self.p2p.risk is not None:
+            self.p2p.risk.mark(self.config.symbol, self._last_price)
         super().handle_bar(bar)
 
     # --- state ---------------------------------------------------------------------------
@@ -326,6 +340,24 @@ class Paper2ProdStrategy(Strategy):
         price = self._buy_price(limit)
         if price is None:
             return self._block("no price yet")
+        risk = self.p2p.risk
+        if risk is not None:
+            # The account-wide risk layer: block, or shrink to what fits. Never more.
+            decision = risk.check_entry(
+                self.p2p.strategy_id,
+                self.config.symbol,
+                shares,
+                price=price,
+                cost_of=lambda n: self._buy_cost(n, price, limit),
+                settled_available=self.available_cash,
+                limit=limit,
+                at=now,
+            )
+            if not decision.allowed:
+                return self._block(f"risk: {decision.rule}")
+            if decision.shares < shares:
+                self.p2p.risk_shrinks += 1
+                shares = decision.shares
         cost = self._buy_cost(shares, price, limit)
         if cost > self.available_cash:
             return self._block("settled cash")
@@ -374,6 +406,8 @@ class Paper2ProdStrategy(Strategy):
         self._tags[order.client_order_id.value] = tag
         if side == OrderSide.SELL:
             self._selling[order.client_order_id.value] = shares
+        if self.p2p.risk is not None:
+            self.p2p.risk.on_order(self.clock.utc_now())
         self.submit_order(order)
         return order
 
@@ -432,3 +466,13 @@ class Paper2ProdStrategy(Strategy):
                 "tag": self._tags.get(key, "strategy"),
             }
         )
+        if self.p2p.risk is not None:
+            self.p2p.risk.on_fill(
+                self.p2p.strategy_id,
+                self.config.symbol,
+                "buy" if event.order_side == OrderSide.BUY else "sell",
+                shares,
+                px,
+                commission,
+                self.clock.utc_now(),
+            )

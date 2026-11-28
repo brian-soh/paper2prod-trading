@@ -92,7 +92,8 @@ and configured: your timezone, currency, account and limits all live in config.
 | M6 Gate 1 report: one self-contained HTML file per validation, and the Reports tab | ✅ done |
 | M7 Promotion: the Gate 1 review, `p2p promote`, the append-only promotions log | ✅ done |
 | M8 IB Gateway for the paper account: our own image, `p2p gateway check` and `order-test` | ✅ done |
-| M9–M14 Risk layer, trading node, kill switch and alerts, monitor, VM, Gate 2 | planned |
+| M9 Risk layer: account limits that only block or shrink, the paper ledger, `--with-risk` | ✅ done |
+| M10–M14 Trading node, kill switch and alerts, monitor, VM, Gate 2 | planned |
 | Live trading | phase 3 |
 
 ## Quickstart
@@ -173,6 +174,7 @@ Your library, strategies, data and runs stay in gitignored folders (`library/`, 
 - [guide/validation.md](guide/validation.md): the eight Gate 1 tests, how prices are shuffled, and the report
 - [guide/promotion.md](guide/promotion.md): Gate 1 promotion, what it refuses and what it records
 - [guide/gateway.md](guide/gateway.md): IB Gateway for the IBKR paper account (Phase 2)
+- [guide/risk.md](guide/risk.md): the risk layer, its limits and the paper settled-cash ledger
 
 Run the tests with `uv run pytest`.
 

@@ -41,6 +41,11 @@ gateway_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(gateway_app, name="gateway")
+risk_app = typer.Typer(
+    help="Risk limits from config/risk.yaml: read-only here. They can only block or shrink.",
+    no_args_is_help=True,
+)
+app.add_typer(risk_app, name="risk")
 validate_app = typer.Typer(
     help="Gate 1: the eight tests that separate a real edge from luck and overfitting.",
     no_args_is_help=True,
@@ -465,6 +470,12 @@ def backtest_run(
     bars_only: Annotated[
         bool, typer.Option("--bars-only", help="Fill on bars when there are no quotes (flagged).")
     ] = False,
+    with_risk: Annotated[
+        bool,
+        typer.Option(
+            "--with-risk", help="Apply the risk layer from config/risk.yaml, as paper trading will."
+        ),
+    ] = False,
 ) -> None:
     """Run a backtest and record it in the runs log (failed runs are recorded too)."""
     from paper2prod.backtest.runner import BacktestError, RunRequest, run_backtest
@@ -486,6 +497,7 @@ def backtest_run(
         costs=costs,
         params=params,
         bars_only=bars_only,
+        with_risk=with_risk,
     )
     library = PaperStore(settings.research.library_path)
     try:
@@ -1205,6 +1217,46 @@ def gateway_order_test(
         typer.echo(f"{PAPER}  FAILED: the order wasn't both acknowledged and cancelled", err=True)
         raise typer.Exit(code=1)
     typer.echo(f"{PAPER}  OK: orders reach IBKR and cancel cleanly.")
+
+
+# --- risk ---------------------------------------------------------------------------------------
+
+
+@risk_app.command("show")
+def risk_show() -> None:
+    """Show your risk limits from config/risk.yaml (read-only) and what's still unset."""
+    from paper2prod.config import load_risk
+
+    try:
+        risk = load_risk()
+    except ConfigError as exc:
+        typer.echo(f"ERROR  {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    if risk is None:
+        typer.echo(
+            "config/risk.yaml doesn't exist yet: copy config/risk.example.yaml and set your "
+            "own values. It ships blank; Paper2Prod never picks them."
+        )
+        raise typer.Exit(code=1)
+
+    def show(v):
+        return "not set" if v is None else str(v)
+
+    typer.echo("Account")
+    typer.echo(f"  sizing_capital            {show(risk.account.sizing_capital)}")
+    typer.echo("Limits (they can only block or shrink)")
+    for name in type(risk.limits).model_fields:
+        typer.echo(f"  {name:<25} {show(getattr(risk.limits, name))}")
+    typer.echo("Strategies")
+    if not risk.strategies:
+        typer.echo("  none yet")
+    for sid, s in sorted(risk.strategies.items()):
+        typer.echo(f"  {sid:<25} cash_share {show(s.cash_share)}")
+    missing = risk.missing(list(risk.strategies))
+    if missing:
+        typer.echo(f"Unset: {', '.join(missing)}. Paper trading won't start until they're set.")
+        raise typer.Exit(code=1)
+    typer.echo("All set.")
 
 
 if __name__ == "__main__":

@@ -80,6 +80,7 @@
     <div><dt>Spread adjustment</dt><dd class="mono">{{ m.spread_adjustment|usd }}</dd></div>
     <div><dt>Traded value</dt><dd class="mono">{{ m.traded_value|usd }}</dd></div>
     <div><dt>Guards</dt><dd>{% if m.blocked_orders %}{% for k, v in m.blocked_orders.items() %}{{ k }} ×{{ v }}{% if not loop.last %}, {% endif %}{% endfor %}{% else %}no orders blocked{% endif %} · {{ m.forced_flattens }} forced flattens · {{ m.not_flat_sessions }} sessions not flat</dd></div>
+    {% if m.risk %}<div><dt>Risk layer</dt><dd>{{ m.risk.shrinks }} buys shrunk{% for k, v in m.risk.blocks.items() %} · {{ k }} blocked ×{{ v }}{% endfor %}{% if m.risk.halts %} · halted {{ m.risk.halts }} day(s) on daily loss{% endif %}</dd></div>{% endif %}
   </dl>
   <p class="small faint">Spread adjustment: at cost level <span class="mono">none</span>, the half-spread credited back so market orders fill at the midpoint; at <span class="mono">2x</span>, the extra half spread charged. The comparison with the paper comes with the Gate 1 report (M6).</p>
 </div>

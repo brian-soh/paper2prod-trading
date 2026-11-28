@@ -335,6 +335,22 @@ class RiskLimits(_Strict):
     max_open_positions: int | None = Field(default=None, ge=1)
     max_position_share: Rate | None = None
     max_orders_per_minute: int | None = Field(default=None, ge=1)
+    price_band_pct: Rate | None = None
+    max_quote_age_seconds: int | None = Field(default=None, ge=1, le=3600)
+
+    @field_validator("max_daily_loss")
+    @classmethod
+    def _loss_positive(cls, v: Decimal | None) -> Decimal | None:
+        if v is not None and v <= 0:
+            raise ValueError("a positive amount: the loss that halts new entries")
+        return v
+
+    @field_validator("max_position_share", "price_band_pct")
+    @classmethod
+    def _fraction(cls, v: Decimal | None) -> Decimal | None:
+        if v is not None and not (0 < v <= 1):
+            raise ValueError("a fraction more than 0 and at most 1, e.g. 0.5")
+        return v
 
 
 class StrategyRisk(_Strict):
@@ -354,6 +370,20 @@ class RiskConfig(_Strict):
     account: RiskAccount = Field(default_factory=RiskAccount)
     limits: RiskLimits = Field(default_factory=RiskLimits)
     strategies: dict[str, StrategyRisk] = Field(default_factory=dict)
+
+    def missing(self, strategy_ids: list[str] | tuple[str, ...] = ()) -> list[str]:
+        """Every value the risk layer needs that isn't set yet, as dotted keys."""
+        out = []
+        if self.account.sizing_capital is None:
+            out.append("account.sizing_capital")
+        for name in RiskLimits.model_fields:
+            if getattr(self.limits, name) is None:
+                out.append(f"limits.{name}")
+        for sid in strategy_ids:
+            s = self.strategies.get(sid)
+            if s is None or s.cash_share is None:
+                out.append(f"strategies.{sid}.cash_share")
+        return out
 
 
 # --- gates.yaml ------------------------------------------------------------------------------

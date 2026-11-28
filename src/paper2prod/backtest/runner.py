@@ -23,6 +23,7 @@ never at an older one and never at a later one.
 from __future__ import annotations
 
 import hashlib
+import json
 import secrets
 import traceback
 from dataclasses import dataclass, field
@@ -64,6 +65,9 @@ class RunRequest:
     bars_only: bool = False
     # Research only: the paper's own version, shorts allowed (Replication test). Never tradable.
     replication_mode: bool = False
+    # Apply the account-wide risk layer from config/risk.yaml (off by default, so research
+    # backtests and Gate 1 validations stay sized from backtest.starting_cash).
+    with_risk: bool = False
 
 
 @dataclass
@@ -174,6 +178,7 @@ def run_backtest(
     *,
     base_dir: Path | None = None,
     costs_path: Path | None = None,
+    risk_path: Path | None = None,
     library=None,
     progress=None,
 ) -> RunResult:
@@ -207,6 +212,11 @@ def run_backtest(
     params = {**d.params, **req.params}
 
     model, costs_cfg, costs_hash = _costs(req.costs, costs_path)
+    risk_cfg, risk_hash = None, None
+    if req.with_risk:
+        if req.replication_mode:
+            raise BacktestError("the risk layer doesn't apply in replication mode")
+        risk_cfg, risk_hash = _risk(risk_path or config_dir() / "risk.yaml", d.id)
 
     # --- the data ---------------------------------------------------------------------------
     catalog_path = paths.catalog(req.data)
@@ -282,6 +292,8 @@ def run_backtest(
         warnings.append("the repo had uncommitted changes")
     if strat_repo.dirty:
         warnings.append("the strategy folder had uncommitted changes")
+    if risk_cfg is not None:
+        warnings.append(f"RISK LAYER ON: limits from config/risk.yaml ({risk_hash})")
     if model is not None and not model.sell_fees_configured:
         warnings.append("sell fees (SEC, FINRA TAF) are not set in costs.yaml: left out")
 
@@ -301,6 +313,7 @@ def run_backtest(
             warnings,
             say,
             folder,
+            risk_cfg,
         )
     except Exception as exc:
         error = f"{type(exc).__name__}: {exc}"
@@ -344,6 +357,7 @@ def _execute(
     warnings,
     say,
     folder,
+    risk_cfg=None,
 ) -> dict[str, Any]:
     data = load_market_data(catalog_path, d.symbol, cal, sessions, bars_only=req.bars_only, say=say)
     if req.bars_only:
@@ -362,9 +376,14 @@ def _execute(
         starting_cash=starting_cash,
         bars_only=req.bars_only,
         replication_mode=req.replication_mode,
+        risk_config=risk_cfg,
     )
     warnings.extend(result.warnings)
     _write_frames(folder, result.fills, result.daily, result.signals, result.signal_on_price)
+    if result.risk_events:
+        (folder / "risk_events.json").write_text(
+            json.dumps([e.to_dict() for e in result.risk_events], indent=1)
+        )
     return result.metrics
 
 
@@ -431,6 +450,7 @@ class SimResult:
     signal_on_price: dict[str, bool]
     metrics: dict[str, Any]
     warnings: list[str]
+    risk_events: list = field(default_factory=list)
 
 
 def simulate(
@@ -447,6 +467,7 @@ def simulate(
     starting_cash: Decimal,
     bars_only: bool = False,
     replication_mode: bool = False,
+    risk_config=None,
 ) -> SimResult:
     """Run one strategy on loaded data, in memory. Records nothing; ``run_backtest`` does.
 
@@ -468,8 +489,22 @@ def simulate(
     warnings: list[str] = []
     venue = data.venue
     fee_model = IbkrFeeModel(model, cost_level, exchange_tz=cal.exchange_tz)
+    risk_layer = None
+    engine_kwargs: dict[str, Any] = {}
+    if risk_config is not None:
+        from nautilus_trader.config import RiskEngineConfig
+
+        from paper2prod.risk import RiskLayer, nautilus_backstop
+
+        risk_layer = RiskLayer(risk_config)
+        # NautilusTrader's own risk engine: an independent order-rate and order-size cap.
+        engine_kwargs["risk_engine"] = RiskEngineConfig(
+            **nautilus_backstop(risk_config, [str(data.instrument.id)])
+        )
     engine = BacktestEngine(
-        BacktestEngineConfig(logging=LoggingConfig(log_level="ERROR", bypass_logging=True))
+        BacktestEngineConfig(
+            logging=LoggingConfig(log_level="ERROR", bypass_logging=True), **engine_kwargs
+        )
     )
     engine.add_venue(
         Venue(venue),
@@ -511,6 +546,8 @@ def simulate(
         slippage_ticks=1 if cost_level == "2x" else 0,
         fill_costs=fee_model.last_fill,
         replication_mode=replication_mode,
+        risk=risk_layer,
+        strategy_id=definition.id,
     )
     try:
         config = config_cls(symbol=definition.symbol, venue=venue, **params)
@@ -561,6 +598,8 @@ def simulate(
     if ctx.not_flat_sessions:
         warnings.append(f"not flat at the close in {len(ctx.not_flat_sessions)} sessions")
 
+    if risk_layer is not None:
+        warnings.extend(_risk_summary(risk_layer, ctx.risk_shrinks))
     metrics = compute(
         ctx.daily,
         ctx.fills,
@@ -569,4 +608,53 @@ def simulate(
         forced_flattens=ctx.forced_flattens,
         not_flat_sessions=len(ctx.not_flat_sessions),
     )
-    return SimResult(ctx.fills, ctx.daily, ctx.signals, ctx.signal_on_price, metrics, warnings)
+    if risk_layer is not None:
+        metrics["risk"] = _risk_counts(risk_layer, ctx.risk_shrinks)
+    return SimResult(
+        ctx.fills,
+        ctx.daily,
+        ctx.signals,
+        ctx.signal_on_price,
+        metrics,
+        warnings,
+        risk_layer.events if risk_layer is not None else [],
+    )
+
+
+def _risk_counts(layer, shrinks: int) -> dict[str, Any]:
+    out: dict[str, Any] = {"shrinks": shrinks, "blocks": {}, "halts": 0}
+    for e in layer.events:
+        if e.action == "block":
+            out["blocks"][e.rule] = out["blocks"].get(e.rule, 0) + 1
+        elif e.action == "halt":
+            out["halts"] += 1
+    return out
+
+
+def _risk_summary(layer, shrinks: int) -> list[str]:
+    c = _risk_counts(layer, shrinks)
+    lines = []
+    if c["shrinks"]:
+        lines.append(f"risk layer shrank {c['shrinks']} buys")
+    if c["halts"]:
+        lines.append(f"risk layer halted new entries on {c['halts']} days (daily loss)")
+    return lines
+
+
+def _risk(path: Path, strategy_id: str):
+    """config/risk.yaml, complete for this strategy, and a hash of it for the run's record."""
+    from paper2prod.config import load_risk
+
+    try:
+        cfg = load_risk(path)
+    except ConfigError as exc:
+        raise BacktestError(str(exc)) from exc
+    if cfg is None:
+        raise BacktestError(
+            f"--with-risk needs {path}: copy config/risk.example.yaml and set your own values"
+        )
+    missing = cfg.missing([strategy_id])
+    if missing:
+        raise BacktestError(f"set these in {path} first: {', '.join(missing)}")
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+    return cfg, f"sha256:{digest}"

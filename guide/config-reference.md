@@ -123,9 +123,11 @@ string (`"1200"`); shares are fractions (`"0.5"` for 50%).
 |---|---|---|
 | `account.sizing_capital` | Gate 1 promotion | The fixed capital strategies are sized from: a setting you choose, not the account's net liquidation value |
 | `strategies.<id>.cash_share` | Gate 1 promotion | The share of settled cash this strategy may use; all promoted strategies together at most 1 |
-| `limits.max_daily_loss` | Paper and live trading (phase 2) | Halt new entries for the day once this much is lost |
+| `limits.max_daily_loss` | Paper and live trading (phase 2), `--with-risk` | Halt new entries for the day once this much is lost |
 | `limits.max_open_positions` | Phase 2 | Open positions across all strategies |
 | `limits.max_position_share` | Phase 2 | Largest position as a share of sizing capital |
-| `limits.max_orders_per_minute` | Phase 2 | Order rate cap |
+| `limits.max_orders_per_minute` | Phase 2, `--with-risk` | Order rate cap |
+| `limits.price_band_pct` | Phase 2, `--with-risk` | Block limit prices this far (a fraction) from the last trade or midpoint |
+| `limits.max_quote_age_seconds` | Phase 2, `--with-risk` | Block market orders when the latest quote is older |
 
-The risk layer can only block or shrink orders. See [promotion.md](promotion.md).
+The risk layer can only block or shrink orders. See [risk.md](risk.md) and [promotion.md](promotion.md).
