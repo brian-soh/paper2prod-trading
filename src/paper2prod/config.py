@@ -266,10 +266,22 @@ class Settings(_Strict):
 # A missing value only matters when a backtest needs it: costs.py says which one is missing.
 
 
+def _non_negative(v: Decimal | None) -> Decimal | None:
+    # A negative commission or fee would be paid to you: never what IBKR's page says.
+    if v is not None and v < 0:
+        raise ValueError("can't be negative")
+    return v
+
+
 class FixedSchedule(_Strict):
     per_share: Money | None = None
     min_per_order: Money | None = None
     max_pct_of_trade: Rate | None = None
+
+    @field_validator("per_share", "min_per_order", "max_pct_of_trade")
+    @classmethod
+    def _not_negative(cls, v: Decimal | None) -> Decimal | None:
+        return _non_negative(v)
 
 
 class Tier(_Strict):
@@ -277,6 +289,11 @@ class Tier(_Strict):
         default=None, ge=1, description="Upper bound of this tier; null for the last tier."
     )
     per_share: Money
+
+    @field_validator("per_share")
+    @classmethod
+    def _not_negative(cls, v: Decimal | None) -> Decimal | None:
+        return _non_negative(v)
 
 
 class TieredSchedule(_Strict):
@@ -287,6 +304,11 @@ class TieredSchedule(_Strict):
         default=None,
         description="Exchange and clearing fees per share, added on top (from your statements).",
     )
+
+    @field_validator("min_per_order", "max_pct_of_trade", "pass_through_per_share")
+    @classmethod
+    def _not_negative(cls, v: Decimal | None) -> Decimal | None:
+        return _non_negative(v)
 
     @field_validator("tiers")
     @classmethod
@@ -306,6 +328,11 @@ class SellFees(_Strict):
     sec_fee_rate: Rate | None = Field(default=None, description="Fraction of sale value.")
     finra_taf_per_share: Money | None = None
     finra_taf_max_per_trade: Money | None = None
+
+    @field_validator("sec_fee_rate", "finra_taf_per_share", "finra_taf_max_per_trade")
+    @classmethod
+    def _not_negative(cls, v: Decimal | None) -> Decimal | None:
+        return _non_negative(v)
 
 
 class CostsConfig(_Strict):
@@ -412,6 +439,12 @@ class PermutationRule(_Gate):
     quick_permutations: int = Field(ge=5, le=100_000)
     p_max: float = Field(gt=0, lt=1)
 
+    @model_validator(mode="after")
+    def _quick_is_the_smaller(self) -> PermutationRule:
+        if self.quick_permutations > self.n_permutations:
+            raise ValueError("quick_permutations can't be more than n_permutations")
+        return self
+
 
 class WalkForwardRule(_Gate):
     train_months: int = Field(ge=1, le=240)
@@ -436,6 +469,14 @@ class ReshuffleRule(_Gate):
     n_reshuffles: int = Field(ge=10, le=1_000_000)
     band: tuple[float, float]
     auto_pause_percentile: float = Field(gt=0, lt=100)
+
+    @field_validator("band")
+    @classmethod
+    def _band_in_order(cls, band: tuple[float, float]) -> tuple[float, float]:
+        lo, hi = band
+        if not (0 <= lo < hi <= 100):
+            raise ValueError("band: two percentiles, low then high, between 0 and 100")
+        return band
 
 
 class Gate1Rules(_Gate):

@@ -108,3 +108,40 @@ def test_cli_config_check_fails_without_settings(monkeypatch, tmp_path):
     monkeypatch.setenv("P2P_CONFIG_DIR", str(tmp_path))
     result = CliRunner().invoke(app, ["config", "check"])
     assert result.exit_code == 1
+
+
+# --- values that make no sense ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "costs",
+    [
+        {"schedule": "fixed", "fixed": {"per_share": "-0.005"}},
+        {"schedule": "fixed", "fixed": {"min_per_order": "-1"}},
+        {"schedule": "fixed", "fixed": {"max_pct_of_trade": "-5"}},
+        {"schedule": "tiered", "tiered": {"tiers": [{"per_share": "-0.0035"}]}},
+        {"schedule": "tiered", "tiered": {"pass_through_per_share": "-0.0002"}},
+        {"schedule": "fixed", "sell_fees": {"sec_fee_rate": "-0.00002"}},
+        {"schedule": "fixed", "sell_fees": {"finra_taf_per_share": "-0.0001"}},
+    ],
+)
+def test_negative_costs_are_rejected(tmp_path, costs):
+    # A negative rate would turn a commission into a rebate.
+    with pytest.raises(ConfigError, match="can't be negative"):
+        load_costs(write(tmp_path, "costs.yaml", costs))
+
+
+def test_gates_band_and_shuffle_counts_must_make_sense(tmp_path):
+    from paper2prod.config import load_gates
+
+    good = yaml.safe_load((CONFIG / "gates.yaml").read_text())
+    assert load_gates(write(tmp_path, "gates.yaml", good)).version
+    for band in ([95, 5], [-5, 50], [5, 500], [50, 50]):
+        bad = yaml.safe_load((CONFIG / "gates.yaml").read_text())
+        bad["gate1"]["trade_reshuffle"]["band"] = band
+        with pytest.raises(ConfigError, match="band"):
+            load_gates(write(tmp_path, "gates.yaml", bad))
+    bad = yaml.safe_load((CONFIG / "gates.yaml").read_text())
+    bad["gate1"]["permutation"]["quick_permutations"] = 5000
+    with pytest.raises(ConfigError, match="quick_permutations"):
+        load_gates(write(tmp_path, "gates.yaml", bad))
