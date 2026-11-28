@@ -36,19 +36,33 @@ This project has two goals.
 - **No AI inside the product.** Claude helps build the tool, but the tool itself makes no LLM
   calls and gives no "AI insights". Every research judgement is mine.
 
-## What it does (the target)
+## What it does
 
 paper → spec → strategy code → backtest → **Gate 1** → paper trading → **Gate 2** → small live → **Gate 3** → scale up
 
-- **Research:** a paper library, strategy specs that cite the paper, and backtests on
-  [NautilusTrader](https://nautilustrader.io) with a realistic IBKR cost model, commission
-  minimums included.
-- **Gate 1 validation:** replication, in-sample and walk-forward permutation tests, a
-  post-publication test, cost stress at 2×, a deflated Sharpe that counts every variant tried, and
-  trade reshuffles. All of it goes into one self-contained HTML report.
-- **Trading:** the same strategy code runs on IBKR paper and then live through IB Gateway, behind a
-  risk layer that enforces cash-account settlement rules, plus a three-layer kill switch and a
-  phone-first monitor.
+**Working today** (the research half, on your laptop):
+
+- **Paper library and specs.** Each paper is a folder of plain files. Its spec has five fields,
+  each citing the page and exact sentence it rests on. A spec check confirms every quote really
+  is on its page of the PDF before you can mark the spec written or start coding.
+- **Strategies.** A template turns a finished spec into a strategy folder for you to fill in.
+  Strategies subclass one base class, which enforces the cash-account rules: long only, settled
+  cash only (T+2, then T+1 from May 2024), session hours from the exchange calendar, and flat by
+  flatten time.
+- **Backtests** on [NautilusTrader](https://nautilustrader.io) with IBKR's Fixed or Tiered
+  commissions and their per-order minimums, fills against the 1-minute bid and ask, and cost
+  levels of none, 1× and 2×. Every run is logged with its code commit, parameters and data
+  snapshot, and each session can be charted with its buys, sells and the strategy's signals.
+- **Gate 1 validation.** Eight tests: replication of the paper's own version, in-sample and
+  walk-forward permutation tests on shuffled prices, walk-forward, post-publication, cost stress
+  at 2×, a deflated Sharpe that counts every variant tried, and a trade reshuffle that sets the
+  drawdown band. Pass rules live in a versioned `config/gates.yaml`.
+- **The Pipeline**, the research app's home page: every paper and strategy by stage, with the
+  gates between them.
+
+**Still to come:** the self-contained HTML Gate 1 report (M6), promotion with a typed
+confirmation (M7), then paper and live trading through IB Gateway behind a risk layer, a
+three-layer kill switch and a phone-first monitor.
 
 Scope: Interactive Brokers, US stocks and ETFs, long only, intraday. It's built to be forked
 and configured: your timezone, currency, account and limits all live in config.
@@ -57,80 +71,89 @@ and configured: your timezone, currency, account and limits all live in config.
 
 | Milestone | State |
 |---|---|
-| M0 Repo skeleton | ✅ done |
-| Research app: paper library, paper + spec, notes, import | ✅ done |
-| M1 Data layer (calendar, synthetic data, Databento catalog) | ✅ done |
-| M2 Spec + paper library | planned |
-| M3 Cost model + backtest runner | ✅ done |
-| M3.1 Backtest charts (fills and recorded signals per session) | ✅ done |
+| M0 Repo skeleton: CLI, config loader, design tokens | ✅ done |
+| M2-UI Research app: paper library, paper and spec, notes, import from seed lists | ✅ done |
+| M1 Data layer: exchange calendar, synthetic data, Databento catalog | ✅ done |
+| M3 Cost model, backtest runner, runs log | ✅ done |
+| M3.1 Backtest charts: fills and recorded signals per session | ✅ done |
 | M4 Demo strategy (Gao et al. 2018, synthetic data), spec check, strategy template | ✅ done |
-| M5a Gate 1 validation: the eight tests, `p2p validate`, gates.yaml v0.4 | ✅ done |
-| M5b Pipeline screen (home page) and validation page | ✅ done |
-| M6 Gate 1 report | planned |
-| M7 Promotion CLI | planned |
+| M5a Gate 1 validation: the eight tests, `p2p validate`, `gates.yaml` v0.4 | ✅ done |
+| M5b Pipeline (home page) and validation page | ✅ done |
+| M6 Gate 1 report | next |
+| M7 Promotion and the Gate 1 review screen | planned |
 | Paper trading, monitor, live | later |
 
 ## Quickstart
 
-Needs [uv](https://docs.astral.sh/uv/). Nothing here needs API keys yet.
+Needs [uv](https://docs.astral.sh/uv/) and Python 3.12. Steps 1 and 2 need no API key and cost
+nothing: they run on seeded synthetic data.
+
+### 1. Install and configure
 
 ```bash
 git clone https://github.com/Brian-Soh/paper2prod-trading.git
 cd paper2prod-trading
 uv sync
-cp config/settings.example.yaml config/settings.yaml   # then edit for your setup
-cp config/costs.example.yaml config/costs.yaml
-uv run p2p config check
-uv run p2p app          # the research app at http://127.0.0.1:8000 (opens on the Pipeline)
+cp config/settings.example.yaml config/settings.yaml   # your timezone, currency, starting cash
+cp config/costs.example.yaml config/costs.yaml         # your IBKR commission plan
+uv run p2p config check                                # also checks the shipped gates.yaml
 ```
 
-The research app keeps your paper library as plain files in `library/` (gitignored): one folder
-per paper with its metadata, spec, notes and PDF. See [guide/research-library.md](guide/research-library.md)
-and [guide/config-reference.md](guide/config-reference.md).
+Backtests refuse to run until `backtest.starting_cash` is set in `settings.yaml`, and cost
+levels 1× and 2× need the numbers from your IBKR commission page in `costs.yaml`. Both files
+are gitignored. See [guide/config-reference.md](guide/config-reference.md).
 
-Market data, free and with no keys first:
+### 2. Try the demo end to end
 
-```bash
-uv run p2p data synth --seed 42          # synthetic 1-minute SPY bars, 2018 to today
-uv run p2p data info --synthetic
-uv run p2p data estimate                 # real data: shows the Databento cost, downloads nothing
-```
-
-Backtests, with IBKR costs from `config/costs.yaml` and `backtest.starting_cash` from settings:
-
-```bash
-uv run p2p backtest strategies                          # what's in strategies/ and examples/
-uv run p2p backtest run <strategy-id> --data synthetic  # or --data real; --costs none|1x|2x
-uv run p2p backtest runs                                # every run, failed ones too
-```
-
-See [guide/strategies.md](guide/strategies.md) for writing one.
-
-Try the demo, a long-only take on market intraday momentum (Gao et al., 2018) that runs on
-synthetic data and can never be promoted (see [examples/gao2018-demo](examples/gao2018-demo)):
+The demo is a long-only take on market intraday momentum (Gao et al., 2018). It's marked
+`demo: true`, so it can never be promoted. See [examples/gao2018-demo](examples/gao2018-demo).
 
 ```bash
 uv run p2p data synth --effect 0.5                     # synthetic SPY with the effect planted
-uv run p2p backtest run gao2018-demo --data synthetic  # then open it in the app: Runs
+uv run p2p backtest run gao2018-demo --data synthetic  # one backtest, logged
+uv run p2p validate run gao2018-demo --data synthetic --quick   # the eight Gate 1 tests
+uv run p2p app                                         # http://127.0.0.1:8000
 ```
 
-Gate 1 validation: the eight tests, with pass rules from `config/gates.yaml` (see
-[guide/validation.md](guide/validation.md)):
+The app opens on the Pipeline. Open the demo's card for its validation scorecard, and **Runs**
+for each backtest's chart. Rebuild the data with `--effect 0` to watch the same strategy fail:
+with no edge planted, the permutation tests can't tell it from noise.
 
-```bash
-uv run p2p validate run gao2018-demo --data synthetic --quick   # the demo: never counts
-uv run p2p validate show <validation-id>
-```
+### 3. From your own paper to a validated strategy
 
-From your own paper to a strategy file: fill in the spec in the app, check it, then create the
-strategy folder from the template (or use the button on the paper's page):
+1. **Add the paper** in the app (Library → Add paper, or Import from list), with its PDF.
+2. **Write the spec** on the paper's page: five fields, each citing the page and exact sentence,
+   plus the paper's Sharpe as the replication target.
+3. **Check it, then create the strategy folder:**
 
-```bash
-uv run p2p spec check <paper-id>                       # every field cited, every quote in the PDF
-uv run p2p strategy new <paper-id> --symbol SPY        # strategies/<paper-id>/, never overwrites
-```
+   ```bash
+   uv run p2p spec check <paper-id>                    # every field cited, every quote in the PDF
+   uv run p2p strategy new <paper-id> --symbol SPY     # strategies/<paper-id>/, never overwrites
+   ```
 
-See [guide/setup.md](guide/setup.md). Run the tests with `uv run pytest`.
+4. **Write the signal** in `strategies/<paper-id>/strategy.py` ([guide/strategies.md](guide/strategies.md)).
+5. **Backtest and validate** on real data. Downloads need a Databento API key; see
+   [guide/setup.md](guide/setup.md).
+
+   ```bash
+   uv run p2p data estimate                            # the Databento cost; downloads nothing
+   uv run p2p data fetch                               # asks before spending anything
+   uv run p2p backtest run <strategy-id> --data real
+   uv run p2p validate run <strategy-id>               # 1,000 shuffles; see guide/validation.md
+   ```
+
+Your library, strategies, data and runs stay in gitignored folders (`library/`, `strategies/`,
+`data/`), so a fork never publishes them.
+
+### Guides
+
+- [guide/setup.md](guide/setup.md): market data, synthetic and from Databento
+- [guide/config-reference.md](guide/config-reference.md): `settings.yaml`, `costs.yaml`, `gates.yaml`
+- [guide/research-library.md](guide/research-library.md): papers, specs, citations and the spec check
+- [guide/strategies.md](guide/strategies.md): writing a strategy, the guards, signals on the chart
+- [guide/validation.md](guide/validation.md): the eight Gate 1 tests and how prices are shuffled
+
+Run the tests with `uv run pytest`.
 
 ## License
 
