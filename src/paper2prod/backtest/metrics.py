@@ -24,23 +24,48 @@ def _money(value: Decimal) -> str:
 
 
 def round_trips(fills: list[dict]) -> list[dict]:
+    """Each trip from flat back to flat, long or short.
+
+    A fill that takes the position through zero (long to short in one order, in replication
+    mode) ends one trip and starts the next: its value and cost are split by shares.
+    """
     trips, position = [], 0
     bought = sold = costs = ZERO
     opened = None
-    for f in fills:
-        if position == 0:
-            bought = sold = costs = ZERO
-            opened = f["session"]
-        signed = f["shares"] if f["side"] == "buy" else -f["shares"]
-        position += signed
-        if f["side"] == "buy":
-            bought += f["value"]
+
+    def add(side: str, value: Decimal, cost: Decimal) -> None:
+        nonlocal bought, sold, costs
+        if side == "buy":
+            bought += value
         else:
-            sold += f["value"]
-        costs += f["total_cost"]
-        if position == 0:
-            pnl = sold - bought - costs
-            trips.append({"opened": opened, "closed": f["session"], "bought": bought, "pnl": pnl})
+            sold += value
+        costs += cost
+
+    for f in fills:
+        shares, side = f["shares"], f["side"]
+        signed = shares if side == "buy" else -shares
+        value, cost = f["value"], f["total_cost"]
+        closing = min(shares, abs(position)) if position * signed < 0 else 0
+        if closing:
+            part_value, part_cost = value * closing / shares, cost * closing / shares
+            add(side, part_value, part_cost)
+            position += closing if side == "buy" else -closing
+            value, cost, shares = value - part_value, cost - part_cost, shares - closing
+            if position == 0:
+                trips.append(
+                    {
+                        "opened": opened,
+                        "closed": f["session"],
+                        "bought": bought,
+                        "pnl": sold - bought - costs,
+                    }
+                )
+        if shares:  # opens a trip, or adds to the open one
+            if position == 0:
+                bought = sold = costs = ZERO
+                opened = f["session"]
+            add(side, value, cost)
+            position += shares if side == "buy" else -shares
     return trips
 
 
