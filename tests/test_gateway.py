@@ -187,8 +187,15 @@ def test_session_refuses_the_live_port():
 
 class FakeIb:
     def __init__(
-        self, accounts=("DU1234567",), last=500.0, fail=(), status_after_cancel="Cancelled"
+        self,
+        accounts=("DU1234567",),
+        last=500.0,
+        fail=(),
+        status_after_cancel="Cancelled",
+        status_on_place="Submitted",
     ):
+        self._on_place = status_on_place
+        self.order_accounts: list[str | None] = []
         self._accounts = list(accounts)
         self._last = last
         self._fail = set(fail)
@@ -252,9 +259,10 @@ class FakeIb:
     def market_data(self, symbol):
         return (self._kind, self._last)
 
-    def place_limit_buy(self, symbol, shares, price):
+    def place_limit_buy(self, symbol, shares, price, account=None):
         self.placed.append((symbol, shares, price))
-        self.status[7] = "Submitted"
+        self.order_accounts.append(account)
+        self.status[7] = self._on_place
         return 7
 
     def wait_status(self, order_id, statuses, timeout):
@@ -417,3 +425,30 @@ def test_ib_session_refuses_any_environment_but_paper(monkeypatch):
     monkeypatch.setenv("P2P_ENV", "paper")
     with pytest.raises(gw.GatewayError, match="nothing answers"):
         gw.ib_session("127.0.0.1", 4002, 9)
+
+
+def test_order_test_names_the_account_on_the_order():
+    ib = FakeIb(accounts=("DU1234567", "DU7654321"))
+    gw.run_order_test(ib, expected_account="DU7654321")
+    assert ib.order_accounts == ["DU7654321"]  # not whichever account IBKR defaults to
+    one = FakeIb()
+    gw.run_order_test(one)
+    assert one.order_accounts == ["DU1234567"]
+
+
+def test_a_rejected_order_test_cancels_nothing_else():
+    # IBKR marks a rejected order Inactive. Nothing is working, so there is nothing to cancel,
+    # and a global cancel would hit every other open order on the account.
+    ib = FakeIb(status_on_place="Inactive")
+    rep = gw.run_order_test(ib)
+    assert not rep.ok and rep.acknowledged == "Inactive"
+    assert ib.cancelled == [] and ib.global_cancels == 0
+    assert any("rejected" in s for s in rep.steps)
+
+
+def test_a_filled_order_test_says_a_share_is_held_and_cancels_nothing_else():
+    ib = FakeIb(status_on_place="Filled")
+    rep = gw.run_order_test(ib)
+    assert not rep.ok and rep.acknowledged == "Filled"
+    assert ib.cancelled == [] and ib.global_cancels == 0
+    assert any("holds 1 SPY share" in s for s in rep.steps)

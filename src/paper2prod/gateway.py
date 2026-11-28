@@ -213,7 +213,9 @@ class Session(Protocol):
     def contract(self, symbol: str) -> dict[str, Any]: ...
     def bars(self, symbol: str, end: datetime | None = None) -> list[dict[str, Any]]: ...
     def market_data(self, symbol: str) -> tuple[str, float | None]: ...
-    def place_limit_buy(self, symbol: str, shares: int, price: float) -> int: ...
+    def place_limit_buy(
+        self, symbol: str, shares: int, price: float, account: str | None = None
+    ) -> int: ...
     def wait_status(self, order_id: int, statuses: set[str], timeout: float) -> str | None: ...
     def order_messages(self, order_id: int) -> list[str]: ...
     def cancel(self, order_id: int) -> None: ...
@@ -486,7 +488,9 @@ def ib_session(host: str, port: int, client_id: int, timeout: float = 15.0) -> S
                 kind = "none: not subscribed"
             return kind, price
 
-        def place_limit_buy(self, symbol: str, shares: int, price: float) -> int:
+        def place_limit_buy(
+            self, symbol: str, shares: int, price: float, account: str | None = None
+        ) -> int:
             self.ib.reqIds(1)
             time.sleep(0.3)
             oid = self.ib.next_id
@@ -494,6 +498,8 @@ def ib_session(host: str, port: int, client_id: int, timeout: float = 15.0) -> S
             order.action, order.orderType, order.totalQuantity = "BUY", "LMT", shares
             order.lmtPrice, order.tif, order.transmit = round(price, 2), "DAY", True
             order.orderRef = "paper2prod-order-test"
+            if account:
+                order.account = account  # never whichever account IBKR would default to
             self.ib.placeOrder(oid, _stock(symbol), order)
             self.ib.next_id = oid + 1
             return oid
@@ -620,6 +626,12 @@ class OrderTestReport:
     ok: bool = False
 
 
+# IBKR order statuses: still working, cancelled, or over for any reason (Inactive = rejected).
+WORKING = {"Submitted", "PreSubmitted"}
+CANCELLED = {"Cancelled", "ApiCancelled"}
+FINISHED = CANCELLED | {"Filled", "Inactive"}
+
+
 def run_order_test(
     session: Session,
     *,
@@ -651,23 +663,35 @@ def run_order_test(
             "when delayed data is available (usually during or near market hours)"
         )
     rep.price = round(last / 2, 2)
-    rep.order_id = session.place_limit_buy(symbol, 1, rep.price)
+    account = expected_account or (accounts[0] if len(accounts) == 1 else None)
+    rep.order_id = session.place_limit_buy(symbol, 1, rep.price, account)
     rep.steps.append(
         f"placed order {rep.order_id}: BUY 1 {symbol} LMT {rep.price:.2f} (last {last:.2f})"
     )
+    # An order that is no longer working has nothing to cancel. Cancelling it would "fail", and
+    # the global-cancel backstop would then hit every other open order on the account.
+    over = False
     try:
-        rep.acknowledged = session.wait_status(rep.order_id, {"Submitted", "PreSubmitted"}, timeout)
+        rep.acknowledged = session.wait_status(rep.order_id, WORKING | FINISHED, timeout)
         rep.steps.append(f"IBKR status: {rep.acknowledged or 'no answer'}")
         rep.steps.extend(session.order_messages(rep.order_id))
-        if rep.acknowledged in ("Filled",):
-            rep.steps.append("it filled, which a half-price limit shouldn't: check the account")
+        if rep.acknowledged == "Filled":
+            over = True
+            rep.steps.append(
+                "it filled, which a half-price limit shouldn't: the account now holds 1 "
+                f"{symbol} share. Nothing was cancelled; sell it yourself in TWS or IBKR Mobile"
+            )
+        elif rep.acknowledged in FINISHED:
+            over = True
+            rep.steps.append("IBKR rejected the order: nothing is working, nothing to cancel")
     finally:
-        session.cancel(rep.order_id)
-        rep.cancelled = session.wait_status(rep.order_id, {"Cancelled", "ApiCancelled"}, timeout)
-        rep.steps.append(f"cancel: {rep.cancelled or 'no answer'}")
-        if rep.cancelled not in ("Cancelled", "ApiCancelled"):
-            session.global_cancel()
-            rep.steps.append("sent a global cancel as a backstop")
+        if not over:
+            session.cancel(rep.order_id)
+            rep.cancelled = session.wait_status(rep.order_id, CANCELLED, timeout)
+            rep.steps.append(f"cancel: {rep.cancelled or 'no answer'}")
+            if rep.cancelled not in CANCELLED:
+                session.global_cancel()
+                rep.steps.append("sent a global cancel as a backstop")
     rep.ok = rep.acknowledged in ("Submitted", "PreSubmitted") and rep.cancelled in (
         "Cancelled",
         "ApiCancelled",
