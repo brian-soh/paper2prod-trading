@@ -22,6 +22,10 @@ Checks, all from ``config/risk.yaml`` (every value is yours; none has a default)
   is blocked.
 - **Stale quote**: a market order is blocked when the latest quote is older than
   ``max_quote_age_seconds``.
+A buy counts toward the budget, the position share and the open positions from the moment it is
+allowed, not only once it fills: otherwise a second buy sent while the first is still working
+would be checked against room that is already spoken for.
+
 - **Manual halt / pause**: the monitor's halt-entries and pause-strategy flags (M12).
 
 Every block, shrink and halt is recorded as a ``RiskEvent``.
@@ -84,6 +88,16 @@ class _Holding:
 
 
 @dataclass
+class _Pending:
+    """A buy that was allowed and hasn't (fully) filled, been cancelled or been rejected."""
+
+    strategy: str
+    symbol: str
+    shares: int
+    cost: Decimal  # what is still set aside for the unfilled part, fees included
+
+
+@dataclass
 class _Day:
     session: date | None = None
     realized: Decimal = ZERO
@@ -109,6 +123,7 @@ class RiskLayer:
         self._marks: dict[str, Decimal] = {}
         self._quote_at: dict[str, datetime] = {}
         self._orders: deque[datetime] = deque()
+        self._pending: dict[str, _Pending] = {}
         self._day = _Day()
 
     # --- facts the strategies report ---------------------------------------------------------
@@ -125,8 +140,32 @@ class RiskLayer:
         if quote and at is not None:
             self._quote_at[symbol] = at
 
-    def on_order(self, at: datetime) -> None:
+    def on_order(
+        self,
+        at: datetime,
+        *,
+        key: str | None = None,
+        strategy: str = "",
+        symbol: str = "",
+        shares: int = 0,
+        cost: Decimal = ZERO,
+    ) -> None:
+        """An order went out. A buy also says what it is (``key`` is its order ID), so it counts
+        toward the budget, the position share and the open positions while it is working."""
         self._orders.append(at)
+        if key is not None and shares > 0:
+            self._pending[key] = _Pending(strategy, symbol, shares, cost)
+
+    def release(self, key: str, *, cost: Decimal | None = None) -> None:
+        """A working buy filled in part (``cost`` is what stays set aside) or is over."""
+        if cost is None or cost <= 0:
+            self._pending.pop(key, None)
+        elif key in self._pending:
+            self._pending[key].cost = cost
+
+    def release_all(self, strategy: str) -> None:
+        """Every working buy of one strategy is being cancelled (the flatten)."""
+        self._pending = {k: p for k, p in self._pending.items() if p.strategy != strategy}
 
     def on_fill(
         self,
@@ -167,10 +206,15 @@ class RiskLayer:
         return self._day.realized + unrealized
 
     def open_symbols(self) -> set[str]:
-        return {sym for (_s, sym), h in self._holdings.items() if h.shares}
+        """Symbols held, or about to be: a working buy counts."""
+        held = {sym for (_s, sym), h in self._holdings.items() if h.shares}
+        return held | {p.symbol for p in self._pending.values()}
 
     def strategy_value(self, strategy: str) -> Decimal:
-        return sum((h.cost for (s, _), h in self._holdings.items() if s == strategy), ZERO)
+        """What the strategy's open shares cost, plus what its working buys have set aside."""
+        held = sum((h.cost for (s, _), h in self._holdings.items() if s == strategy), ZERO)
+        working = sum((p.cost for p in self._pending.values() if p.strategy == strategy), ZERO)
+        return held + working
 
     def symbol_value(self, symbol: str) -> Decimal:
         price = self._marks.get(symbol)
@@ -178,7 +222,7 @@ class RiskLayer:
         for (_s, sym), h in self._holdings.items():
             if sym == symbol and h.shares:
                 total += (price * h.shares) if price is not None else h.cost
-        return total
+        return total + sum((p.cost for p in self._pending.values() if p.symbol == symbol), ZERO)
 
     @property
     def halted(self) -> str | None:

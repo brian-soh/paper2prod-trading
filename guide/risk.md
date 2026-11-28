@@ -25,6 +25,9 @@ independent backstop, with an order-rate cap and a per-order size cap from the s
 | Stale quote | `max_quote_age_seconds` | blocks a market order when the latest quote is older |
 | Halt / pause | the monitor (M12) | blocks entries, account-wide or for one strategy |
 
+A buy counts toward the budget, the position share and the open positions from the moment it
+is allowed, so a second buy sent while the first is still working can't use the same room.
+
 Every value is yours: `config/risk.example.yaml` ships blank, and nothing here picks a number.
 `uv run p2p risk show` prints your limits and anything still unset; paper trading won't start
 until they're all set.

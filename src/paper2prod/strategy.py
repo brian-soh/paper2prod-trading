@@ -178,6 +178,8 @@ class Paper2ProdStrategy(Strategy):
         self.cancel_all_orders(self.instrument_id)
         self._reserved.clear()
         self._selling.clear()  # every working order is being cancelled
+        if self.p2p.risk is not None:
+            self.p2p.risk.release_all(self.p2p.strategy_id)
         qty = self.position
         if qty > 0:
             self.p2p.forced_flattens += 1
@@ -381,7 +383,7 @@ class Paper2ProdStrategy(Strategy):
         cost = self._buy_cost(shares, price, limit)
         if cost > self.available_cash:
             return self._block("settled cash")
-        order = self._submit(OrderSide.BUY, shares, limit, tag="strategy")
+        order = self._submit(OrderSide.BUY, shares, limit, tag="strategy", cost=cost)
         self._reserved[order.client_order_id.value] = cost
         return True
 
@@ -410,13 +412,23 @@ class Paper2ProdStrategy(Strategy):
         self.cancel_all_orders(self.instrument_id)
         self._reserved.clear()
         self._selling.clear()  # every working order is being cancelled
+        if self.p2p.risk is not None:
+            self.p2p.risk.release_all(self.p2p.strategy_id)
         qty = self.position
         if qty > 0:
             self.sell(qty)
         elif qty < 0:  # only in replication mode
             self.buy(-qty)
 
-    def _submit(self, side: OrderSide, shares: int, limit: Decimal | None, *, tag: str):
+    def _submit(
+        self,
+        side: OrderSide,
+        shares: int,
+        limit: Decimal | None,
+        *,
+        tag: str,
+        cost: Decimal | None = None,
+    ):
         qty = Quantity.from_int(shares)
         if limit is None:
             order = self.order_factory.market(self.instrument_id, side, qty)
@@ -429,7 +441,17 @@ class Paper2ProdStrategy(Strategy):
         if side == OrderSide.SELL:
             self._selling[order.client_order_id.value] = shares
         if self.p2p.risk is not None:
-            self.p2p.risk.on_order(self.clock.utc_now())
+            if cost is not None:  # an entry: it counts toward the caps while it is working
+                self.p2p.risk.on_order(
+                    self.clock.utc_now(),
+                    key=order.client_order_id.value,
+                    strategy=self.p2p.strategy_id,
+                    symbol=self.config.symbol,
+                    shares=shares,
+                    cost=cost,
+                )
+            else:
+                self.p2p.risk.on_order(self.clock.utc_now())
         self.submit_order(order)
         return order
 
@@ -442,6 +464,8 @@ class Paper2ProdStrategy(Strategy):
             elif isinstance(event, OrderCanceled | OrderRejected | OrderDenied | OrderExpired):
                 self._reserved.pop(event.client_order_id.value, None)
                 self._selling.pop(event.client_order_id.value, None)
+                if self.p2p.risk is not None:
+                    self.p2p.risk.release(event.client_order_id.value)
         super().handle_event(event)
 
     def _record_fill(self, event: OrderFilled) -> None:
@@ -464,6 +488,8 @@ class Paper2ProdStrategy(Strategy):
                 self._reserved.pop(key, None)
             elif key in self._reserved:
                 self._reserved[key] = max(ZERO, self._reserved[key] - value - commission)
+            if self.p2p.risk is not None:  # the filled part moves from working to held
+                self.p2p.risk.release(key, cost=self._reserved.get(key))
         else:
             ledger.on_sell(session, value - commission)
             left = self._selling.get(key, 0) - shares

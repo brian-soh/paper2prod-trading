@@ -327,3 +327,64 @@ def test_cli_risk_show(tmp_path, monkeypatch):
     (cfg / "risk.yaml").write_text("account: {sizing_capital: null}\n")
     out = CliRunner().invoke(cli_app, ["risk", "show"])
     assert out.exit_code == 1 and "Unset: account.sizing_capital" in out.output
+
+
+# --- working orders count toward the caps ------------------------------------------------------
+
+
+def test_a_working_buy_counts_toward_the_budget_and_the_position_share():
+    r = layer()
+    assert entry(r, 4).shares == 4  # $400 of a $500 budget and a $400 symbol cap
+    r.on_order(T0, key="o1", strategy="s1", symbol="SPY", shares=4, cost=D(400))
+    second = entry(r, 4)  # the first hasn't filled yet
+    assert second.action == "block" and second.rule == "position share"
+    r.release("o1")  # cancelled or rejected: the room comes back
+    assert entry(r, 4).shares == 4
+
+
+def test_a_working_buy_counts_as_an_open_position():
+    r = layer(limits__max_open_positions=1)
+    r.on_order(T0, key="o1", strategy="s1", symbol="SPY", shares=1, cost=D(100))
+    assert entry(r, 1, strategy="s2", symbol="QQQ").rule == "open positions"
+    assert entry(r, 1, strategy="s2", symbol="SPY").allowed  # adding to the same symbol
+
+
+def test_a_fill_moves_a_working_buy_into_the_position_without_double_counting():
+    r = layer()
+    r.on_order(T0, key="o1", strategy="s1", symbol="SPY", shares=4, cost=D(400))
+    r.release("o1", cost=D(200))  # half filled: 200 still working
+    r.on_fill("s1", "SPY", "buy", 2, D(100), D(0), T0)
+    assert r.strategy_value("s1") == D(400)
+    r.release("o1")
+    r.on_fill("s1", "SPY", "buy", 2, D(100), D(0), T0)
+    assert r.strategy_value("s1") == D(400)
+
+
+def test_with_risk_two_buys_on_one_bar_stay_within_the_budget(project):  # noqa: F811
+    import shutil
+    from pathlib import Path
+
+    import pandas as pd
+    import yaml
+
+    extra = Path(__file__).resolve().parent / "strategies_extra" / "double-buyer"
+    shutil.copytree(extra, project / "strategies" / "double-buyer")
+    data = json.loads(json.dumps(VALUES))
+    data["limits"].update(max_position_share="0.5", max_orders_per_minute=10)
+    data["strategies"] = {"double-buyer": {"cash_share": "0.5"}}
+    (project / "risk.yaml").write_text(yaml.safe_dump(data))
+    result = run_backtest(
+        RunRequest("double-buyer", data="synthetic", costs="none", with_risk=True),
+        settings(project),
+        base_dir=project,
+        costs_path=project / "costs.yaml",
+        risk_path=project / "risk.yaml",
+    )
+    assert result.run.status == "ok", result.run.error
+    fills = pd.read_parquet(result.folder / "fills.parquet")
+    bought = (
+        fills[fills["side"] == "buy"]
+        .groupby("session")["value"]
+        .apply(lambda v: sum(map(float, v)))
+    )
+    assert len(bought) > 0 and (bought <= 500).all()  # 0.5 x 1000: budget and position cap

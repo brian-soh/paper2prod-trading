@@ -1,0 +1,6 @@
+id: double-buyer
+entry: strategy:DoubleBuyer
+config: strategy:DoubleBuyerConfig
+symbol: SPY
+description: Test strategy that sends two buys on one bar, before the first can fill.
+params: {shares: 3}
