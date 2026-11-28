@@ -206,12 +206,18 @@ def parse_params(pairs: list[str]) -> dict[str, Any]:
 
 
 def code_hash(folder: Path) -> str:
-    """Hash of the strategy folder's Python and YAML files, so a run pins the exact code."""
+    """Hash of every file in the strategy folder, so a run pins exactly what it ran.
+
+    Every file counts, not only Python and YAML: a strategy can read thresholds or weights from
+    a data file beside its code, and changing that changes what it does. Only bytecode caches
+    and Finder's ``.DS_Store`` are left out.
+    """
     digest = hashlib.sha256()
     for path in sorted(folder.rglob("*")):
         if (
             path.is_file()
-            and path.suffix in {".py", ".yaml", ".yml"}
+            and path.suffix != ".pyc"
+            and path.name != ".DS_Store"
             and "__pycache__" not in path.parts
         ):
             digest.update(path.relative_to(folder).as_posix().encode() + b"\0")

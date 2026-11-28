@@ -263,3 +263,23 @@ def test_a_market_order_at_the_open_never_fills_at_yesterdays_quote(project):
     sessions = len(TradingCalendar().sessions(START, END))
     assert result.run.metrics["fills"] == 0
     assert result.run.metrics["blocked_orders"] == {"no price yet": sessions}
+
+
+def test_code_hash_covers_every_file_a_strategy_could_read(tmp_path):
+    from paper2prod.backtest.strategies import code_hash
+
+    folder = tmp_path / "s"
+    shutil.copytree(HERE / "strategies" / "hold-session", folder)
+    base = code_hash(folder)
+    # Bytecode caches and Finder's .DS_Store are not code: they never change the hash.
+    (folder / "__pycache__").mkdir(exist_ok=True)
+    (folder / "__pycache__" / "strategy.cpython-312.pyc").write_bytes(b"x")
+    (folder / "stale.pyc").write_bytes(b"x")
+    (folder / ".DS_Store").write_bytes(b"x")
+    assert code_hash(folder) == base
+    # A data file the strategy could load its thresholds from does.
+    (folder / "weights.csv").write_text("a,1\n")
+    with_weights = code_hash(folder)
+    assert with_weights != base
+    (folder / "weights.csv").write_text("a,2\n")
+    assert code_hash(folder) not in (base, with_weights)
