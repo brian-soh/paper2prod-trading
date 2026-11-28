@@ -42,7 +42,7 @@ full 1,000-shuffle validation of 8 years takes the better part of an hour per va
 | Walk-forward permutation | The walk-forward's out-of-sample Sharpe against the same on each shuffle | p < 0.05 |
 | Post-publication | The sessions after the paper's publication date (`published` in paper.yaml; a year means after that year), for the variant that was best *before* that date, so the choice never sees the sessions it is tested on | Positive after costs; Partial when there is no data before publication to choose on |
 | Cost stress | The chosen variant at 2x commission and spread, with one tick of slippage | Positive after costs |
-| Deflated Sharpe | Bailey and López de Prado (2014): the chance the Sharpe beats the best of N noise variants, allowing for skew and fat tails. N is every distinct param set ever run for the strategy | Above 0.95 |
+| Deflated Sharpe | Bailey and López de Prado (2014): the chance the Sharpe beats the best of N noise variants, allowing for skew and fat tails. N is every version of the strategy's code and params ever run on the same kind of data (so editing `strategy.py` and re-running is a new trial); it is a floor, since it only knows the runs in your log | Above 0.95; Partial when several variants were tried but fewer than two have a Sharpe to deflate by |
 | Trade reshuffle | The sessions it traded, reordered 1,000 times: the spread of the max drawdown | Info only: its 95th percentile becomes the auto-pause line |
 
 A p-value is `(1 + shuffles at least as good) / (N + 1)`, so 1,000 shuffles can show 0.001 at

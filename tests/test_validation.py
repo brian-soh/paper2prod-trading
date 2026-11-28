@@ -428,3 +428,53 @@ def test_replication_on_part_of_the_papers_sample_is_partial():
         vrun.replication_card(rep | {"covered": rep["sample"], "sharpe": 0.5}, 0.25)["state"]
         == "fail"
     )
+
+
+def _trial_run(sharpe, *, code="c1", params=None, kind="real", cost="1x", sessions=500, **over):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        **(
+            {
+                "status": "ok",
+                "replication_mode": False,
+                "data_kind": kind,
+                "cost_level": cost,
+                "code_hash": code,
+                "params": params or {"k": 1},
+                "metrics": {"sharpe": sharpe, "sessions": sessions},
+            }
+            | over
+        )
+    )
+
+
+def test_trials_count_code_changes_and_ignore_other_data():
+    runs = [
+        _trial_run(1.0),
+        _trial_run(1.2, code="c2"),  # same params, edited strategy.py: a new trial
+        _trial_run(0.4, params={"k": 2}),
+        _trial_run(9.9, kind="synthetic", params={"k": 3}),  # another data kind: not a trial here
+        _trial_run(5.0, cost="none"),  # the same trial at another cost level
+        _trial_run(3.0, sessions=40),  # the same trial over a short sub-period
+        _trial_run(2.0, replication_mode=True, params={"k": 4}),
+        _trial_run(2.0, status="failed", params={"k": 5}),
+    ]
+    t = vrun.trials(runs, data_kind="real", n_variants=1)
+    assert t["n_trials"] == 3
+    per_period = sorted(round(s * math.sqrt(252), 6) for s in t["sharpes"])
+    assert per_period == [0.4, 1.0, 1.2]  # each trial's longest 1x run speaks for it
+    assert t["var_sharpe"] == pytest.approx(np.var([0.4, 1.0, 1.2], ddof=1) / 252)
+    assert t["enough"]
+
+
+def test_trials_without_a_sharpe_still_count_and_block_a_zero_deflation():
+    # Five variants tried, one traded: N is 5, but there is no spread of Sharpes to deflate by.
+    runs = [_trial_run(1.0)] + [_trial_run(None, params={"k": k}) for k in range(2, 6)]
+    t = vrun.trials(runs, data_kind="real", n_variants=5)
+    assert t["n_trials"] == 5 and t["var_sharpe"] == 0.0 and not t["enough"]
+    assert vrun.trials([_trial_run(1.0)], data_kind="real", n_variants=1)["enough"]  # one trial
+    card = vrun.deflated_sharpe_card({"dsr": 0.99, "n_trials": 5, "enough": False}, 0.95)
+    assert card["state"] == "partial" and "can't be deflated" in card["result"]
+    ok = vrun.deflated_sharpe_card({"dsr": 0.99, "n_trials": 5, "enough": True}, 0.95)
+    assert ok["state"] == "pass"

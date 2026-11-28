@@ -216,6 +216,39 @@ def post_publication(
     }
 
 
+def trials(runs: list, *, data_kind: str, n_variants: int) -> dict[str, Any]:
+    """The deflated Sharpe's trials, from the runs log.
+
+    A trial is one version of the strategy's code with one set of params, run on the same kind
+    of data as this validation: editing ``strategy.py`` and running again is a new trial, and
+    runs on synthetic data never count toward a validation on real data (or the reverse).
+    Each trial's Sharpe comes from its longest 1x run (another cost level only if it has none).
+    A trial that never produced a Sharpe (it never traded) still counts toward N.
+
+    ``enough`` is False when more than one trial was tried but fewer than two have a Sharpe:
+    there is then no spread of Sharpes to deflate by, and a deflated Sharpe would be the plain
+    one under another name.
+
+    N is a floor: it only knows the runs in this log.
+    """
+    best: dict[tuple[str | None, str], tuple[tuple[int, int], float | None]] = {}
+    for r in runs:
+        if r.status != "ok" or r.replication_mode or r.data_kind != data_kind or not r.metrics:
+            continue
+        key = (r.code_hash, json.dumps(r.params, sort_keys=True, default=str))
+        rank = (1 if r.cost_level == "1x" else 0, int(r.metrics.get("sessions") or 0))
+        if key not in best or rank > best[key][0]:
+            best[key] = (rank, r.metrics.get("sharpe"))
+    sharpes = [s / math.sqrt(stats.TRADING_DAYS) for _rank_, s in best.values() if s is not None]
+    n = max(len(best), n_variants)
+    return {
+        "n_trials": n,
+        "sharpes": sharpes,
+        "var_sharpe": float(np.var(sharpes, ddof=1)) if len(sharpes) >= 2 else 0.0,
+        "enough": n <= 1 or len(sharpes) >= 2,
+    }
+
+
 def daily_returns(daily: list[dict] | pd.DataFrame, starting_cash) -> np.ndarray:
     eq = [float(starting_cash)] + [
         float(e)
@@ -518,22 +551,12 @@ def _real_phase(
     if replication.get("run_id"):
         run_ids.append(replication["run_id"])
 
-    # Deflated Sharpe: every distinct param set ever run for this strategy is a trial.
-    trials: dict[str, float] = {}
-    for r in runs.list(strategy=d.id):
-        if (
-            r.status != "ok"
-            or r.replication_mode
-            or not r.metrics
-            or r.metrics.get("sharpe") is None
-        ):
-            continue
-        key = json.dumps(r.params, sort_keys=True)
-        if key not in trials or r.cost_level == "1x":
-            trials[key] = r.metrics["sharpe"] / math.sqrt(stats.TRADING_DAYS)
-    srs = list(trials.values())
-    var_sr = float(np.var(srs, ddof=1)) if len(srs) >= 2 else 0.0
-    dsr = stats.deflated_sharpe(chosen_r, n_trials=max(len(srs), len(variants)), var_sharpe=var_sr)
+    # Deflated Sharpe: every version of the code and params ever run on this kind of data.
+    tried = trials(runs.list(strategy=d.id), data_kind=req.data, n_variants=len(variants))
+    dsr = stats.deflated_sharpe(
+        chosen_r, n_trials=tried["n_trials"], var_sharpe=tried["var_sharpe"]
+    )
+    dsr["enough"] = tried["enough"]
 
     # Trade reshuffle: the sessions it traded (strategies are flat every night).
     fills = pd.read_parquet(paths.runs_dir / chosen_run.id / "fills.parquet")
@@ -722,6 +745,16 @@ def _fmt(x: float | None, kind: str = "num") -> str:
     return f"{x:.2f}"
 
 
+def deflated_sharpe_card(dsr: dict[str, Any], floor: float) -> dict[str, Any]:
+    ok = dsr["dsr"] is not None and dsr["dsr"] > floor
+    text = f"{_fmt(dsr['dsr'], 'p')} after {dsr['n_trials']} variant(s) tried"
+    state = "pass" if ok else "fail"
+    if not dsr.get("enough", True):
+        text += "; fewer than two of them have a Sharpe, so it can't be deflated"
+        state = "partial" if ok else "fail"
+    return _card(state, text, f"Deflated Sharpe above {floor}", **dsr)
+
+
 def replication_card(rep: dict[str, Any], band: float) -> dict[str, Any]:
     """The Replication test's card. It can only pass on the paper's whole sample period."""
     rule = f"Sharpe within {band:.0%} of the paper's, or the gap explained"
@@ -856,13 +889,8 @@ def _score(rules, real, perms, n_perm, version) -> dict[str, Any]:
     )
 
     # Deflated Sharpe
-    dsr = real["deflated_sharpe"]
-    floor = rules.deflated_sharpe.min
-    cards["deflated_sharpe"] = _card(
-        "pass" if dsr["dsr"] is not None and dsr["dsr"] > floor else "fail",
-        f"{_fmt(dsr['dsr'], 'p')} after {dsr['n_trials']} variant(s) tried",
-        f"Deflated Sharpe above {floor}",
-        **dsr,
+    cards["deflated_sharpe"] = deflated_sharpe_card(
+        real["deflated_sharpe"], rules.deflated_sharpe.min
     )
 
     # Trade reshuffle (Info)
