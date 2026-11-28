@@ -260,6 +260,12 @@ class PaperStore:
             p.name for p in self.root.iterdir() if p.is_dir() and (p / PAPER_FILE).is_file()
         )
 
+    def _folder_names(self) -> list[str]:
+        """Every folder in the library, papers or not: a new paper's ID must avoid them all."""
+        if not self.root.is_dir():
+            return []
+        return sorted(p.name for p in self.root.iterdir() if p.is_dir())
+
     # --- papers --------------------------------------------------------------------------
 
     def get(self, paper_id: str) -> Paper:
@@ -301,7 +307,10 @@ class PaperStore:
     ) -> Paper:
         now = _now()
         paper_id = make_id(
-            authors=meta.authors, published=meta.published, title=meta.title, taken=self.ids()
+            authors=meta.authors,
+            published=meta.published,
+            title=meta.title,
+            taken=self._folder_names(),
         )
         paper = Paper(
             **meta.model_dump(),

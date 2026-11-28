@@ -265,3 +265,9 @@ def test_a_copied_folder_never_writes_to_the_original(store):
     shutil.copy(store.file(paper.id, "spec.yaml"), store.root / "gao2018-copy" / "spec.yaml")
     with pytest.raises(LibraryError, match="says its paper_id is 'gao2018'"):
         store.get_spec("gao2018-copy")
+
+
+def test_a_stray_folder_with_the_next_id_doesnt_break_adding_a_paper(store):
+    (store.root / "gao2018").mkdir(parents=True)  # no paper.yaml: left behind, or made by hand
+    paper = store.create(gao())
+    assert paper.id == "gao2018b" and store.get("gao2018b").title == paper.title
