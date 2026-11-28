@@ -53,8 +53,15 @@ best and 100 can show 0.01.
 Within each session the 1-minute bars are reordered, each carrying its shape (high, low and
 close relative to its open), its volume and its quote (spread and sizes). The overnight gaps
 are reordered across sessions. Timestamps stay put, so session times and flatten times are
-unchanged. Each session's moves are preserved; any link between time of day (or yesterday) and
-returns is broken. A real edge should beat almost every shuffle.
+unchanged. Each session's moves are preserved; any link between time of day and returns is
+broken, and so is any link to the overnight gap. A real intraday edge should beat almost every
+shuffle.
+
+What the shuffle can't test: each session keeps its own open-to-close move, on its own date.
+A strategy that decides from earlier sessions and then holds for most of the day sees nearly
+the same history in every shuffle, so its p-value comes out near 1 whether or not the edge is
+real. Read the permutation tests as tests of *intraday timing*, and lean on the walk-forward
+and post-publication tests for a signal that works across days.
 
 ### Replication mode
 
