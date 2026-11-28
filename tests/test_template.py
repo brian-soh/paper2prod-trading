@@ -196,3 +196,21 @@ def test_spec_form_saves_the_replication_target(client):
         headers={"origin": "http://testserver"},
     )
     assert bad.status_code == 422 and "must be a number" in bad.text
+
+
+def test_an_id_already_used_by_another_strategy_root_is_refused(store, tmp_path):
+    # A strategy named like the shipped demo would be found first and shadow it, as demo: false.
+    pid = add_paper(store)
+    store.save_spec(full_spec(pid))
+    examples = tmp_path / "examples"
+    (examples / "gao2018-demo").mkdir(parents=True)
+    (examples / "gao2018-demo" / "strategy.yaml").write_text(
+        "id: gao2018-demo\ndemo: true\nentry: strategy:GaoDemo\nconfig: strategy:GaoDemoConfig\n"
+    )
+    root = tmp_path / "strategies"
+    with pytest.raises(TemplateError, match="gao2018-demo is already a strategy"):
+        create_strategy(
+            store, pid, root, strategy_id="gao2018-demo", symbol="SPY", other_roots=[examples]
+        )
+    assert not (root / "gao2018-demo").exists()
+    create_strategy(store, pid, root, strategy_id="mine", symbol="SPY", other_roots=[examples])

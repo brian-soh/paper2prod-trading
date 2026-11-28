@@ -437,6 +437,9 @@ async def new_strategy(request: Request, paper_id: str) -> Response:
             request.app.state.strategies_dir,
             strategy_id=_form_str(form, "strategy_id"),
             symbol=_form_str(form, "symbol"),
+            other_roots=[
+                r for r in request.app.state.strategy_roots if r != request.app.state.strategies_dir
+            ],
         )
     except (TemplateError, LibraryError) as exc:
         return _paper_error(request, paper_id, LibraryError(str(exc)))

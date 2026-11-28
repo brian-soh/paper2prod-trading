@@ -118,11 +118,30 @@ def render_strategy(spec: Spec, paper=None, *, strategy_id: str, symbol: str) ->
     return {"strategy.py": py, "strategy.yaml": yml}
 
 
-def create_strategy(store, paper_id: str, root: Path, *, strategy_id: str, symbol: str) -> Path:
-    """Write a new strategy folder for a library paper. Returns the folder."""
+def create_strategy(
+    store,
+    paper_id: str,
+    root: Path,
+    *,
+    strategy_id: str,
+    symbol: str,
+    other_roots: list[Path] | tuple[Path, ...] = (),
+) -> Path:
+    """Write a new strategy folder for a library paper. Returns the folder.
+
+    ``other_roots`` are the other folders strategies are found in (``examples/``): an ID already
+    used there is refused, because the new strategy would be found first and take its place.
+    """
+    from paper2prod.backtest.strategies import discover
     from paper2prod.research.validate import check_paper
 
     strategy_id, symbol = check_names(strategy_id, symbol)
+    existing, _problems = discover([Path(r) for r in other_roots])
+    if strategy_id in existing:
+        raise TemplateError(
+            f"{strategy_id} is already a strategy ({existing[strategy_id].folder}); "
+            "choose another ID. Nothing was written"
+        )
     check = check_paper(store, paper_id)
     if not check.ok:
         raise TemplateError(

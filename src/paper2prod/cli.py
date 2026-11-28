@@ -638,7 +638,7 @@ def strategy_new(
     from paper2prod.research.template import TemplateError, create_strategy
 
     settings = _settings_or_exit()
-    root = Paths(Path.cwd().resolve(), settings).strategy_roots[0]
+    root, *other_roots = Paths(Path.cwd().resolve(), settings).strategy_roots
     try:
         folder = create_strategy(
             _paper_store(settings),
@@ -646,6 +646,7 @@ def strategy_new(
             root,
             strategy_id=strategy_id or paper_id,
             symbol=symbol,
+            other_roots=other_roots,
         )
     except (TemplateError, LibraryError) as exc:
         typer.echo(f"ERROR  {exc}", err=True)
