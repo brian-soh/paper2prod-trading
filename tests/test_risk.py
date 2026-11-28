@@ -70,6 +70,17 @@ def test_unset_values_refuse_to_start():
     assert "account.sizing_capital" in msg and "limits.price_band_pct" in msg
 
 
+def test_cash_shares_adding_up_to_more_than_all_the_cash_are_refused():
+    from pydantic import ValidationError
+
+    data = json.loads(json.dumps(VALUES))
+    data["strategies"] = {"s1": {"cash_share": "0.6"}, "s2": {"cash_share": "0.5"}, "s3": {}}
+    with pytest.raises(ValidationError, match="cash shares total 110%"):
+        RiskConfig.model_validate(data)
+    data["strategies"]["s2"]["cash_share"] = "0.4"  # exactly all of it is fine
+    assert RiskConfig.model_validate(data).strategies["s2"].cash_share == D("0.4")
+
+
 def test_missing_lists_strategy_shares():
     cfg = RiskConfig.model_validate(VALUES)
     assert cfg.missing(["s1"]) == []

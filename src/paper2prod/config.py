@@ -371,6 +371,16 @@ class RiskConfig(_Strict):
     limits: RiskLimits = Field(default_factory=RiskLimits)
     strategies: dict[str, StrategyRisk] = Field(default_factory=dict)
 
+    @model_validator(mode="after")
+    def _shares_fit(self) -> RiskConfig:
+        # Each settled dollar funds one buy a day, so the shares can't add up to more than all.
+        total = sum((s.cash_share for s in self.strategies.values() if s.cash_share), Decimal(0))
+        if total > 1:
+            raise ValueError(
+                f"strategies: cash shares total {total:.0%}; together they can be at most 100%"
+            )
+        return self
+
     def missing(self, strategy_ids: list[str] | tuple[str, ...] = ()) -> list[str]:
         """Every value the risk layer needs that isn't set yet, as dotted keys."""
         out = []

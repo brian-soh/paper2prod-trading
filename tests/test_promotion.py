@@ -257,11 +257,17 @@ def test_cash_shares_cannot_pass_100_percent(proj):
             "note": "x",
         }
     )
-    risk = RiskConfig.model_validate(
-        {
-            "account": {"sizing_capital": "1000"},
-            "strategies": {SID: {"cash_share": "0.5"}, "other": {"cash_share": "0.6"}},
-        }
+    # risk.yaml itself refuses shares over 100% now; the review keeps its own check as a
+    # second line, exercised here with a config built without validation.
+    from paper2prod.config import RiskAccount, StrategyRisk
+
+    risk = RiskConfig.model_construct(
+        account=RiskAccount.model_validate({"sizing_capital": "1000"}),
+        limits=RISK.limits,
+        strategies={
+            SID: StrategyRisk.model_validate({"cash_share": "0.5"}),
+            "other": StrategyRisk.model_validate({"cash_share": "0.6"}),
+        },
     )
     refusals = review(SID, settings(proj), **kw(proj, risk=risk)).refusals
     assert any("cash shares would total 110%" in r for r in refusals)
