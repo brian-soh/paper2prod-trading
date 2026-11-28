@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Start IB Gateway for the paper account under IBC. The login comes from the environment
-# (TWS_USERID_PAPER, TWS_PASSWORD_PAPER) and is written only to a file in memory, never logged.
+# (TWS_USERID_PAPER, TWS_PASSWORD_PAPER). It is never logged and never written to the image or
+# the repo: IBC's config goes to a file in memory. It does stay in the container's environment,
+# so `docker inspect` on this machine shows it; anyone who can run Docker here can read it.
 set -euo pipefail
 
 : "${TWS_USERID_PAPER:?set TWS_USERID_PAPER in .env}"
