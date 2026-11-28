@@ -8,6 +8,7 @@ Storing the quote lets a future PDF.js viewer turn citations into highlights.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -73,13 +74,16 @@ class Replication(BaseModel):
     """The number the Replication test compares against, taken from the paper and cited.
 
     ``sharpe`` is the paper's annualised Sharpe ratio for the strategy being replicated, over
-    the paper's sample period (paper.yaml ``sample``). ``explanation`` records a known reason
-    our result can differ (data, period, costs); with one, a gap scores Partial, not Fail.
+    the paper's sample period (paper.yaml ``sample``). ``costs`` is whether that Sharpe is
+    before costs (``none``, as most papers report it) or after them (``1x``): the replication
+    run uses the same, so the two are compared like with like. ``explanation`` records a known
+    reason our result can differ (data, period); with one, a gap scores Partial, not Fail.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     sharpe: float | None = Field(default=None, ge=-20, le=20)
+    costs: Literal["none", "1x"] = "none"
     citations: list[Citation] = Field(default_factory=list)
     explanation: str = ""
 

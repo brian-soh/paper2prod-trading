@@ -253,6 +253,7 @@ def test_a_full_validation_scores_all_eight_tests(project):
     assert len(v.run_ids) == 4  # the fit, none, 2x, the paper version
     paper_runs = [x for x in runs.list(strategy="gao2018-demo") if x.paper_mode]
     assert len(paper_runs) == 1 and paper_runs[0].start == "2024-01-02"
+    assert paper_runs[0].cost_level == "none" and rep["costs"] == "none"  # like the paper's Sharpe
     folder = project / "data" / "validations" / v.id
     assert len((folder / "perms.jsonl").read_text().splitlines()) == 4
     assert json.loads((folder / "result.json").read_text())["passed"] == r["passed"]

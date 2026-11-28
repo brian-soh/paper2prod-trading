@@ -1,0 +1,107 @@
+<article class="report" data-report="{{ v.id }}">
+{% if synthetic or demo or quick %}
+<div class="stamp-bar" role="note">
+  {% if synthetic %}<span class="stamp">SYNTHETIC</span>{% endif %}{% if demo %}<span class="stamp">DEMO</span>{% endif %}{% if quick %}<span class="stamp">QUICK</span>{% endif %}
+  <span>{% if synthetic %}Built on generated bars, not market data: it tests the code, not the strategy. {% endif %}This report can never support a promotion.</span>
+</div>
+{% endif %}
+
+<header class="r-head">
+  <p class="r-kicker">Gate 1 report · <span class="mono">{{ v.id }}</span></p>
+  <h1>{{ title }}{% if synthetic %} <span class="tag tag-synthetic">SYNTHETIC</span>{% endif %}</h1>
+  <p class="r-sub">{% if paper %}From <em>{{ paper.title }}</em> ({{ paper_label }}). {% elif paper_label %}Paper <span class="mono">{{ paper_label }}</span> (not in the library). {% endif %}Long-only version, after costs, <span class="mono">{{ start }} → {{ end }}</span>.</p>
+  <p class="r-meta mono">write_report · {{ generated }} · commit {{ commit }} · rules v{{ gates_version }}{% if gates_version_now and gates_version_now != gates_version %} (now v{{ gates_version_now }}){% endif %} · catalog snapshot {{ end }} <span class="faint">({{ snapshot_id }})</span></p>
+</header>
+
+<section class="r-verdict {{ 'all-pass' if result.passed == result.of else '' }}" aria-label="Verdict">
+  <div class="r-verdict-main">
+    <span class="r-score">{{ result.passed }} of {{ result.of }}</span> pass rules met{% if partial %} · {{ partial }} partial{% endif %}
+    {% if non_pass %}
+    <ul class="r-reasons">{% for t in non_pass %}<li><strong>{{ t.name }}</strong> ({{ t.state }}): {{ t.result }}</li>{% endfor %}</ul>
+    {% endif %}
+    <p class="small">Only you pass a gate. {% if gate_eligible %}This validation can count toward Gate 1.{% else %}This one can't count toward Gate 1{% if synthetic %}: synthetic data{% endif %}{% if demo %}{{ ',' if synthetic else ':' }} a demo strategy{% endif %}{% if quick %}{{ ',' if synthetic or demo else ':' }} --quick{% endif %}.{% endif %}</p>
+  </div>
+  <span class="btn btn-disabled" aria-disabled="true" title="Promotion arrives in M7">Open Gate 1 review</span>
+</section>
+
+<section class="r-section" aria-labelledby="h-score">
+  <h2 id="h-score">Scorecard</h2>
+  <p class="r-lede">Each result sits next to its pass rule. Rules come from config/gates.yaml; this report names the version it used.</p>
+  <div class="r-scorecard">
+    {% for key, c in tests.items() %}
+    <div class="r-test r-{{ c.state }}">
+      <div class="r-state"><span class="r-icon" aria-hidden="true">{{ {'pass': '✓', 'fail': '×', 'partial': '!', 'info': 'i'}[c.state] }}</span>{{ {'pass': 'Pass', 'fail': 'Fail', 'partial': 'Partial', 'info': 'Info'}[c.state] }}</div>
+      <h3>{{ test_names[key] }}</h3>
+      <p class="r-result">{{ c.result }}</p>
+      <p class="r-rule">Rule: {{ c.rule }}</p>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="r-section" aria-labelledby="h-growth">
+  <h2 id="h-growth">Growth of $1, after costs</h2>
+  <p class="r-lede">The long-only strategy as it would trade.{% if series|length > 1 %} The other lines are for comparison only{% if benchmark_note %}; buy and hold is held {{ benchmark_note }} each session, before costs{% endif %}.{% endif %}</p>
+  <ul class="legend">
+    {% for s in series %}<li><span class="swatch {{ s.css }}{{ ' dashed' if s.dashed }}" aria-hidden="true"></span>{{ s.name }}</li>{% endfor %}
+  </ul>
+  <div class="chart-wrap" id="growth">{{ growth_svg|safe }}<div class="r-tip" hidden></div></div>
+  {% if in_app %}<script type="application/json" id="growth-data">{{ growth_data|tojson }}</script>{% endif %}
+</section>
+
+<div class="r-two">
+<section class="r-section" aria-labelledby="h-perm">
+  <h2 id="h-perm">In-sample permutation</h2>
+  <p class="r-lede">{% if perm.p is not none %}The real fit's Sharpe against the fit on {{ perm["values"]|length }} shuffled price histories (p = {{ '%.3f'|format(perm.p) }}).{% else %}No result.{% endif %}</p>
+  {{ hist_svg|safe }}
+</section>
+<section class="r-section" aria-labelledby="h-wf">
+  <h2 id="h-wf">Walk-forward, out of sample</h2>
+  <p class="r-lede">{{ wf_total }}.{% if wf_p is not none %} Permutation p = {{ '%.3f'|format(wf_p) }}.{% endif %}</p>
+  {{ wf_svg|safe }}
+</section>
+</div>
+
+<section class="r-section" aria-labelledby="h-cost">
+  <h2 id="h-cost">Cost stress</h2>
+  <p class="r-lede">{{ tests.cost_stress.result }}.</p>
+  <div class="table-wrap"><table class="r-table">
+    <thead><tr><th>Costs</th><th class="num">Sharpe</th><th class="num">Annual return</th><th class="num">Avg trade</th><th class="num">Trades</th></tr></thead>
+    <tbody>{% for r in cost_rows %}
+      <tr><td>{{ r.label }}</td><td class="num mono">{{ r.sharpe|num }}</td><td class="num mono">{{ r.annual|pct }}</td>
+        <td class="num mono">{{ r.avg_trade_bps|num('{:+.1f}') }}{% if r.avg_trade_bps is not none %} bps{% endif %}</td><td class="num mono">{{ '{:,}'.format(r.trades) if r.trades is not none else '—' }}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+</section>
+
+<section class="r-section" aria-labelledby="h-dd">
+  <h2 id="h-dd">Drawdown band, from {{ '{:,}'.format(band.n) }} trade reshuffles</h2>
+  <p class="r-lede">The traded sessions' returns in {{ '{:,}'.format(band.n) }} random orders. The band runs from the 5th to the 95th percentile of max drawdown; the 95th becomes this strategy's auto-pause line.</p>
+  {{ dd_svg|safe }}
+</section>
+
+<section class="r-section" aria-labelledby="h-var">
+  <h2 id="h-var">Every variant tried: {{ n_variants }}</h2>
+  <p class="r-lede">{{ 'It counts' if n_variants == 1 else 'All ' ~ n_variants ~ ' count' }} toward the deflated Sharpe ({{ dsr.dsr|num('{:.2f}') }}), not only the one reported.{% if dsr.skew is not none %} Skew {{ dsr.skew|num('{:.1f}') }}, kurtosis {{ dsr.kurtosis|num('{:.1f}') }}.{% endif %}</p>
+  <div class="table-wrap"><table class="r-table">
+    <thead><tr><th>Run</th><th>Version</th><th>Parameters changed</th><th class="num">Sharpe after costs</th><th>Date</th></tr></thead>
+    <tbody>{% for r in variant_rows %}
+      <tr class="{{ 'chosen' if r.chosen }}"><td class="mono">{% if in_app %}<a href="/runs/{{ r.run_id }}">{{ r.run_id }}</a>{% else %}{{ r.run_id }}{% endif %}</td>
+        <td>{{ r.version }}{% if r.chosen %} · <strong>reported</strong>{% endif %}{% if r.synthetic %} <span class="tag tag-synthetic">SYNTHETIC</span>{% endif %}</td>
+        <td class="mono small">{{ r.params }}</td><td class="num mono">{{ r.sharpe|num }}{% if r.cost_level != '1x' %} <span class="faint">({{ r.cost_level }})</span>{% endif %}</td><td class="mono small">{{ r.date|local_dt('%b %-d, %Y') }}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+</section>
+
+<section class="r-section" aria-labelledby="h-dev">
+  <h2 id="h-dev">Deviations from the paper</h2>
+  {% if deviations %}
+  <ul class="r-devs">{% for d in deviations %}<li><strong>{{ d.field }}:</strong> {{ d.text }}</li>{% endfor %}</ul>
+  {% else %}<p class="r-lede">None recorded in the spec{% if not paper %} (the paper isn't in the library){% endif %}.</p>{% endif %}
+</section>
+
+<section class="r-section" aria-labelledby="h-overlap">
+  <h2 id="h-overlap">Overlap with running strategies</h2>
+  <p class="r-lede">None running yet: correlation with each paper-trading or live strategy appears here once promotions exist (M7).</p>
+</section>
+</article>

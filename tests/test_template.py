@@ -178,6 +178,7 @@ def test_spec_form_saves_the_replication_target(client):
         "replication-page": "3",
         "replication-quote": SHARPE_QUOTE,
         "replication-explanation": "Our data starts later.",
+        "replication-costs": "1x",
     }
     resp = client.post(f"/papers/{pid}/spec", data=form, headers={"origin": "http://testserver"})
     assert resp.status_code == 303, resp.text

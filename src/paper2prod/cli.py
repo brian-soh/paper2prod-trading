@@ -127,7 +127,7 @@ def run_app(
         raise typer.Exit(code=1) from exc
 
     application = create_app(settings, allowed_hosts=allowed_hosts_for(port))
-    url = f"http://127.0.0.1:{port}/papers"
+    url = f"http://127.0.0.1:{port}/"
     typer.echo(f"Paper2Prod research app: {url}  (Ctrl+C to stop)")
     typer.echo(f"Library: {application.state.store.root}")
     if open_browser:
@@ -766,6 +766,26 @@ def validate_show(validation_id: Annotated[str, typer.Argument(help="Validation 
         typer.echo(f"ERROR  no validation {validation_id!r}", err=True)
         raise typer.Exit(code=1)
     _print_validation(v)
+
+
+@app.command("report")
+def report_cmd(
+    validation_id: Annotated[str, typer.Argument(help="A finished validation's ID.")],
+    out: Annotated[
+        Path | None, typer.Option(help="Where to write it (default: data/reports/<id>.html).")
+    ] = None,
+) -> None:
+    """Write the Gate 1 report: one self-contained HTML file (inline CSS, fonts and charts)."""
+    from paper2prod.report.data import ReportError
+    from paper2prod.report.render import write_report
+
+    settings = _settings_or_exit()
+    try:
+        path = write_report(validation_id, settings, library=_paper_store(settings), out=out)
+    except ReportError as exc:
+        typer.echo(f"ERROR  {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"Wrote {path}")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% if synthetic %}SYNTHETIC · {% endif %}Gate 1 report · {{ title }} · {{ v.id }}</title>
+<style>
+{{ fonts_css|safe }}
+{{ tokens_css|safe }}
+{{ report_css|safe }}
+</style>
+</head>
+<body class="report-page">
+<main>
+{{ body|safe }}
+<footer class="r-foot small faint">Paper2Prod {{ version }} · a self-contained file: no network, no scripts. Not investment advice.</footer>
+</main>
+</body>
+</html>

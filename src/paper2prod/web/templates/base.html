@@ -16,7 +16,7 @@
   <nav class="nav" aria-label="Main">
     <a href="/" {% if nav == 'pipeline' %}aria-current="page"{% endif %}>Pipeline</a>
     <a href="/papers" {% if nav == 'library' %}aria-current="page"{% endif %}>Library</a>
-    <span aria-disabled="true" title="Coming with the Gate 1 report (M6)">Reports</span>
+    <a href="/reports" {% if nav == 'reports' %}aria-current="page"{% endif %}>Reports</a>
     <a href="/runs" {% if nav == 'runs' %}aria-current="page"{% endif %}>Runs</a>
   </nav>
   <div class="header-meta">Library <span class="mono">{{ library_display }}/</span> · Data catalog {% if coverage %}<span class="mono">{{ coverage[0] }} → {{ coverage[1] }}</span>{% else %}not built yet{% endif %}</div>

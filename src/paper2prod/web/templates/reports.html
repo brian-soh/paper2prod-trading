@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% set nav = 'reports' %}
+{% block title %}Reports{% endblock %}
+{% block main %}
+<div class="page-head">
+  <div class="grow">
+    <h1>Reports</h1>
+    <p>Gate 1 reports, one per validation, newest first{% if strategy %} · <span class="mono">{{ strategy }}</span> · <a href="/reports">all strategies</a>{% endif %}. Start one with <span class="mono">uv run p2p validate run &lt;strategy-id&gt;</span>.</p>
+  </div>
+</div>
+{% if validations %}
+<div class="card table-wrap">
+  <table class="runs">
+    <thead><tr><th>Validation</th><th>Strategy</th><th>Verdict</th><th>Data</th><th>Rules</th><th>Shuffles</th><th>Date</th></tr></thead>
+    <tbody>
+    {% for v in validations %}
+      <tr>
+        <td class="mono">{% if v.status == 'ok' %}<a href="/reports/{{ v.id }}">{{ v.id }}</a>{% else %}<a href="/validations/{{ v.id }}">{{ v.id }}</a>{% endif %}</td>
+        <td><a class="mono" href="/reports?strategy={{ v.strategy }}">{{ v.strategy }}</a></td>
+        <td>{% if v.status == 'ok' and v.result %}<span class="mono">{{ v.result.passed }} of {{ v.result.of }}</span> pass rules{% elif v.status == 'running' %}Running{% else %}<span class="note-warn">Failed</span>{% endif %}
+          {% if v.gate_eligible and v.status == 'ok' %} <span class="tag">COUNTS</span>{% endif %}</td>
+        <td>{% if v.synthetic %}<span class="tag tag-synthetic">SYNTHETIC</span>{% else %}Real{% endif %}{% if v.demo %} <span class="tag tag-warn">DEMO</span>{% endif %}{% if v.quick %} <span class="tag tag-warn">QUICK</span>{% endif %}</td>
+        <td class="mono">v{{ v.gates_version }}</td>
+        <td class="mono">{{ v.permutations_done }}/{{ v.n_permutations }}</td>
+        <td class="mono small">{{ v.created_at|local_dt }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="empty"><h2>No reports yet</h2><p>Each finished validation gets one. Try the demo: <span class="mono">uv run p2p validate run gao2018-demo --data synthetic --quick</span></p></div>
+{% endif %}
+{% endblock %}

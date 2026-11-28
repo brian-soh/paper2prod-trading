@@ -15,6 +15,9 @@ Folders are searched in ``research.strategies_path`` (your own, gitignored) and 
       lookback: [20, 30, 60]
     paper_version:              # optional: the paper's own rules, for the Replication test
       params: {long_only: false}  # research only (shorts allowed); never tradable
+    benchmark_window:           # optional: the report's buy-and-hold window (else inferred)
+      start: close-30
+      end: close-6
 """
 
 from __future__ import annotations
@@ -52,6 +55,18 @@ class PaperVersion(BaseModel):
     note: str = ""
 
 
+WINDOW_EDGE_RE = re.compile(r"^(open|close)([+-])(\d{1,3})$")
+
+
+class BenchmarkWindow(BaseModel):
+    """When buy-and-hold is held each session, for the report: 'open+30' or 'close-30'."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    start: str = Field(pattern=WINDOW_EDGE_RE.pattern)
+    end: str = Field(pattern=WINDOW_EDGE_RE.pattern)
+
+
 class StrategyDef(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -67,6 +82,9 @@ class StrategyDef(BaseModel):
     # deflated Sharpe counts, so keep it small.
     search: dict[str, list[Any]] = Field(default_factory=dict)
     paper_version: PaperVersion | None = None
+    # The report's buy-and-hold line holds over this window each session. Inferred from the
+    # strategy's own fills when not set.
+    benchmark_window: BenchmarkWindow | None = None
 
     @model_validator(mode="after")
     def _check_search(self) -> StrategyDef:

@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% set nav = 'reports' %}
+{% block title %}{% if synthetic %}SYNTHETIC · {% endif %}Report · {{ title }}{% endblock %}
+{% block head %}
+  <link rel="stylesheet" href="/static/report.css">
+  <script src="/static/report.js" defer></script>
+{% endblock %}
+{% block main %}
+<nav class="breadcrumb"><a href="/reports">Reports</a> / <a href="/reports?strategy={{ v.strategy }}" class="mono">{{ v.strategy }}</a> / <span class="mono">{{ v.id }}</span></nav>
+<p class="small faint">Also saved as a self-contained file: <span class="mono">uv run p2p report {{ v.id }}</span> writes <span class="mono">data/reports/{{ v.id }}.html</span>.</p>
+{{ body|safe }}
+{% endblock %}

@@ -183,7 +183,7 @@ def build(
             card.href = f"/validations/{running.id}"
         elif finished is not None and finished.gate_eligible:
             card.flag, card.tone = "Ready for Gate 1", "ready"
-            card.href = f"/validations/{finished.id}"
+            card.href = f"/reports/{finished.id}"
             r = finished.result or {}
             reasons = [
                 f"{TEST_NAMES[k]}: {c['result']}"
@@ -198,7 +198,7 @@ def build(
         elif vs and all(v.synthetic for v in vs):
             card.flag, card.tone = "Synthetic only", "warn"
         if finished is not None and card.tone != "ready" and running is None:
-            card.href = f"/validations/{finished.id}"
+            card.href = f"/reports/{finished.id}"
 
         if not ok:
             failed = sum(1 for r in rs if r.status == "failed")

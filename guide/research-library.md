@@ -95,6 +95,7 @@ Setting a paper to **Spec written**, and **Create strategy file from template**,
 ```yaml
 replication:
   sharpe: 1.25
+  costs: none          # the paper's Sharpe is before costs (most are); 1x if after
   citations:
     - page: 12
       quote: The exact sentence that states it.

@@ -46,6 +46,9 @@ search:                     # optional: what the Gate 1 fit tries (at most 50 co
   lookback: [20, 30, 60]
 paper_version:              # optional: the paper's own rules, for the Replication test
   params: {long_only: false}
+benchmark_window:           # optional: the report's buy-and-hold window (else inferred)
+  start: close-30
+  end: close-6
 ```
 
 `search` lists values for params already in `params`. Validation runs every combination and

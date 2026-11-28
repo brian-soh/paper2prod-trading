@@ -1,0 +1,81 @@
+/* The Gate 1 report: inlined into the self-contained file, and linked from /reports/<id>. */
+
+/* Standalone basics (the app's own app.css covers these inside the app). */
+body.report-page { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 var(--font-sans); }
+body.report-page main { max-width: 1120px; margin: 0 auto; padding: 24px 24px 48px; }
+.report-page .mono, .report .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.report-page .small { font-size: var(--fs-meta); }
+.report-page .faint { color: var(--text-faint); }
+.report-page .tag { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 600; letter-spacing: .04em; border: 1px solid currentColor; vertical-align: middle; }
+.report-page .tag-synthetic { color: var(--warning-ink); }
+.report-page .table-wrap { overflow-x: auto; }
+.report-page .btn { display: inline-flex; align-items: center; min-height: 34px; padding: 6px 14px; border: 1px solid var(--border-control); border-radius: var(--radius-control); color: var(--text-2); }
+.r-foot { margin-top: 32px; padding-top: 12px; border-top: 1px solid var(--divider); }
+
+.report { font-size: var(--fs-body); }
+.report h1 { margin: 2px 0 6px; font-size: var(--fs-title); font-weight: 600; }
+.report h2 { margin: 0 0 4px; font-size: var(--fs-section); font-weight: 600; }
+.report h3 { margin: 6px 0 4px; font-size: var(--fs-body); font-weight: 600; }
+.stamp-bar { display: flex; gap: 10px; align-items: center; padding: 10px 14px; margin-bottom: 18px; border: 1px solid #5a4a1a; border-radius: var(--radius-card); background: #1d1a10; color: var(--warning-ink); font-size: var(--fs-dense); }
+.stamp { padding: 2px 8px; border: 1.5px solid currentColor; border-radius: 4px; font-weight: 700; letter-spacing: .08em; font-size: 12px; }
+.r-kicker { margin: 0; color: var(--text-faint); font-size: var(--fs-meta); }
+.r-sub { margin: 0 0 6px; color: var(--text-2); }
+.r-meta { margin: 0; color: var(--text-muted); font-size: var(--fs-meta); }
+.r-head { margin-bottom: 20px; }
+.r-verdict { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; padding: 14px 16px; margin-bottom: 28px; border: 1px solid var(--border-strong); border-left: 4px solid var(--warning); border-radius: var(--radius-card); background: var(--surface); }
+.r-verdict.all-pass { border-left-color: var(--good); }
+.r-score { font-family: var(--font-mono); font-size: 22px; font-weight: 600; }
+.r-reasons { margin: 8px 0; padding-left: 18px; color: var(--text-2); font-size: var(--fs-dense); }
+.r-verdict .small { margin: 6px 0 0; color: var(--text-muted); }
+.btn-disabled { opacity: .5; cursor: not-allowed; white-space: nowrap; }
+.r-section { margin-bottom: 28px; }
+.r-lede { margin: 0 0 12px; color: var(--text-muted); font-size: var(--fs-dense); }
+.r-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 24px; }
+.r-scorecard { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+.r-test { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); }
+.r-state { display: flex; gap: 6px; align-items: center; font-size: var(--fs-meta); font-weight: 600; }
+.r-icon { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid currentColor; font-size: 10px; line-height: 1; }
+.r-pass .r-state { color: var(--chip-good-fg); }
+.r-fail .r-state { color: var(--critical-ink); }
+.r-partial .r-state { color: var(--warning-ink); }
+.r-info .r-state { color: var(--text-muted); }
+.r-result { margin: 0 0 6px; font-size: var(--fs-dense); }
+.r-rule { margin: 0; color: var(--text-faint); font-size: var(--fs-meta); }
+.r-table { width: 100%; border-collapse: collapse; font-size: var(--fs-dense); }
+.r-table th { text-align: left; font-weight: 500; color: var(--text-muted); font-size: var(--fs-meta); padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.r-table td { padding: 8px 10px; border-bottom: 1px solid var(--divider); }
+.r-table .num { text-align: right; white-space: nowrap; }
+.r-table tr.chosen td { background: var(--chip-info-bg); }
+.r-devs { margin: 0; padding-left: 18px; font-size: var(--fs-dense); }
+.r-devs li { margin-bottom: 4px; }
+
+/* legend and charts */
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 8px; padding: 0; list-style: none; font-size: var(--fs-meta); color: var(--text-2); }
+.legend li { display: flex; gap: 6px; align-items: center; }
+.swatch { display: inline-block; width: 18px; height: 0; border-top: 2.5px solid; }
+.swatch.dashed { border-top-style: dashed; }
+.chart-wrap { position: relative; }
+.chart { display: block; width: 100%; height: auto; font-family: var(--font-mono); }
+.chart .grid { stroke: var(--divider); stroke-width: 1; }
+.chart .base { stroke: var(--border-strong); stroke-width: 1; }
+.chart .tick { fill: var(--text-faint); font-size: 11px; }
+.chart .line { fill: none; stroke-width: 1.8; stroke-linejoin: round; }
+.s-strategy { stroke: var(--series-1); border-color: var(--series-1); fill: var(--series-1); }
+.s-paper { stroke: var(--series-2); border-color: var(--series-2); fill: var(--series-2); }
+.s-hold { stroke: var(--reference); border-color: var(--reference); fill: var(--reference); }
+.chart .line.s-strategy, .chart .line.s-paper, .chart .line.s-hold { fill: none; }
+.chart .end { font-size: 11px; font-weight: 500; stroke: none; }
+.chart .cross { stroke: var(--text-muted); stroke-width: 1; stroke-dasharray: 3 3; }
+.chart .bar-shuffle { fill: var(--reference); opacity: .6; }
+.chart .marker { stroke: var(--series-1); stroke-width: 2; }
+.chart .marker-label { fill: var(--series-1); font-size: 11px; font-weight: 600; }
+.chart .bar-pos { fill: var(--series-1); }
+.chart .bar-neg { fill: var(--series-2); }
+.chart .track { fill: var(--surface-2); stroke: var(--border); }
+.chart .band { fill: var(--series-1); opacity: .35; }
+.chart .mark-median { stroke: var(--text-2); fill: var(--text-2); stroke-width: 2; }
+.chart .mark-actual { stroke: var(--text); fill: var(--text); stroke-width: 2; }
+.chart .mark-pause { stroke: var(--critical-ink); fill: var(--critical-ink); stroke-width: 2; }
+.chart .mark-label { stroke: none; font-size: 11px; }
+.r-tip { position: absolute; top: 8px; padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-control); background: var(--raised); font: 12px/1.45 var(--font-mono); pointer-events: none; white-space: nowrap; }
+.r-tip .tip-row { display: flex; gap: 8px; align-items: center; }

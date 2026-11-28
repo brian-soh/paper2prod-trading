@@ -160,6 +160,7 @@ def create_app(
 
     app.state.strategies_by_paper = strategies_by_paper
     app.state.strategy_roots = paths.strategy_roots
+    app.state.base_dir = base
 
     def strategy_symbol(strategy_id: str) -> str | None:
         """The symbol in a strategy's strategy.yaml, for runs logged before runs kept it."""

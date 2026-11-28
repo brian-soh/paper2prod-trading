@@ -385,6 +385,16 @@ def run_validation(
     except Exception as exc:
         vstore.finish(vid, status="failed", error=f"{type(exc).__name__}: {exc}")
         say(traceback.format_exc())
+        return vstore.get(vid)
+    try:  # the report is a view of the result: a failure here never fails the validation
+        from paper2prod.report.render import write_report
+
+        path = write_report(vid, settings, base_dir=paths.base, library=library)
+        say(f"Report: {path}")
+    except Exception as exc:
+        say(
+            f"Couldn't write the report ({type(exc).__name__}: {exc}); retry with: p2p report {vid}"
+        )
     return vstore.get(vid)
 
 
@@ -539,9 +549,13 @@ def _replication(
         "explanation": "",
         "paper_version": d.paper_version is not None,
     }
+    costs = "none"
+    if spec is not None:
+        costs = spec.replication.costs
     if spec is not None and spec.replication.set:
         out["paper_sharpe"] = spec.replication.sharpe
         out["explanation"] = spec.replication.explanation
+    out["costs"] = costs
     if paper is None:
         out["note"] = f"paper {d.paper_id or '(none)'} isn't in the library"
         return out
@@ -571,6 +585,7 @@ def _replication(
         library,
         say,
         params=params,
+        costs=costs,
         paper_mode=d.paper_version is not None,
     )
     out.update(
@@ -674,7 +689,8 @@ def _score(rules, real, perms, n_perm, version) -> dict[str, Any]:
     else:
         ours, theirs = rep["sharpe"], rep["paper_sharpe"]
         gap = abs(ours - theirs) / abs(theirs) if theirs else math.inf
-        text = f"Sharpe {_fmt(ours)} vs the paper's {_fmt(theirs)} ({gap:.0%} apart)"
+        basis = "before costs" if rep.get("costs", "none") == "none" else "after 1x costs"
+        text = f"Sharpe {_fmt(ours)} vs the paper's {_fmt(theirs)}, {basis} ({gap:.0%} apart)"
         if not rep["paper_version"]:
             state, text = "partial", text + "; no paper_version, so this is the long-only version"
         elif gap <= band:

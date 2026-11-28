@@ -189,7 +189,7 @@ def test_validation_flags_and_the_gate_banner(client):
     page = client.get("/").text
     assert "Ready for Gate 1" in page and "Gate 1 review waiting" in page
     assert "met 6 of 7 pass rules" in page and "Replication: Not compared: no target" in page
-    assert 'href="/validations/v-ok"' in page
+    assert 'href="/reports/v-ok"' in page
     assert "Long-only Sharpe 1.23 after costs" in page  # from the validation's chosen run
 
 
@@ -223,12 +223,29 @@ def test_rejected_papers_take_their_strategies_with_them(client):
 # --- the validation page --------------------------------------------------------------------------
 
 
-def test_validation_page_shows_the_scorecard(client):
+def test_finished_validations_redirect_to_their_report(client):
     run(client, "r1")
     validation(client, "v-ok", eligible=False)
-    page = client.get("/validations/v-ok").text
-    assert "6 of 7" in page and "Can't count toward Gate 1" in page and "synthetic data" in page
-    assert page.count('class="score score-') == 8
-    assert "In-sample permutation" in page and "Trade reshuffle" in page
-    assert 'href="/runs/r1"' in page and "CHOSEN" in page
+    resp = client.get("/validations/v-ok", follow_redirects=False)
+    assert resp.status_code == 303 and resp.headers["location"] == "/reports/v-ok"
     assert client.get("/validations/nope").status_code == 404
+
+
+def test_running_and_failed_validations_have_a_status_page(client):
+    validation(client, "v-run", status="running", done=3)
+    page = client.get("/validations/v-run").text
+    assert "Running · 3 of 10 shuffles" in page
+    ValidationStore(client.app.state.runs).finish(
+        "v-run", status="failed", error="ValueError: boom"
+    )
+    page = client.get("/validations/v-run").text
+    assert "ValueError: boom" in page and "--resume v-run" in page
+
+
+def test_reports_list(client):
+    assert "No reports yet" in client.get("/reports").text
+    run(client, "r1")
+    validation(client, "v-ok", eligible=True)
+    page = client.get("/reports").text
+    assert 'href="/reports/v-ok"' in page and "6 of 7" in page and "COUNTS" in page
+    assert 'aria-current="page">Reports' in page

@@ -57,11 +57,14 @@ paper → spec → strategy code → backtest → **Gate 1** → paper trading �
   walk-forward permutation tests on shuffled prices, walk-forward, post-publication, cost stress
   at 2×, a deflated Sharpe that counts every variant tried, and a trade reshuffle that sets the
   drawdown band. Pass rules live in a versioned `config/gates.yaml`.
+- **The Gate 1 report**: one self-contained HTML file per validation (no network, no scripts),
+  with the scorecard, growth of $1 against the paper's version and buy-and-hold, the
+  permutation and walk-forward charts, the cost table, the drawdown band, every variant tried
+  and the deviations from the paper. Also in the app's Reports tab.
 - **The Pipeline**, the research app's home page: every paper and strategy by stage, with the
   gates between them.
 
-**Still to come:** the self-contained HTML Gate 1 report (M6), promotion with a typed
-confirmation (M7), then paper and live trading through IB Gateway behind a risk layer, a
+**Still to come:** promotion with a typed confirmation (M7), then paper and live trading through IB Gateway behind a risk layer, a
 three-layer kill switch and a phone-first monitor.
 
 Scope: Interactive Brokers, US stocks and ETFs, long only, intraday. It's built to be forked
@@ -79,8 +82,8 @@ and configured: your timezone, currency, account and limits all live in config.
 | M4 Demo strategy (Gao et al. 2018, synthetic data), spec check, strategy template | ✅ done |
 | M5a Gate 1 validation: the eight tests, `p2p validate`, `gates.yaml` v0.4 | ✅ done |
 | M5b Pipeline (home page) and validation page | ✅ done |
-| M6 Gate 1 report | next |
-| M7 Promotion and the Gate 1 review screen | planned |
+| M6 Gate 1 report: one self-contained HTML file per validation, and the Reports tab | ✅ done |
+| M7 Promotion and the Gate 1 review screen | next |
 | Paper trading, monitor, live | later |
 
 ## Quickstart
@@ -115,8 +118,9 @@ uv run p2p validate run gao2018-demo --data synthetic --quick   # the eight Gate
 uv run p2p app                                         # http://127.0.0.1:8000
 ```
 
-The app opens on the Pipeline. Open the demo's card for its validation scorecard, and **Runs**
-for each backtest's chart. Rebuild the data with `--effect 0` to watch the same strategy fail:
+The validation writes its Gate 1 report to `data/reports/<validation-id>.html`, a single file
+that opens anywhere. The app opens on the Pipeline: the demo's card leads to the same report
+(also under **Reports**), and **Runs** has each backtest's chart. Rebuild the data with `--effect 0` to watch the same strategy fail:
 with no edge planted, the permutation tests can't tell it from noise.
 
 ### 3. From your own paper to a validated strategy
@@ -140,6 +144,7 @@ with no edge planted, the permutation tests can't tell it from noise.
    uv run p2p data fetch                               # asks before spending anything
    uv run p2p backtest run <strategy-id> --data real
    uv run p2p validate run <strategy-id>               # 1,000 shuffles; see guide/validation.md
+   uv run p2p report <validation-id>                   # re-write its report file
    ```
 
 Your library, strategies, data and runs stay in gitignored folders (`library/`, `strategies/`,
@@ -151,7 +156,7 @@ Your library, strategies, data and runs stay in gitignored folders (`library/`, 
 - [guide/config-reference.md](guide/config-reference.md): `settings.yaml`, `costs.yaml`, `gates.yaml`
 - [guide/research-library.md](guide/research-library.md): papers, specs, citations and the spec check
 - [guide/strategies.md](guide/strategies.md): writing a strategy, the guards, signals on the chart
-- [guide/validation.md](guide/validation.md): the eight Gate 1 tests and how prices are shuffled
+- [guide/validation.md](guide/validation.md): the eight Gate 1 tests, how prices are shuffled, and the report
 
 Run the tests with `uv run pytest`.
 

@@ -36,7 +36,7 @@ full 1,000-shuffle validation of 8 years takes the better part of an hour per va
 
 | Test | How | Pass rule (gates.yaml v0.4, proposed) |
 | --- | --- | --- |
-| Replication | The paper's own version, in research-only *paper mode* (shorts allowed), over the part of the paper's sample period the data covers, compared with the spec's **Replication target** | Sharpe within 25% of the paper's; a gap with an explanation in the spec is Partial |
+| Replication | The paper's own version, in research-only *paper mode* (shorts allowed), over the part of the paper's sample period the data covers, at the cost level the paper's Sharpe was quoted at (the spec's target says before or after costs), compared with the spec's **Replication target** | Sharpe within 25% of the paper's; a gap with an explanation in the spec is Partial |
 | In-sample permutation | The fit's best Sharpe on the real prices against the fit's best on each shuffle | p < 0.05 |
 | Walk-forward | Rolling windows of 24 months of training and 6 of testing, every 6 months: the variant best over each training window is traded over the next test window | Positive after costs overall, and in more than half the windows |
 | Walk-forward permutation | The walk-forward's out-of-sample Sharpe against the same on each shuffle | p < 0.05 |
@@ -65,10 +65,29 @@ a paper's status, and every run in it is marked PAPER MODE. A strategy opts in b
 `paper_version` params in `strategy.yaml` and checking `self.paper_mode` before it shorts (see
 [examples/gao2018-demo](../examples/gao2018-demo/strategy.py)).
 
+## The report
+
+Every finished validation writes its Gate 1 report: `data/reports/<validation-id>.html`, one
+self-contained file (CSS, fonts and charts inline, no scripts, nothing fetched), so it opens the
+same anywhere and can be archived or shared as is. `uv run p2p report <validation-id>`
+re-writes it. The research app shows the same report under **Reports**, with a crosshair on the
+growth chart.
+
+It holds the verdict and the scorecard; growth of $1 for the long-only strategy after costs,
+the paper's own version (over the part of its sample the data covers) and buy-and-hold over
+the strategy's own intraday window, before costs; the permutation histogram; walk-forward
+Sharpe per window; the cost table (none, 1x, 2x); the drawdown band; every variant tried, with
+the deflated Sharpe; and the deviations from the paper, copied from the spec. Reports on
+synthetic data, demos and `--quick` validations are stamped and say they can't count toward
+Gate 1.
+
+The buy-and-hold window is inferred from the strategy's fills (the typical entry and exit,
+measured from the open or the close, whichever is nearer). Set `benchmark_window` in
+`strategy.yaml` to fix it, e.g. `{start: close-30, end: close-6}`.
+
 ## Where results go
 
 - The validation's row, with every test's result, in the runs log (`research.db_path`).
 - `data/validations/<id>/`: `result.json`, `real.json` (the real-data results), `perms.jsonl`
   (one line per shuffle, written as each finishes, which is what `--resume` reads) and
-  `returns.parquet` (the chosen variant's daily returns). The Gate 1 report (M6) is built from
-  these.
+  `returns.parquet` (the chosen variant's daily returns). The report is built from these.

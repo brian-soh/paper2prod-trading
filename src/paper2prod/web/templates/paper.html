@@ -173,6 +173,12 @@
         <label class="field rep-sharpe"><span>Paper's Sharpe ratio (annualised, over its sample period: <span class="mono">{{ paper.sample.display() or 'set it in Edit details' }}</span>)</span>
           <input id="f-rep-sharpe" type="number" name="replication-sharpe" step="any" min="-20" max="20" value="{{ rep.sharpe if rep.sharpe is not none else '' }}" class="mono">
         </label>
+        <label class="field rep-costs"><span>That Sharpe is</span>
+          <select name="replication-costs">
+            <option value="none" {% if rep.costs == 'none' %}selected{% endif %}>before costs (most papers)</option>
+            <option value="1x" {% if rep.costs == '1x' %}selected{% endif %}>after costs</option>
+          </select>
+        </label>
         {% if rep.citations|selectattr('quote')|list %}
         <ul class="quotes">
           {% for c in rep.citations if c.quote %}

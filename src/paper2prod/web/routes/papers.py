@@ -390,8 +390,12 @@ def _replication_from_form(form: FormData) -> Replication:
         sharpe = float(raw) if raw else None
     except ValueError as exc:
         raise LibraryError("Replication target: the Sharpe ratio must be a number") from exc
+    costs = _form_str(form, "replication-costs") or "none"
+    if costs not in ("none", "1x"):
+        raise LibraryError("Replication target: costs must be before or after costs")
     return Replication(
         sharpe=sharpe,
+        costs=costs,
         citations=_citations_from_form(form, "replication", "Replication target"),
         explanation=_form_str(form, "replication-explanation").replace("\r\n", "\n").strip(),
     )
