@@ -75,6 +75,8 @@ def test_bad_ids_and_symbols_are_refused(store, sid, symbol):
 def test_class_names():
     assert class_name("gao2018-long") == "Gao2018Long"
     assert class_name("2018-gao") == "S2018Gao"
+    # none, true and false would become the keywords None, True and False.
+    assert [class_name(x) for x in ("none", "true", "false")] == ["SNone", "STrue", "SFalse"]
 
 
 def test_create_writes_a_loadable_folder_and_never_overwrites(store, tmp_path):

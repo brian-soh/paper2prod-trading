@@ -11,6 +11,7 @@ the spec check finds errors, and it never overwrites a folder that exists.
 
 from __future__ import annotations
 
+import keyword
 import re
 import textwrap
 from pathlib import Path
@@ -33,7 +34,9 @@ class TemplateError(Exception):
 
 def class_name(strategy_id: str) -> str:
     name = "".join(part[:1].upper() + part[1:] for part in strategy_id.split("-") if part)
-    return name if name[:1].isalpha() else f"S{name}"
+    if not name[:1].isalpha() or keyword.iskeyword(name):
+        return f"S{name}"
+    return name
 
 
 def _lines(text: str, width: int = WIDTH) -> list[str]:
