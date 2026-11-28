@@ -5,7 +5,7 @@ The research app keeps your papers as plain files: one folder per paper. Nothing
 Start the app with:
 
 ```bash
-uv run p2p app            # http://127.0.0.1:8000/papers, opens your browser
+uv run p2p app            # http://127.0.0.1:8000 (the Pipeline), opens your browser
 uv run p2p app --port 8010 --no-open
 ```
 
