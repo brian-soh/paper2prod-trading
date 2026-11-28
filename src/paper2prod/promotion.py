@@ -102,8 +102,20 @@ class PromotionLog:
             return []
         return [ln for ln in self.path.read_text(encoding="utf-8").splitlines() if ln.strip()]
 
+    def _parse(self, number: int, line: str) -> dict[str, Any]:
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            rec = None
+        if not isinstance(rec, dict):
+            raise PromotionError(
+                f"{self.path} line {number} isn't valid JSON: the promotion history was "
+                "edited. Restore it from backup before promoting anything."
+            )
+        return rec
+
     def records(self) -> list[dict[str, Any]]:
-        return [json.loads(ln) for ln in self.lines()]
+        return [self._parse(i, ln) for i, ln in enumerate(self.lines(), 1)]
 
     def verify(self) -> None:
         """Raise if any line was edited, removed, reordered or added by hand.
@@ -117,7 +129,7 @@ class PromotionLog:
         lines = self.lines()
         prev = None
         for i, line in enumerate(lines, 1):
-            rec = json.loads(line)
+            rec = self._parse(i, line)
             if rec.get("prev") != prev:
                 raise PromotionError(
                     f"{self.path} line {i} doesn't follow the line before it: the promotion "

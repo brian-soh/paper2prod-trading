@@ -521,3 +521,16 @@ def test_overlap_with_running_strategies_is_not_shown_as_checked(proj):
     tests_only = {a.key for a in rv.acks} - {"overlap"}
     with pytest.raises(PromotionError, match="acknowledge"):
         promote(SID, settings(proj), note="n", typed_id=SID, acknowledged=tests_only, **kw(proj))
+
+
+def test_a_malformed_line_is_a_refusal_not_a_crash(proj):
+    _, path, log = _promote_then_revoke(proj)
+    with path.open("a") as f:
+        f.write("{not json\n")
+    with pytest.raises(PromotionError, match="line 3 isn't valid JSON"):
+        log.records()
+    with pytest.raises(PromotionError, match="line 3 isn't valid JSON"):
+        log.verify()
+    rv = review(SID, settings(proj), **kw(proj))  # the pages that call this must not crash
+    assert any("isn't valid JSON" in r for r in rv.refusals)
+    assert log.shown() == {}

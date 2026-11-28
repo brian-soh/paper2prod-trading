@@ -919,7 +919,11 @@ def promotions_cmd() -> None:
     from paper2prod.promotion import PromotionError, log_for
 
     log = log_for(Paths(Path.cwd().resolve(), _settings_or_exit()))
-    records = log.records()
+    try:
+        records = log.records()
+    except PromotionError as exc:
+        typer.echo(f"ERROR  {exc}", err=True)
+        raise typer.Exit(code=1) from exc
     if not records:
         typer.echo("No promotions yet. Promote with: uv run p2p promote <strategy-id>")
         return
