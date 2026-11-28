@@ -99,6 +99,9 @@ A strategy can be more than one file: put `helper.py` beside `strategy.py` and i
 a relative import, `from .helper import ...`. Every file in the folder is part of the code hash a
 run records, data files included.
 
+Don't assign to names NautilusTrader's `Strategy` already uses (`self.log`, `self.clock`,
+`self.cache`, `self.portfolio`, `self.id`): they are read-only, and the error is not obvious.
+
 Override `on_ready` rather than `on_start`. If you do override `on_start` or `handle_event`, call
 the base class's version first.
 
