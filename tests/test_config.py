@@ -145,3 +145,13 @@ def test_gates_band_and_shuffle_counts_must_make_sense(tmp_path):
     bad["gate1"]["permutation"]["quick_permutations"] = 5000
     with pytest.raises(ConfigError, match="quick_permutations"):
         load_gates(write(tmp_path, "gates.yaml", bad))
+
+
+def test_a_missing_gates_file_says_where_it_comes_from(tmp_path):
+    from paper2prod.config import load_gates
+
+    with pytest.raises(ConfigError) as e:
+        load_gates(tmp_path / "gates.yaml")
+    msg = str(e.value)
+    assert "Copy config/gates.yaml to" not in msg  # it used to say: copy the file onto itself
+    assert "ships with the repo" in msg and "git checkout" in msg

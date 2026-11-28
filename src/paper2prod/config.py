@@ -510,6 +510,11 @@ def config_dir() -> Path:
 
 def _read_yaml(path: Path, example_name: str) -> dict[str, Any]:
     if not path.is_file():
+        if example_name == path.name:  # a file that ships with the repo, not one you copy
+            raise ConfigError(
+                f"{path} not found. It ships with the repo: restore it with "
+                f"`git checkout -- config/{example_name}`."
+            )
         raise ConfigError(f"{path} not found. Copy config/{example_name} to {path} and edit it.")
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
