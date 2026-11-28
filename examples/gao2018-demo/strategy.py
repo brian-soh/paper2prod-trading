@@ -21,7 +21,7 @@ class GaoDemoConfig(Paper2ProdConfig, frozen=True):
     entry_minutes_before_close: int = 30
     threshold: float = 0.0
     # The paper's own version also sells short when the signal is negative. That runs only in
-    # research-only paper mode, for the Replication test; the tradable demo stays long only.
+    # research-only replication mode, for the Replication test; the tradable demo stays long only.
     long_only: bool = True
 
 
@@ -57,7 +57,7 @@ class GaoDemo(Paper2ProdStrategy):
                 shares = self.affordable_shares()
                 if shares:
                     self.buy(shares)
-            elif self.signal < -cfg.threshold and not cfg.long_only and self.paper_mode:
+            elif self.signal < -cfg.threshold and not cfg.long_only and self.replication_mode:
                 shares = self.affordable_shares()  # short about as much as it would buy
                 if shares:
                     self.sell(shares)

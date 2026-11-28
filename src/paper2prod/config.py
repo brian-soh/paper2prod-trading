@@ -235,6 +235,46 @@ class CostsConfig(_Strict):
     sell_fees: SellFees = Field(default_factory=SellFees)
 
 
+# --- risk.yaml -------------------------------------------------------------------------------
+
+
+class RiskAccount(_Strict):
+    sizing_capital: Money | None = None
+
+    @field_validator("sizing_capital")
+    @classmethod
+    def _positive(cls, v: Decimal | None) -> Decimal | None:
+        if v is not None and v <= 0:
+            raise ValueError("must be more than 0")
+        return v
+
+
+class RiskLimits(_Strict):
+    max_daily_loss: Money | None = None
+    max_open_positions: int | None = Field(default=None, ge=1)
+    max_position_share: Rate | None = None
+    max_orders_per_minute: int | None = Field(default=None, ge=1)
+
+
+class StrategyRisk(_Strict):
+    cash_share: Rate | None = None
+
+    @field_validator("cash_share")
+    @classmethod
+    def _share(cls, v: Decimal | None) -> Decimal | None:
+        if v is not None and not (0 < v <= 1):
+            raise ValueError("must be more than 0 and at most 1 (a fraction, e.g. 0.5)")
+        return v
+
+
+class RiskConfig(_Strict):
+    """config/risk.yaml. Ships blank: every value is the user's to set."""
+
+    account: RiskAccount = Field(default_factory=RiskAccount)
+    limits: RiskLimits = Field(default_factory=RiskLimits)
+    strategies: dict[str, StrategyRisk] = Field(default_factory=dict)
+
+
 # --- gates.yaml ------------------------------------------------------------------------------
 
 
@@ -335,6 +375,14 @@ def load_settings(path: Path | None = None) -> Settings:
 def load_gates(path: Path | None = None) -> GatesConfig:
     path = path or config_dir() / "gates.yaml"
     return _validate(GatesConfig, _read_yaml(path, "gates.yaml"), path)
+
+
+def load_risk(path: Path | None = None) -> RiskConfig | None:
+    """config/risk.yaml, or None if it doesn't exist yet."""
+    path = path or config_dir() / "risk.yaml"
+    if not path.is_file():
+        return None
+    return _validate(RiskConfig, _read_yaml(path, "risk.example.yaml"), path)
 
 
 def load_costs(path: Path | None = None) -> CostsConfig:

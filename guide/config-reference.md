@@ -10,7 +10,8 @@ uv run p2p config check
 
 `P2P_CONFIG_DIR` points the commands at a different config folder.
 
-`config/gates.yaml` is the exception: it ships with the repo, holding the proposed gate rules
+`config/risk.yaml` is optional until you promote a strategy: copy `config/risk.example.yaml`
+(see [risk.yaml](#riskyaml)). `config/gates.yaml` is the exception: it ships with the repo, holding the proposed gate rules
 (see [gates.yaml](#gatesyaml) below).
 
 ## settings.yaml
@@ -96,3 +97,20 @@ version it was scored with. `uv run p2p config check` validates it.
 
 `gate2` and `gate3` hold the paper-trading and live rules from the plan; they're read from
 phase 2. See [validation.md](validation.md) for what each test does.
+
+## risk.yaml
+
+Your risk values, gitignored. `config/risk.example.yaml` ships **blank on purpose**: no number
+in it is a default or a suggestion, and Paper2Prod never fills one in for you. Money is a quoted
+string (`"1200"`); shares are fractions (`"0.5"` for 50%).
+
+| Key | Needed for | Meaning |
+|---|---|---|
+| `account.sizing_capital` | Gate 1 promotion | The fixed capital strategies are sized from: a setting you choose, not the account's net liquidation value |
+| `strategies.<id>.cash_share` | Gate 1 promotion | The share of settled cash this strategy may use; all promoted strategies together at most 1 |
+| `limits.max_daily_loss` | Paper and live trading (phase 2) | Halt new entries for the day once this much is lost |
+| `limits.max_open_positions` | Phase 2 | Open positions across all strategies |
+| `limits.max_position_share` | Phase 2 | Largest position as a share of sizing capital |
+| `limits.max_orders_per_minute` | Phase 2 | Order rate cap |
+
+The risk layer can only block or shrink orders. See [promotion.md](promotion.md).

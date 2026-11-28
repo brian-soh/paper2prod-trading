@@ -17,7 +17,26 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
+
+# Mirrors data/promotions.jsonl (the source of truth), for quick reads. From v4.
+PROMOTIONS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS promotions (
+    seq            INTEGER PRIMARY KEY,
+    id             TEXT NOT NULL UNIQUE,
+    at             TEXT NOT NULL,
+    kind           TEXT NOT NULL,           -- promote | revoke
+    strategy       TEXT NOT NULL,
+    paper_id       TEXT,
+    gate           INTEGER NOT NULL,
+    from_stage     TEXT NOT NULL,
+    to_stage       TEXT NOT NULL,
+    validation_id  TEXT,
+    record         TEXT NOT NULL,           -- the JSONL line, as written
+    hash           TEXT NOT NULL            -- sha256 of that line
+);
+CREATE INDEX IF NOT EXISTS promotions_by_strategy ON promotions(strategy, seq);
+"""
 
 VALIDATIONS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS validations (
@@ -73,7 +92,7 @@ CREATE TABLE IF NOT EXISTS runs (
     commission_plan  TEXT,                    -- fixed | tiered | null at cost level none
     costs_hash       TEXT,
     bars_only        INTEGER NOT NULL,
-    paper_mode       INTEGER NOT NULL DEFAULT 0, -- from v3: research-only paper version
+    replication_mode INTEGER NOT NULL DEFAULT 0, -- research-only: the paper's own version
     starting_cash    TEXT NOT NULL,
     params           TEXT NOT NULL,           -- JSON
     git_commit       TEXT,
@@ -91,12 +110,13 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE INDEX IF NOT EXISTS runs_by_strategy ON runs(strategy, created_at);
 CREATE INDEX IF NOT EXISTS runs_by_paper ON runs(paper_id, created_at);
 """
-SCHEMA += VALIDATIONS_SCHEMA
+SCHEMA += VALIDATIONS_SCHEMA + PROMOTIONS_SCHEMA
 
 # Each step takes the log from version N to N + 1.
 MIGRATIONS = {
     1: "ALTER TABLE runs ADD COLUMN symbol TEXT;",
     2: "ALTER TABLE runs ADD COLUMN paper_mode INTEGER NOT NULL DEFAULT 0;\n" + VALIDATIONS_SCHEMA,
+    3: "ALTER TABLE runs RENAME COLUMN paper_mode TO replication_mode;\n" + PROMOTIONS_SCHEMA,
 }
 
 
@@ -121,7 +141,7 @@ class Run(BaseModel):
     commission_plan: str | None
     costs_hash: str | None
     bars_only: bool
-    paper_mode: bool = False
+    replication_mode: bool = False
     starting_cash: str
     params: dict[str, Any]
     git_commit: str | None
@@ -138,7 +158,7 @@ class Run(BaseModel):
 
 
 _JSON = {"params", "metrics", "warnings"}
-_BOOL = {"demo", "synthetic", "bars_only", "paper_mode", "git_dirty", "strategy_dirty"}
+_BOOL = {"demo", "synthetic", "bars_only", "replication_mode", "git_dirty", "strategy_dirty"}
 
 
 def _now() -> datetime:

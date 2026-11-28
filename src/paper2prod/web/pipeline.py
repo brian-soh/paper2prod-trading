@@ -124,6 +124,7 @@ def build(
     strategies: dict,
     runs: list,
     validations: list,
+    promotions: dict | None = None,  # strategy ID -> its standing Gate 1 promotion
     spec_status,  # paper_id -> (filled_count, check or None)
     folder_mtime,  # strategy Found -> datetime
     tz: ZoneInfo,
@@ -141,7 +142,8 @@ def build(
         vals_by.setdefault(v.strategy, []).append(v)
     run_index = {r.id: r for r in runs}
 
-    spec, code, backtest = [], [], []
+    spec, code, backtest, paper_trading = [], [], [], []
+    promotions = promotions or {}
     waiting: list[Waiting] = []
     with_strategy = set()
     rejected_strategies: dict[str, list[str]] = {}
@@ -155,7 +157,7 @@ def build(
             continue
         paper = by_id.get(d.paper_id)
         rs = runs_by.get(sid, [])
-        ok = [r for r in rs if r.status == "ok" and not r.paper_mode]
+        ok = [r for r in rs if r.status == "ok" and not r.replication_mode]
         vs = vals_by.get(sid, [])
         stamps = [r.created_at for r in rs] + [v.created_at for v in vs]
         last = max(stamps) if stamps else folder_mtime(found)
@@ -181,6 +183,16 @@ def build(
             )
             card.tone = "running"
             card.href = f"/validations/{running.id}"
+        elif sid in promotions:
+            prom = promotions[sid]
+            card.flag, card.tone = "Awaiting the paper node (phase 2)", "running"
+            card.href = f"/reports/{prom.get('validation_id')}"
+            card.metric = (
+                f"Promoted {prom['at'][:10]} · Gate 1 · commit {(prom.get('git_commit') or '')[:7]}"
+            )
+            card.when = when_label(datetime.fromisoformat(prom["at"]), now, tz)
+            paper_trading.append(card)
+            continue
         elif finished is not None and finished.gate_eligible:
             card.flag, card.tone = "Ready for Gate 1", "ready"
             card.href = f"/reports/{finished.id}"
@@ -264,6 +276,7 @@ def build(
         Column(
             "Paper trading",
             "Opens after you pass a strategy through Gate 1. Real-time data, IBKR paper account.",
+            paper_trading,
             gate_before="GATE 1",
         ),
         Column(
@@ -291,7 +304,7 @@ def build(
             )
         )
 
-    in_columns = [c for col in (code, backtest) for c in col]
+    in_columns = [c for col in (code, backtest, paper_trading) for c in col]
     return {
         "columns": columns,
         "waiting": waiting,

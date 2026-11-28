@@ -64,9 +64,9 @@ class SettledCash:
 
 @dataclass
 class PlainCash:
-    """Cash with no settlement, for research-only *paper mode* (the paper's own version).
+    """Cash with no settlement, for research-only *replication mode* (the paper's own version).
 
-    Paper mode replicates a paper's rules, shorts included, to compare with its numbers. It is
+    Replication mode replicates a paper's rules, shorts included, to compare with its numbers. It is
     never tradable: there is no settlement and no cash-account rule, so proceeds are
     spendable at once. Same interface as ``SettledCash``.
     """

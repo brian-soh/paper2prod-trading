@@ -368,6 +368,18 @@ class PaperStore:
             return None
         return self._transition(paper, "backtested", f"first completed run on real data: {run_id}")
 
+    def mark_status(self, paper_id: str, to: str, reason: str) -> Paper:
+        """Set by the platform: a promotion moves a paper to Paper trading, a revoke moves it
+        back to Backtested. Never a hand-set or rejected status."""
+        if to not in SYSTEM_STATUSES:
+            raise LibraryError(f"{to!r} isn't a status the platform sets")
+        paper = self.get(paper_id)
+        if paper.status == "rejected":
+            raise LibraryError("this paper is rejected")
+        if paper.status == to:
+            return paper
+        return self._transition(paper, to, reason)
+
     def reject(self, paper_id: str, reason: str) -> Paper:
         paper = self.get(paper_id)
         reason = (reason or "").strip()

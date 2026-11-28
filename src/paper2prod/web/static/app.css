@@ -307,3 +307,31 @@ table.runs th.num, table.runs td.num { text-align: right; white-space: nowrap; }
 .score-result { margin: 0 0 6px; font-size: var(--fs-dense); }
 .score-rule { margin: 0; }
 .validation-meta { padding: var(--space-3) var(--space-4); }
+
+/* --- Gate 1 review (M7) --------------------------------------------------------------------- */
+.review { max-width: 860px; }
+.review h1 { margin: 2px 0 6px; }
+.review-sub { margin: 0 0 16px; color: var(--text-2); }
+.review-card { padding: var(--space-4); margin-bottom: var(--space-4); }
+.review-card .h3 { margin: 0 0 var(--space-2); font-size: var(--fs-body); font-weight: 600; }
+.review-card .h3 + * { margin-top: 0; }
+.review-list { margin: 6px 0 0; padding-left: 18px; }
+.evidence { margin: 0 0 8px; padding: 0; list-style: none; }
+.evidence li { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--divider); }
+.evidence li:last-child { border-bottom: 0; }
+.ev-icon { flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid currentColor; font-size: 11px; font-weight: 700; }
+.ev-pass .ev-icon { color: var(--chip-good-fg); }
+.ev-partial .ev-icon, .ev-info .ev-icon { color: var(--warning-ink); }
+.ev-fail .ev-icon { color: var(--critical-ink); }
+.ack { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; margin-bottom: 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-control); background: var(--surface-2); font-size: var(--fs-dense); }
+.ack input { margin-top: 3px; width: 16px; height: 16px; flex: none; }
+.ack-fail { border-color: #5a2a2a; }
+.ack-partial { border-color: #5a4a1a; }
+.setup { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px 16px; margin: 0 0 8px; }
+.setup dt { color: var(--text-faint); font-size: var(--fs-meta); }
+.setup dd { margin: 2px 0 0; font-size: var(--fs-dense); }
+.setup-missing dd { color: var(--critical-ink); }
+.review .field { margin-top: var(--space-3); }
+.review .form-actions { display: flex; gap: var(--space-2); justify-content: flex-end; margin-top: var(--space-3); }
+.revoke { margin-top: 6px; }
+.revoke form { margin-top: 6px; display: flex; flex-direction: column; gap: 6px; max-width: 520px; }

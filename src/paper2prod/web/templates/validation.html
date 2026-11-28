@@ -61,7 +61,7 @@
     <thead><tr><th>Run</th><th>Costs</th><th>Params</th><th class="num">Return</th><th class="num">Sharpe</th></tr></thead>
     <tbody>
     {% for run in runs %}
-      <tr><td><a class="mono" href="/runs/{{ run.id }}">{{ run.id }}</a>{% if run.paper_mode %} <span class="tag tag-warn">PAPER MODE</span>{% endif %}{% if r and run.id == r.chosen_run_id %} <span class="tag">CHOSEN</span>{% endif %}</td>
+      <tr><td><a class="mono" href="/runs/{{ run.id }}">{{ run.id }}</a>{% if run.replication_mode %} <span class="tag tag-warn">REPLICATION MODE</span>{% endif %}{% if r and run.id == r.chosen_run_id %} <span class="tag">CHOSEN</span>{% endif %}</td>
         <td class="mono">{{ run.cost_level }}</td>
         <td class="mono small">{% for k, val in run.params.items() %}{{ k }}={{ val }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
         <td class="num mono">{{ (run.metrics or {}).total_return|pct }}</td>

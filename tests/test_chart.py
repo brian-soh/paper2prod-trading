@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from paper2prod.backtest.runs import SCHEMA, VALIDATIONS_SCHEMA, RunStore
+from paper2prod.backtest.runs import PROMOTIONS_SCHEMA, SCHEMA, VALIDATIONS_SCHEMA, RunStore
 from paper2prod.calendar import TradingCalendar
 from paper2prod.data.synthetic import SynthConfig, build_catalog
 from paper2prod.strategy import Paper2ProdStrategy, StrategyError, TradingContext
@@ -186,16 +186,17 @@ def test_v1_runs_log_is_migrated(tmp_path):
     db = tmp_path / "p2p.db"
     v1 = (
         SCHEMA.replace(VALIDATIONS_SCHEMA, "")
+        .replace(PROMOTIONS_SCHEMA, "")
         .replace(
             "    symbol           TEXT,                    -- from v2; null on older runs\n", ""
         )
         .replace(
-            "    paper_mode       INTEGER NOT NULL DEFAULT 0, -- from v3: research-only paper "
+            "    replication_mode INTEGER NOT NULL DEFAULT 0, -- research-only: the paper's own "
             "version\n",
             "",
         )
     )
-    assert "symbol" not in v1 and "paper_mode" not in v1 and "validations" not in v1
+    assert "symbol" not in v1 and "replication_mode" not in v1 and "validations" not in v1
     with sqlite3.connect(db) as con:
         con.executescript(v1)
         con.execute("PRAGMA user_version = 1")
@@ -203,7 +204,7 @@ def test_v1_runs_log_is_migrated(tmp_path):
     assert store.list() == []
     with sqlite3.connect(db) as con:
         cols = {r[1] for r in con.execute("PRAGMA table_info(runs)")}
-        assert {"symbol", "paper_mode"} <= cols
+        assert {"symbol", "replication_mode"} <= cols and "paper_mode" not in cols
         tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        assert "validations" in tables
-        assert con.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert {"validations", "promotions"} <= tables
+        assert con.execute("PRAGMA user_version").fetchone()[0] == 4

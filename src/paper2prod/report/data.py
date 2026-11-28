@@ -239,7 +239,7 @@ def build(
     for r in runs.list(strategy=v.strategy):
         if r.status != "ok" or not r.metrics:
             continue
-        if r.paper_mode:
+        if r.replication_mode:
             paper_rows.append(r)
             continue
         key = json.dumps(r.params, sort_keys=True)
@@ -304,8 +304,12 @@ def build(
     if chosen is not None and chosen.git_dirty:
         commit += " + uncommitted changes"
 
+    from paper2prod.promotion import log_for
+
+    standing = log_for(paths).active().get(v.strategy)
     return {
         "v": v,
+        "promotion": standing if standing and standing.get("validation_id") == v.id else None,
         "title": title,
         "strategy_id": v.strategy,
         "paper": paper,

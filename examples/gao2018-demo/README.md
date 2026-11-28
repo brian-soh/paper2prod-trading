@@ -22,7 +22,7 @@ about -7% to +8%. Telling the two apart is the job of the Gate 1 tests, not of o
 backtest: with the effect planted the permutation tests pass; with none they don't.
 
 `strategy.yaml` names a `paper_version` (`long_only: false`): the Replication test runs it in
-research-only paper mode, where it also shorts after a negative first half hour.
+research-only replication mode, where it also shorts after a negative first half hour.
 
 Open the runs in the research app (`uv run p2p app`, then **Runs**) to see each buy and sell,
 and the `first_half_hour_ret` signal, on the chart.

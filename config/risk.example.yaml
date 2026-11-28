@@ -1,0 +1,23 @@
+# Copy to config/risk.yaml (gitignored) and fill in YOUR OWN values. It ships blank on purpose:
+# no value here is a default or a suggestion.
+#
+# Gate 1 promotion needs account.sizing_capital and the strategy's cash_share; paper and live
+# trading (phase 2) will refuse to start until every value they use is set.
+# Money is a quoted string, e.g. "1200"; shares are fractions, e.g. "0.5" for 50%.
+
+account:
+  # The fixed capital strategies are sized from, in your base currency. A setting you choose,
+  # not the account's net liquidation value, so paper results don't drift with the paper balance.
+  sizing_capital: null
+
+# Account-wide limits for the phase 2 risk layer. It can only block or shrink orders.
+limits:
+  max_daily_loss: null          # money: halt new entries for the day once lost
+  max_open_positions: null      # count
+  max_position_share: null      # fraction of sizing capital in any one position
+  max_orders_per_minute: null   # count
+
+# One entry per promoted strategy, by its ID.
+strategies: {}
+#  my-strategy-id:
+#    cash_share: null           # fraction of settled cash this strategy may use (all strategies <= 1)

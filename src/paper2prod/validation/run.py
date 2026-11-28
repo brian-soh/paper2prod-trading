@@ -10,7 +10,7 @@ What it does, in order:
    every night and can't see ahead, this reads each variant's own run instead of re-running.
 3. **Post-publication, cost stress, replication.** The chosen variant after the paper's
    publication date; the chosen variant again at no costs and at 2x costs (logged runs); and
-   the paper's own version (research-only paper mode) over the paper's sample period.
+   the paper's own version (research-only replication mode) over the paper's sample period.
 4. **Deflated Sharpe** of the chosen variant, counting every distinct param set ever run for the
    strategy. **Trade reshuffle** of the sessions it traded, for the drawdown band.
 5. **Permutations.** Shuffles the prices (``validation.shuffle``) N times and repeats the fit and
@@ -492,7 +492,12 @@ def _real_phase(
     # Deflated Sharpe: every distinct param set ever run for this strategy is a trial.
     trials: dict[str, float] = {}
     for r in runs.list(strategy=d.id):
-        if r.status != "ok" or r.paper_mode or not r.metrics or r.metrics.get("sharpe") is None:
+        if (
+            r.status != "ok"
+            or r.replication_mode
+            or not r.metrics
+            or r.metrics.get("sharpe") is None
+        ):
             continue
         key = json.dumps(r.params, sort_keys=True)
         if key not in trials or r.cost_level == "1x":
@@ -512,7 +517,10 @@ def _real_phase(
         trade_r, n=tr.n_reshuffles, band=tr.band, pause_pct=tr.auto_pause_percentile
     )
 
+    from paper2prod.backtest.strategies import platform_uncommitted
+
     real = {
+        "platform_dirty": bool(platform_uncommitted(paths.base)),
         "run_ids": run_ids,
         "sessions": sessions,
         "variants": variants,
@@ -586,7 +594,7 @@ def _replication(
         say,
         params=params,
         costs=costs,
-        paper_mode=d.paper_version is not None,
+        replication_mode=d.paper_version is not None,
     )
     out.update(
         run_id=res.run.id,
@@ -822,5 +830,6 @@ def _score(rules, real, perms, n_perm, version) -> dict[str, Any]:
         "n_permutations": n_perm,
         "synthetic": real["synthetic"],
         "snapshot_id": real["snapshot_id"],
+        "platform_dirty": real.get("platform_dirty"),
         "tests": cards,
     }

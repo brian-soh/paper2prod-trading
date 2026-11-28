@@ -53,8 +53,8 @@ benchmark_window:           # optional: the report's buy-and-hold window (else i
 
 `search` lists values for params already in `params`. Validation runs every combination and
 keeps the best, and the deflated Sharpe counts each one, so try only what the paper gives you
-reason to. `paper_version` overrides params for a run in research-only *paper mode*, where
-`sell` may open a short; check `self.paper_mode` before shorting. See [validation.md](validation.md).
+reason to. `paper_version` overrides params for a run in research-only *replication mode*, where
+`sell` may open a short; check `self.replication_mode` before shorting. See [validation.md](validation.md).
 
 ## The code
 

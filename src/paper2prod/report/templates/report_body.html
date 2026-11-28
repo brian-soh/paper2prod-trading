@@ -19,9 +19,11 @@
     {% if non_pass %}
     <ul class="r-reasons">{% for t in non_pass %}<li><strong>{{ t.name }}</strong> ({{ t.state }}): {{ t.result }}</li>{% endfor %}</ul>
     {% endif %}
-    <p class="small">Only you pass a gate. {% if gate_eligible %}This validation can count toward Gate 1.{% else %}This one can't count toward Gate 1{% if synthetic %}: synthetic data{% endif %}{% if demo %}{{ ',' if synthetic else ':' }} a demo strategy{% endif %}{% if quick %}{{ ',' if synthetic or demo else ':' }} --quick{% endif %}.{% endif %}</p>
+    <p class="small">Only you pass a gate.{% if promotion %} <strong>Promoted to IBKR paper trading on {{ promotion.at[:10] }}</strong> ({{ promotion.id }}).{% endif %} {% if gate_eligible %}This validation can count toward Gate 1.{% else %}This one can't count toward Gate 1{% if synthetic %}: synthetic data{% endif %}{% if demo %}{{ ',' if synthetic else ':' }} a demo strategy{% endif %}{% if quick %}{{ ',' if synthetic or demo else ':' }} --quick{% endif %}.{% endif %}</p>
   </div>
-  <span class="btn btn-disabled" aria-disabled="true" title="Promotion arrives in M7">Open Gate 1 review</span>
+  {% if in_app and promotion %}<span class="tag">PROMOTED</span>
+  {% elif in_app %}<a class="btn" href="/reports/{{ v.id }}/promote">Open Gate 1 review</a>
+  {% else %}<span class="btn btn-disabled" aria-disabled="true" title="Promote in the research app: uv run p2p app">Gate 1 review: in the app</span>{% endif %}
 </section>
 
 <section class="r-section" aria-labelledby="h-score">

@@ -251,7 +251,7 @@ def test_a_full_validation_scores_all_eight_tests(project):
     runs = RunStore(project / "data" / "p2p.db")
     assert sorted(v.run_ids) == sorted(r.id for r in runs.list(strategy="gao2018-demo"))
     assert len(v.run_ids) == 4  # the fit, none, 2x, the paper version
-    paper_runs = [x for x in runs.list(strategy="gao2018-demo") if x.paper_mode]
+    paper_runs = [x for x in runs.list(strategy="gao2018-demo") if x.replication_mode]
     assert len(paper_runs) == 1 and paper_runs[0].start == "2024-01-02"
     assert paper_runs[0].cost_level == "none" and rep["costs"] == "none"  # like the paper's Sharpe
     folder = project / "data" / "validations" / v.id
@@ -260,11 +260,13 @@ def test_a_full_validation_scores_all_eight_tests(project):
     assert ValidationStore(runs).list()[0].id == v.id
 
 
-def test_paper_mode_shorts_and_the_tradable_version_never_does(project):
+def test_replication_mode_shorts_and_the_tradable_version_never_does(project):
     s = settings(project)
     kw = {"base_dir": project, "costs_path": project / "costs.yaml"}
     paper = run_backtest(
-        RunRequest("gao2018-demo", data="synthetic", paper_mode=True, params={"long_only": False}),
+        RunRequest(
+            "gao2018-demo", data="synthetic", replication_mode=True, params={"long_only": False}
+        ),
         s,
         **kw,
     )
@@ -273,9 +275,9 @@ def test_paper_mode_shorts_and_the_tradable_version_never_does(project):
     )
     first_side = pd.read_parquet(paper.folder / "fills.parquet").groupby("session")["side"].first()
     assert (first_side == "sell").any()  # opened shorts
-    assert paper.run.paper_mode and any("PAPER MODE" in w for w in paper.run.warnings)
+    assert paper.run.replication_mode and any("REPLICATION MODE" in w for w in paper.run.warnings)
     t_first = pd.read_parquet(tradable.folder / "fills.parquet").groupby("session")["side"].first()
-    assert (t_first == "buy").all()  # long_only False alone can't short outside paper mode
+    assert (t_first == "buy").all()  # long_only False alone can't short outside replication mode
 
 
 def test_resume_carries_on_without_redoing_the_real_runs(project, monkeypatch):

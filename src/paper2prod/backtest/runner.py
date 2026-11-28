@@ -63,7 +63,7 @@ class RunRequest:
     params: dict[str, Any] = field(default_factory=dict)
     bars_only: bool = False
     # Research only: the paper's own version, shorts allowed (Replication test). Never tradable.
-    paper_mode: bool = False
+    replication_mode: bool = False
 
 
 @dataclass
@@ -259,7 +259,7 @@ def run_backtest(
         commission_plan=costs_cfg.schedule if costs_cfg else None,
         costs_hash=costs_hash,
         bars_only=req.bars_only,
-        paper_mode=req.paper_mode,
+        replication_mode=req.replication_mode,
         starting_cash=str(starting_cash),
         params=params,
         git_commit=repo.commit,
@@ -313,7 +313,7 @@ def run_backtest(
         req.data == "real"
         and d.paper_id
         and not d.demo
-        and not req.paper_mode
+        and not req.replication_mode
         and library is not None
     ):
         try:
@@ -361,7 +361,7 @@ def _execute(
         cost_level=req.costs,
         starting_cash=starting_cash,
         bars_only=req.bars_only,
-        paper_mode=req.paper_mode,
+        replication_mode=req.replication_mode,
     )
     warnings.extend(result.warnings)
     _write_frames(folder, result.fills, result.daily, result.signals, result.signal_on_price)
@@ -446,11 +446,11 @@ def simulate(
     cost_level: CostLevel,
     starting_cash: Decimal,
     bars_only: bool = False,
-    paper_mode: bool = False,
+    replication_mode: bool = False,
 ) -> SimResult:
     """Run one strategy on loaded data, in memory. Records nothing; ``run_backtest`` does.
 
-    ``paper_mode`` is research only: the paper's own version, with shorts allowed, on a
+    ``replication_mode`` is research only: the paper's own version, with shorts allowed, on a
     margin account with no settlement. It exists for the Replication test and is never tradable.
     """
     from nautilus_trader.backtest.engine import BacktestEngine, BacktestEngineConfig
@@ -474,7 +474,7 @@ def simulate(
     engine.add_venue(
         Venue(venue),
         oms_type=OmsType.NETTING,
-        account_type=AccountType.MARGIN if paper_mode else AccountType.CASH,
+        account_type=AccountType.MARGIN if replication_mode else AccountType.CASH,
         base_currency=USD,
         starting_balances=[Money(starting_cash, USD)],
         default_leverage=Decimal(1),
@@ -502,7 +502,7 @@ def simulate(
         )
         return cost.total
 
-    ledger = PlainCash(starting_cash) if paper_mode else SettledCash(cal, starting_cash)
+    ledger = PlainCash(starting_cash) if replication_mode else SettledCash(cal, starting_cash)
     ctx = TradingContext(
         calendar=cal,
         sessions=sessions,
@@ -510,7 +510,7 @@ def simulate(
         estimate_fees=estimate,
         slippage_ticks=1 if cost_level == "2x" else 0,
         fill_costs=fee_model.last_fill,
-        paper_mode=paper_mode,
+        replication_mode=replication_mode,
     )
     try:
         config = config_cls(symbol=definition.symbol, venue=venue, **params)
@@ -537,7 +537,7 @@ def simulate(
                 "would go negative; the settled-cash guard is meant to prevent that, so please "
                 "report it"
             )
-        if not paper_mode:
+        if not replication_mode:
             balance = account.balance_total(USD).as_decimal()
             if balance != ledger.total:
                 raise BacktestError(
@@ -548,8 +548,8 @@ def simulate(
     finally:
         engine.dispose()
 
-    if paper_mode:
-        warnings.append("PAPER MODE: the paper's own version, research only (shorts allowed)")
+    if replication_mode:
+        warnings.append("REPLICATION MODE: the paper's own version, research only (shorts allowed)")
     if ctx.blocked:
         warnings.append(
             "orders blocked: " + ", ".join(f"{k} x{v}" for k, v in sorted(ctx.blocked.items()))

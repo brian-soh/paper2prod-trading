@@ -64,7 +64,11 @@ paper → spec → strategy code → backtest → **Gate 1** → paper trading �
 - **The Pipeline**, the research app's home page: every paper and strategy by stage, with the
   gates between them.
 
-**Still to come:** promotion with a typed confirmation (M7), then paper and live trading through IB Gateway behind a risk layer, a
+- **Gate 1 promotion**: your decision, typed and noted. Every test that didn't pass is
+  acknowledged one by one, stale code and unset risk values are refused, and each decision is
+  pinned to its commit in a hash-chained, append-only log.
+
+**Still to come:** paper and live trading through IB Gateway behind a risk layer, a
 three-layer kill switch and a phone-first monitor.
 
 Scope: Interactive Brokers, US stocks and ETFs, long only, intraday. It's built to be forked
@@ -83,7 +87,7 @@ and configured: your timezone, currency, account and limits all live in config.
 | M5a Gate 1 validation: the eight tests, `p2p validate`, `gates.yaml` v0.4 | ✅ done |
 | M5b Pipeline (home page) and validation page | ✅ done |
 | M6 Gate 1 report: one self-contained HTML file per validation, and the Reports tab | ✅ done |
-| M7 Promotion and the Gate 1 review screen | next |
+| M7 Promotion: the Gate 1 review, `p2p promote`, the append-only promotions log | ✅ done |
 | Paper trading, monitor, live | later |
 
 ## Quickstart
@@ -147,16 +151,22 @@ with no edge planted, the permutation tests can't tell it from noise.
    uv run p2p report <validation-id>                   # re-write its report file
    ```
 
+6. **Decide at Gate 1.** Read the report, set your own risk values in `config/risk.yaml`
+   (copied from `risk.example.yaml`, which ships blank), then promote in the app (the report's
+   **Open Gate 1 review**) or with `uv run p2p promote <strategy-id>`. See
+   [guide/promotion.md](guide/promotion.md).
+
 Your library, strategies, data and runs stay in gitignored folders (`library/`, `strategies/`,
 `data/`), so a fork never publishes them.
 
 ### Guides
 
 - [guide/setup.md](guide/setup.md): market data, synthetic and from Databento
-- [guide/config-reference.md](guide/config-reference.md): `settings.yaml`, `costs.yaml`, `gates.yaml`
+- [guide/config-reference.md](guide/config-reference.md): `settings.yaml`, `costs.yaml`, `gates.yaml`, `risk.yaml`
 - [guide/research-library.md](guide/research-library.md): papers, specs, citations and the spec check
 - [guide/strategies.md](guide/strategies.md): writing a strategy, the guards, signals on the chart
 - [guide/validation.md](guide/validation.md): the eight Gate 1 tests, how prices are shuffled, and the report
+- [guide/promotion.md](guide/promotion.md): Gate 1 promotion, what it refuses and what it records
 
 Run the tests with `uv run pytest`.
 

@@ -36,7 +36,7 @@ full 1,000-shuffle validation of 8 years takes the better part of an hour per va
 
 | Test | How | Pass rule (gates.yaml v0.4, proposed) |
 | --- | --- | --- |
-| Replication | The paper's own version, in research-only *paper mode* (shorts allowed), over the part of the paper's sample period the data covers, at the cost level the paper's Sharpe was quoted at (the spec's target says before or after costs), compared with the spec's **Replication target** | Sharpe within 25% of the paper's; a gap with an explanation in the spec is Partial |
+| Replication | The paper's own version, in research-only *replication mode* (shorts allowed), over the part of the paper's sample period the data covers, at the cost level the paper's Sharpe was quoted at (the spec's target says before or after costs), compared with the spec's **Replication target** | Sharpe within 25% of the paper's; a gap with an explanation in the spec is Partial |
 | In-sample permutation | The fit's best Sharpe on the real prices against the fit's best on each shuffle | p < 0.05 |
 | Walk-forward | Rolling windows of 24 months of training and 6 of testing, every 6 months: the variant best over each training window is traded over the next test window | Positive after costs overall, and in more than half the windows |
 | Walk-forward permutation | The walk-forward's out-of-sample Sharpe against the same on each shuffle | p < 0.05 |
@@ -56,13 +56,13 @@ are reordered across sessions. Timestamps stay put, so session times and flatten
 unchanged. Each session's moves are preserved; any link between time of day (or yesterday) and
 returns is broken. A real edge should beat almost every shuffle.
 
-### Paper mode
+### Replication mode
 
-The paper's own version often shorts, and the trading account can't. Paper mode is a
+The paper's own version often shorts, and the trading account can't. Replication mode is a
 research-only simulation for the Replication test: a margin account with no settlement, where
 `sell` can open a short and the platform's flatten closes it. It is never tradable, never moves
-a paper's status, and every run in it is marked PAPER MODE. A strategy opts in by naming its
-`paper_version` params in `strategy.yaml` and checking `self.paper_mode` before it shorts (see
+a paper's status, and every run in it is marked REPLICATION MODE. A strategy opts in by naming its
+`paper_version` params in `strategy.yaml` and checking `self.replication_mode` before it shorts (see
 [examples/gao2018-demo](../examples/gao2018-demo/strategy.py)).
 
 ## The report

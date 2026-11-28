@@ -13,7 +13,7 @@ params:
   long_only: true                 # the tradable demo never shorts
 
 # The paper's own version, for the Replication test: it also shorts when the signal is
-# negative. Research only (paper mode); it can never trade.
+# negative. Research only (replication mode); it can never trade.
 paper_version:
   params: {long_only: false}
   note: Long and short, as a long-short version of the rule would trade.

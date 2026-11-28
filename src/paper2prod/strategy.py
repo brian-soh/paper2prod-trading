@@ -80,7 +80,7 @@ class TradingContext:
     slippage_ticks: int = 0
     # Research-only: the paper's own version, shorts allowed, for the Replication test.
     # Never tradable; the runner gives it a margin account and a ledger with no settlement.
-    paper_mode: bool = False
+    replication_mode: bool = False
     fill_costs: dict | None = None  # client order id -> FillCost of its latest fill
     blocked: Counter = field(default_factory=Counter)
     fills: list[dict] = field(default_factory=list)
@@ -171,7 +171,7 @@ class Paper2ProdStrategy(Strategy):
         if qty > 0:
             self.p2p.forced_flattens += 1
             self._submit(OrderSide.SELL, qty, None, tag="forced_flatten")
-        elif qty < 0:  # only in paper mode
+        elif qty < 0:  # only in replication mode
             self.p2p.forced_flattens += 1
             self._submit(OrderSide.BUY, -qty, None, tag="forced_flatten")
 
@@ -341,15 +341,15 @@ class Paper2ProdStrategy(Strategy):
         now = self.clock.utc_now()
         if window is None or not (window[0] <= now <= window[2]):
             return self._block("sell outside hours")
-        if not self.p2p.paper_mode and shares > self.position - self._working_sells():
+        if not self.p2p.replication_mode and shares > self.position - self._working_sells():
             return self._block("long only")
         self._submit(OrderSide.SELL, shares, limit, tag="strategy")
         return True
 
     @property
-    def paper_mode(self) -> bool:
+    def replication_mode(self) -> bool:
         """True in a research-only run of the paper's own version (shorts allowed)."""
-        return bool(self.p2p and self.p2p.paper_mode)
+        return bool(self.p2p and self.p2p.replication_mode)
 
     def flatten(self) -> None:
         """Cancel working orders and close the whole position at market."""
@@ -359,7 +359,7 @@ class Paper2ProdStrategy(Strategy):
         qty = self.position
         if qty > 0:
             self.sell(qty)
-        elif qty < 0:  # only in paper mode
+        elif qty < 0:  # only in replication mode
             self.buy(-qty)
 
     def _submit(self, side: OrderSide, shares: int, limit: Decimal | None, *, tag: str):

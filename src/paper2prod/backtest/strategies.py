@@ -47,7 +47,7 @@ MAX_SEARCH_VARIANTS = 50
 
 
 class PaperVersion(BaseModel):
-    """The paper's own version: param overrides run in research-only paper mode."""
+    """The paper's own version: param overrides run in research-only replication mode."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -245,3 +245,29 @@ def git_state(path: Path) -> GitState:
     dirty = bool(diff.strip())
     diff_hash = f"sha256:{hashlib.sha256(diff.encode()).hexdigest()[:16]}" if dirty else None
     return GitState(commit.strip(), dirty, diff_hash)
+
+
+# The files a run's behaviour depends on, besides the strategy folder (which code_hash covers).
+PLATFORM_PATHS = ("src", "pyproject.toml", "uv.lock")
+
+
+def _git(path: Path, *args: str) -> str | None:
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(path), *args], capture_output=True, text=True, timeout=10
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout if out.returncode == 0 else None
+
+
+def platform_uncommitted(base: Path) -> list[str]:
+    """Platform files with uncommitted changes (empty when clean, or with no git)."""
+    out = _git(base, "status", "--porcelain", "--", *PLATFORM_PATHS) or ""
+    return [line[3:] for line in out.splitlines() if line.strip()]
+
+
+def platform_changed_since(base: Path, commit: str) -> list[str] | None:
+    """Platform files committed since ``commit``; None if the commit isn't in this repo."""
+    out = _git(base, "diff", "--name-only", commit, "HEAD", "--", *PLATFORM_PATHS)
+    return None if out is None else out.split()

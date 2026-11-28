@@ -7,6 +7,19 @@
 {% endblock %}
 {% block main %}
 <nav class="breadcrumb"><a href="/reports">Reports</a> / <a href="/reports?strategy={{ v.strategy }}" class="mono">{{ v.strategy }}</a> / <span class="mono">{{ v.id }}</span></nav>
+{% include "partials/messages.html" %}
+{% if promotion %}
+<div class="banner banner-good" role="status"><span class="icon" aria-hidden="true">✓</span>
+  <div class="grow"><strong>Promoted to IBKR paper trading</strong> on {{ promotion.at[:10] }} ({{ promotion.id }}), at commit <span class="mono">{{ (promotion.git_commit or '')[:7] }}</span>. Your note: “{{ promotion.note }}”
+    <details class="revoke"><summary>Revoke…</summary>
+      <form method="post" action="/strategies/{{ v.strategy }}/revoke">
+        <input type="hidden" name="back" value="/reports/{{ v.id }}">
+        <label class="field"><span>Why you're revoking it (saved with the decision)</span><textarea name="note" rows="2" required></textarea></label>
+        <button class="btn btn-small btn-danger" type="submit">Revoke promotion</button>
+      </form>
+    </details></div>
+</div>
+{% endif %}
 <p class="small faint">Also saved as a self-contained file: <span class="mono">uv run p2p report {{ v.id }}</span> writes <span class="mono">data/reports/{{ v.id }}.html</span>.</p>
 {{ body|safe }}
 {% endblock %}

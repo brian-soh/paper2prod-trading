@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% set nav = 'reports' %}
+{% block title %}Gate 1 review · {{ title }}{% endblock %}
+{% block main %}
+<nav class="breadcrumb"><a href="/reports">Reports</a> / <a href="/reports/{{ v.id }}" class="mono">{{ v.id }}</a> / Gate 1 review</nav>
+<div class="review">
+  <p class="r-kicker small faint">Gate 1 · report <span class="mono">{{ v.id }}</span></p>
+  <h1>Move {{ title }} to paper trading</h1>
+  <p class="review-sub">IBKR paper account. Nothing moves until you confirm.{% if rv.pin.git_commit %} Paper trading runs commit <span class="mono">{{ rv.pin.git_commit[:7] }}</span> and strategy code <span class="mono">{{ rv.pin.code_hash }}</span> exactly.{% endif %}</p>
+
+  {% include "partials/messages.html" %}
+
+  {% if rv.refusals %}
+  <div class="banner banner-error" role="alert"><span class="icon" aria-hidden="true">!</span>
+    <div><strong>This can't be promoted.</strong>
+      <ul class="review-list">{% for r in rv.refusals %}<li>{{ r }}</li>{% endfor %}</ul></div>
+  </div>
+  {% endif %}
+
+  <section class="card review-card" aria-labelledby="ev-h">
+    <h2 class="h3" id="ev-h">Evidence from the report</h2>
+    <ul class="evidence">
+      {% for e in rv.evidence %}
+      <li class="ev-{{ e.state }}"><span class="ev-icon" aria-hidden="true">{{ {'pass': '✓', 'partial': '!', 'fail': '×'}.get(e.state, 'i') }}</span>
+        <div><strong>{{ e.title }}</strong><div class="small">{{ e.detail }}</div></div></li>
+      {% endfor %}
+    </ul>
+    <p class="small"><a href="/reports/{{ v.id }}">Read the full report</a> before you decide.</p>
+  </section>
+
+  <form method="post" action="/reports/{{ v.id }}/promote" class="card review-card" data-promote data-expect="{{ rv.strategy_id }}">
+    {% if rv.acks %}
+    <h2 class="h3">Results that didn't pass</h2>
+    {% for a in rv.acks %}
+    <label class="ack ack-{{ a.state }}"><input type="checkbox" name="ack" value="{{ a.key }}" required {% if a.key in form.get('ack', []) %}checked{% endif %} {% if rv.refusals %}disabled{% endif %}>
+      <span>{{ a.text }}</span></label>
+    {% endfor %}
+    {% endif %}
+
+    <h2 class="h3">Paper trading setup</h2>
+    <dl class="setup">
+      {% for row in rv.setup %}<div class="{{ '' if row.ok else 'setup-missing' }}"><dt>{{ row.k }}</dt><dd class="mono">{{ row.v }}</dd></div>{% endfor %}
+    </dl>
+    <p class="small faint">Sizing capital and the cash share come from <span class="mono">config/risk.yaml</span>, which only you fill in. Change them there; this page never does.</p>
+    {% for w in rv.warnings %}
+    <div class="banner banner-warn" role="status"><span class="icon" aria-hidden="true">!</span><div>{{ w }}</div></div>
+    {% endfor %}
+
+    <label class="field"><span>Why you're promoting it (saved with the decision)</span>
+      <textarea name="note" rows="3" required {% if rv.refusals %}disabled{% endif %}>{{ form.get('note', '') }}</textarea></label>
+    <label class="field"><span>Type <span class="mono">{{ rv.strategy_id }}</span> to confirm</span>
+      <input type="text" name="confirm" class="mono" autocomplete="off" required value="{{ form.get('confirm', '') }}" {% if rv.refusals %}disabled{% endif %}></label>
+    <p class="small faint">Logged to <span class="mono">data/promotions.jsonl</span> with your note, report <span class="mono">{{ v.id }}</span>, the report file's hash{% if rv.pin.git_commit %} and commit <span class="mono">{{ rv.pin.git_commit[:7] }}</span>{% endif %}.</p>
+    <div class="form-actions">
+      <a class="btn" href="/reports/{{ v.id }}">Cancel</a>
+      <button class="btn btn-primary" type="submit" data-promote-submit disabled>Promote to paper trading</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

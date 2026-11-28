@@ -39,3 +39,26 @@
     }
   });
 })();
+
+/* Gate 1 review: the Promote button stays disabled until every acknowledgement is ticked,
+   the note is written and the strategy ID is typed exactly. The server checks it all again. */
+(function () {
+  "use strict";
+  const form = document.querySelector("form[data-promote]");
+  if (!form) return;
+  const button = form.querySelector("[data-promote-submit]");
+  const expect = form.dataset.expect;
+  function update() {
+    const acks = Array.from(form.querySelectorAll('input[name="ack"]'));
+    const note = form.querySelector('textarea[name="note"]');
+    const typed = form.querySelector('input[name="confirm"]');
+    const ready =
+      acks.every((a) => a.checked && !a.disabled) &&
+      note && !note.disabled && note.value.trim() !== "" &&
+      typed && typed.value.trim() === expect;
+    button.disabled = !ready;
+  }
+  form.addEventListener("input", update);
+  form.addEventListener("change", update);
+  update();
+})();

@@ -84,6 +84,15 @@ def config_check(
         typer.echo(f"OK  {costs_path}")
         gates = load_gates(gates_path)
         typer.echo(f"OK  {gates_path} (rules v{gates.version})")
+        from paper2prod.config import load_risk
+
+        risk_path = config_dir() / ("risk.example.yaml" if example else "risk.yaml")
+        if load_risk(risk_path) is None:
+            typer.echo(
+                f"--  {risk_path} not created yet (needed to promote; see risk.example.yaml)"
+            )
+        else:
+            typer.echo(f"OK  {risk_path}")
     except ConfigError as exc:
         typer.echo(f"ERROR  {exc}", err=True)
         raise typer.Exit(code=1) from exc
@@ -786,6 +795,129 @@ def report_cmd(
         typer.echo(f"ERROR  {exc}", err=True)
         raise typer.Exit(code=1) from exc
     typer.echo(f"Wrote {path}")
+
+
+# --- promote (Gate 1) -------------------------------------------------------------------------
+
+
+@app.command("promote")
+def promote_cmd(
+    strategy: Annotated[str, typer.Argument(help="The strategy to move to IBKR paper trading.")],
+    validation: Annotated[
+        str | None, typer.Option(help="The validation to promote on (default: the latest).")
+    ] = None,
+    note: Annotated[str | None, typer.Option(help="Why you're promoting (or revoking) it.")] = None,
+    ack: Annotated[
+        list[str] | None,
+        typer.Option(help="Acknowledge a test that didn't pass, by key. Repeatable."),
+    ] = None,
+    confirm: Annotated[str | None, typer.Option(help="The strategy ID, typed to confirm.")] = None,
+    revoke: Annotated[
+        bool, typer.Option("--revoke", help="Withdraw this strategy's promotion instead.")
+    ] = False,
+) -> None:
+    """Gate 1: promote a strategy to IBKR paper trading. Only you pass a gate.
+
+    Shows the evidence and the setup, then asks you to acknowledge every test that didn't pass,
+    write a note and type the strategy ID. Refuses demos, synthetic or --quick validations,
+    stale code and unset risk values. Logged to data/promotions.jsonl.
+    """
+    from paper2prod.config import load_gates, load_risk
+    from paper2prod.promotion import PromotionError, review
+    from paper2prod.promotion import promote as do_promote
+    from paper2prod.promotion import revoke as do_revoke
+
+    settings = _settings_or_exit()
+    library = _paper_store(settings)
+    if revoke:
+        text = note or typer.prompt("Why are you revoking it? (saved with the decision)")
+        try:
+            rec = do_revoke(strategy, settings, note=text, library=library)
+        except PromotionError as exc:
+            typer.echo(f"ERROR  {exc}", err=True)
+            raise typer.Exit(code=1) from exc
+        typer.echo(
+            f"Revoked {strategy}'s Gate 1 promotion ({rec['revokes']}). Logged as {rec['id']}."
+        )
+        return
+    try:
+        risk, gates = load_risk(), load_gates()
+    except ConfigError as exc:
+        typer.echo(f"ERROR  {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    rv = review(
+        strategy, settings, validation_id=validation, library=library, risk=risk, gates=gates
+    )
+    v = rv.validation
+    typer.echo(f"Gate 1 review · {strategy}" + (f" · validation {v.id}" if v else ""))
+    for e in rv.evidence:
+        mark = {"pass": "✓", "partial": "!", "fail": "\u00d7"}.get(e["state"], "·")
+        typer.echo(f"  {mark} {e['title']}: {e['detail']}")
+    if rv.setup:
+        typer.echo("Setup")
+        for row in rv.setup:
+            typer.echo(f"  {row['k']:<32} {row['v']}")
+    for w in rv.warnings:
+        typer.echo(f"WARNING  {w}")
+    if rv.refusals:
+        for r in rv.refusals:
+            typer.echo(f"REFUSED  {r}", err=True)
+        raise typer.Exit(code=1)
+    given = set(ack or [])
+    for a in rv.acks:
+        if a.key in given:
+            continue
+        if not typer.confirm(a.text, default=False):
+            typer.echo("Not promoted: every result that didn't pass needs your acknowledgement.")
+            raise typer.Exit(code=1)
+        given.add(a.key)
+    text = note or typer.prompt("Why you're promoting it (saved with the decision)")
+    typed = confirm or typer.prompt(f"Type {strategy} to confirm")
+    try:
+        rec = do_promote(
+            strategy,
+            settings,
+            note=text,
+            typed_id=typed,
+            acknowledged=given,
+            validation_id=v.id,
+            library=library,
+            risk=risk,
+            gates=gates,
+        )
+    except PromotionError as exc:
+        typer.echo(f"ERROR  {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(
+        f"Promoted {strategy} to IBKR paper trading (Gate 1). Logged as {rec['id']}, "
+        f"commit {(rec.get('git_commit') or '')[:7]}, report {rec['report']}."
+    )
+    typer.echo("Nothing trades yet: the paper node arrives in phase 2.")
+
+
+@app.command("promotions")
+def promotions_cmd() -> None:
+    """List every promotion and revoke, oldest first, and check the log hasn't been edited."""
+    from paper2prod.backtest.runner import Paths
+    from paper2prod.promotion import PromotionError, log_for
+
+    log = log_for(Paths(Path.cwd().resolve(), _settings_or_exit()))
+    records = log.records()
+    if not records:
+        typer.echo("No promotions yet. Promote with: uv run p2p promote <strategy-id>")
+        return
+    for r in records:
+        what = f"{r['from_stage']} -> {r['to_stage']}"
+        typer.echo(
+            f"{r['at']}  {r['kind']:<8} {r['strategy']:<22} gate {r['gate']}  {what}  {r['id']}"
+        )
+        typer.echo(f"{'':<27}note: {r['note']}")
+    try:
+        log.verify()
+        typer.echo(f"OK  {log.path}: {len(records)} records, history intact")
+    except PromotionError as exc:
+        typer.echo(f"ERROR  {exc}", err=True)
+        raise typer.Exit(code=1) from exc
 
 
 if __name__ == "__main__":
