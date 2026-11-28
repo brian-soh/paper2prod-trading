@@ -195,8 +195,11 @@ def test_open_losses_count_toward_the_daily_loss():
     r = layer()
     r.on_fill("s1", "SPY", "buy", 4, D(100), D(0), T0)
     r.mark("SPY", D(87))
-    r.on_fill("s2", "SPY", "buy", 0, D(87), D(0), T0)  # any fill re-checks the day
-    assert r.day_result() == D(-52) and r.halted
+    assert r.day_result() == D(-52)
+    # No fill is needed: the next entry is checked against the day's result as it stands.
+    blocked = entry(r, 1, strategy="s2", symbol="QQQ", price=D(50))
+    assert blocked.rule == "halted" and r.halted
+    assert [e.action for e in r.events] == ["halt", "block"]
 
 
 def test_manual_halt_and_pause():

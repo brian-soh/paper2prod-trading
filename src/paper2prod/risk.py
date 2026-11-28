@@ -257,6 +257,9 @@ class RiskLayer:
         def block(rule: str, reason: str) -> Decision:
             return self._record(strategy, symbol, shares, Decision("block", 0, rule, reason), at)
 
+        # An open position can fall through the daily loss limit with no fill to trigger the
+        # check, so the day's result is looked at again before every entry.
+        self._check_daily_loss(strategy, symbol, at)
         if self.halted:
             return block("halted", f"new entries are halted: {self.halted}")
         if strategy in self.paused:
