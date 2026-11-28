@@ -225,3 +225,11 @@ def test_replication_target_needs_a_citation_that_checks_out(store):
     store.save_spec(spec)
     check = check_paper(store, pid)
     assert check.ok and any(i.field == "replication" for i in check.warnings)
+
+
+@pytest.mark.parametrize("quote", ["-", "\N{EM DASH} \N{EM DASH}", "\N{SOFT HYPHEN}", "- -- -"])
+def test_a_quote_of_only_dashes_is_empty_not_found_everywhere(store, quote):
+    # Matching ignores hyphens and whitespace, so such a quote has nothing left to look for.
+    pid = add_paper(store)
+    store.save_spec(full_spec(pid, costs=(2, quote)))
+    assert errors(check_paper(store, pid)) == ["costs: p. 2: the quote is empty"]

@@ -171,7 +171,9 @@ def check_spec(spec: Spec, paper=None, pdf_path: Path | None = None) -> SpecChec
 def _check_citation(out: SpecCheck, pages: list[str] | None, key: str, c) -> None:
     where = f"p. {c.page}"
     quote = c.quote.strip()
-    if not quote:
+    # Matching ignores whitespace and hyphens, so a quote made only of those has nothing left
+    # to look for (and an empty string would be "found" on every page).
+    if not quote or not normalize(quote):
         out.errors.append(Issue(key, f"{where}: the quote is empty"))
         return
     if len(quote.split()) < MIN_QUOTE_WORDS:
