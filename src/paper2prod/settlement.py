@@ -4,10 +4,11 @@ A buy may use settled cash only. A sale's proceeds (after commission and fees) s
 number of sessions after the trade date: T+2 for trades before 2024-05-28, T+1 from then on,
 when the SEC's shortened settlement cycle took effect (SEC Release 34-96930).
 
-Known approximation: settlement follows bank business days, but sessions here come from the
-exchange calendar. On the few days the exchange is open and banks are closed (Columbus Day,
-Veterans Day), this releases cash one day early. Strategies that recycle the same cash
-every day are the only ones this can affect.
+Settlement follows bank business days, not exchange sessions. On Columbus Day and Veterans Day
+the exchange is open and banks are closed: trades happen, but nothing settles (DTCC's holiday
+notices: "although there is no settlement, NSCC will be open to receive and process trades").
+Those two days are skipped when counting the lag, so cash is never released a day early.
+Every other bank holiday is an exchange holiday too, and the exchange calendar covers it.
 """
 
 from __future__ import annotations
@@ -20,6 +21,19 @@ from paper2prod.calendar import TradingCalendar
 
 T_PLUS_1_FROM = date(2024, 5, 28)
 ZERO = Decimal(0)
+
+
+def is_bank_holiday_session(day: date) -> bool:
+    """Whether banks are closed on a day the exchange trades: Columbus Day or Veterans Day.
+
+    Columbus Day is the second Monday of October. Veterans Day is November 11; on a Sunday
+    banks observe it on the Monday, and on a Saturday no weekday is taken.
+    """
+    if day.month == 10:
+        return day.weekday() == 0 and 8 <= day.day <= 14
+    if day.month == 11:
+        return (day.day == 11 and day.weekday() < 5) or (day.day == 12 and day.weekday() == 0)
+    return False
 
 
 def settlement_lag(trade_date: date) -> int:
@@ -44,7 +58,13 @@ class SettledCash:
         return self.settled + self.unsettled
 
     def settle_date(self, trade_date: date) -> date:
-        return self.calendar.session_after(trade_date, settlement_lag(trade_date))
+        """The settlement date: the lag counted in sessions on which banks are open."""
+        left, day = settlement_lag(trade_date), trade_date
+        while left:
+            day = self.calendar.session_after(day, 1)
+            if not is_bank_holiday_session(day):
+                left -= 1
+        return day
 
     def roll(self, session: date) -> None:
         """Release every amount due on or before ``session`` (call at each session's open)."""

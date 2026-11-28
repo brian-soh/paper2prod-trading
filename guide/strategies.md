@@ -104,8 +104,8 @@ They can only block or flatten, never add an order:
 
 - **Long only:** a sell can't exceed the shares held, minus sells already working.
 - **Settled cash:** a buy can't cost more than settled cash. Sale proceeds settle T+2 for trades
-  before 2024-05-28 and T+1 from then on, counted in exchange sessions. (Banks close on a couple
-  of days the exchange opens, so cash can come back one day early on those days.)
+  before 2024-05-28 and T+1 from then on, counted in exchange sessions on which banks are open:
+  Columbus Day and Veterans Day are trading days, but nothing settles on them.
 - **Hours:** buys from the open to flatten time, sells until the close, from the exchange
   calendar.
 - **Today's price:** a market order waits for a quote stamped at or after today's open. In
