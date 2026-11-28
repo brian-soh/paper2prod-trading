@@ -231,12 +231,26 @@ def _stock(symbol: str):
     return c
 
 
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
 def ib_session(host: str, port: int, client_id: int, timeout: float = 15.0) -> Session:
     """A synchronous IBKR API session on its own client ID (paper port only)."""
     from paper2prod.config import PAPER_PORT
 
     if port != PAPER_PORT:
         raise GatewayError(f"only the paper port {PAPER_PORT} is allowed, not {port}")
+    if host not in LOCAL_HOSTS:
+        raise GatewayError(
+            f"the gateway is only reached on this machine ({', '.join(LOCAL_HOSTS)}), not {host}"
+        )
+    env = os.environ.get("P2P_ENV", "paper").strip().lower() or "paper"
+    if env != "paper":
+        # Live trading needs three keys and isn't built: an environment asking for anything
+        # other than paper is refused outright rather than quietly treated as paper.
+        raise GatewayError(
+            f"P2P_ENV is {env!r}: only 'paper' is supported, live trading isn't built yet"
+        )
     if not port_open(host, port):
         raise GatewayError(
             f"nothing answers on {host}:{port}: start the gateway with `uv run p2p gateway up` "

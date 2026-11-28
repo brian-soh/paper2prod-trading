@@ -396,3 +396,24 @@ def test_order_test_shows_ibkrs_own_messages():
     ib.messages = ["IBKR 399: Order will be placed at the next regular trading session"]
     rep = gw.run_order_test(ib)
     assert "IBKR 399: Order will be placed at the next regular trading session" in rep.steps
+
+
+def test_ib_session_only_connects_to_this_machine(monkeypatch):
+    tried = []
+    monkeypatch.setattr(gw, "port_open", lambda host, port: tried.append(host) or False)
+    with pytest.raises(gw.GatewayError, match="only reached on this machine"):
+        gw.ib_session("192.168.1.50", 4002, 9)
+    assert tried == []  # refused before anything is dialled
+    with pytest.raises(gw.GatewayError, match="nothing answers"):
+        gw.ib_session("127.0.0.1", 4002, 9)
+    assert tried == ["127.0.0.1"]
+
+
+def test_ib_session_refuses_any_environment_but_paper(monkeypatch):
+    monkeypatch.setattr(gw, "port_open", lambda host, port: False)
+    monkeypatch.setenv("P2P_ENV", "live")
+    with pytest.raises(gw.GatewayError, match="P2P_ENV is 'live'"):
+        gw.ib_session("127.0.0.1", 4002, 9)
+    monkeypatch.setenv("P2P_ENV", "paper")
+    with pytest.raises(gw.GatewayError, match="nothing answers"):
+        gw.ib_session("127.0.0.1", 4002, 9)
