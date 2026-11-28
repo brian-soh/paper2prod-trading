@@ -42,6 +42,12 @@ testpaths = ["tests"]
 # Import from src/ directly, so tests don't depend on the editable-install .pth file
 # (macOS can mark it hidden in iCloud-synced folders, and Python then skips it).
 pythonpath = ["src"]
+# Deprecations raised inside NautilusTrader and pandas on every backtest (a few hundred per
+# run). Silenced by message so that a new warning from our own code still stands out.
+filterwarnings = [
+    "ignore:Timestamp.utcnow is deprecated",
+    "ignore:Series.values returning an ndarray that drops timezone",
+]
 addopts = "-ra"
 
 [tool.ruff]
