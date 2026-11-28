@@ -247,6 +247,28 @@ def _money(v: Decimal) -> str:
     return f"US${v:,.2f}"
 
 
+def _result_mismatch(paths: Paths, v: Validation) -> str | None:
+    """Why the validation's scorecard can't be trusted, or None.
+
+    The scorecard lives twice: in the runs log's row, which the review reads, and in the
+    ``result.json`` the validation wrote beside its shuffles. They must say the same thing, so
+    a row edited after the fact can't turn a failed test into a pass.
+    """
+    path = paths.db.parent / "validations" / v.id / "result.json"
+    if not path.is_file():
+        return f"{path} is missing: the validation's result.json can't be checked against the row"
+    try:
+        on_disk = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return f"{path} can't be read ({exc}): result.json can't be checked against the row"
+    if json.loads(json.dumps(v.result, default=str)) != on_disk:
+        return (
+            f"validation {v.id}'s scorecard in the runs log doesn't match its result.json "
+            f"({path}): one of them was changed after the validation finished. Run it again."
+        )
+    return None
+
+
 def review(
     strategy_id: str,
     settings,
@@ -288,6 +310,11 @@ def review(
         rv.refusals.append("a --quick validation never counts toward a gate: run the full one")
     if finished and finished[0].id != v.id:
         rv.refusals.append(f"a newer validation exists ({finished[0].id}): review that one")
+    if not v.gate_eligible and not (v.demo or v.synthetic or v.quick):
+        rv.refusals.append(f"validation {v.id} was recorded as not eligible for a gate")
+    mismatch = _result_mismatch(paths, v)
+    if mismatch:
+        rv.refusals.append(mismatch)
 
     log = log_for(paths)
     try:
@@ -312,6 +339,11 @@ def review(
     run = runs.get(v.result.get("chosen_run_id")) if v.result else None
     if run is None:
         rv.refusals.append("the validation's chosen run is missing from the runs log")
+    elif run.synthetic or run.demo:
+        rv.refusals.append(
+            f"the validation's chosen run {run.id} is marked "
+            f"{'synthetic' if run.synthetic else 'demo'}: it can never count toward a gate"
+        )
     elif strat is not None:
         rv.refusals.extend(
             stale_reasons(run, strat.folder, paths.base, v.result.get("platform_dirty"))

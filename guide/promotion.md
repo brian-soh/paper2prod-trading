@@ -10,7 +10,8 @@ promotion records your decision, and pins exactly what the node will run.
 ## Before you can promote
 
 - A **finished validation** that can count toward Gate 1: real data, not a demo, not `--quick`,
-  and the strategy's latest one. See [validation.md](validation.md).
+  and the strategy's latest one. See [validation.md](validation.md). Its scorecard in the runs log must also
+  match the `result.json` the validation wrote in `data/validations/<id>/`, so keep that folder.
 - **Unchanged code.** The strategy folder must hash the same as when it was validated, and the
   platform code a run uses (`src/`, `pyproject.toml`, `uv.lock`) must be committed and unchanged
   since the validation's commit. Commits that touch only docs don't count. Change the code, and

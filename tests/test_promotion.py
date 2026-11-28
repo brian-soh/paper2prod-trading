@@ -448,3 +448,35 @@ def test_a_deleted_log_is_detected(proj):
             SID, settings(proj), note="n", typed_id=SID, acknowledged=all_acks(proj), **kw(proj)
         )
     assert not path.exists()  # nothing starts a fresh chain over the missing one
+
+
+# --- the review does not take the database row at its word -------------------------------------
+
+
+def test_a_validation_marked_not_gate_eligible_refuses(proj):
+    from paper2prod.validation.store import ValidationStore
+
+    vs = ValidationStore(RunStore(proj / "data" / "p2p.db"))
+    vs.update(vs.list(strategy=SID)[0].id, gate_eligible=False)  # the flags beside it look fine
+    refusals = review(SID, settings(proj), **kw(proj)).refusals
+    assert any("not eligible for a gate" in r for r in refusals)
+
+
+def test_a_scorecard_edited_in_the_database_refuses(proj, vid):
+    with sqlite3.connect(proj / "data" / "p2p.db") as con:
+        (raw,) = con.execute("SELECT result FROM validations WHERE id=?", (vid,)).fetchone()
+        result = json.loads(raw)
+        for card in result["tests"].values():
+            if card["state"] in ("fail", "partial"):
+                card["state"] = "pass"
+        result["passed"] = result["of"]
+        con.execute("UPDATE validations SET result=? WHERE id=?", (json.dumps(result), vid))
+    rv = review(SID, settings(proj), **kw(proj))
+    assert any("doesn't match" in r and "result.json" in r for r in rv.refusals)
+    with pytest.raises(PromotionError, match=r"result\.json"):
+        promote(SID, settings(proj), note="n", typed_id=SID, acknowledged=set(), **kw(proj))
+
+
+def test_a_missing_result_file_refuses(proj, vid):
+    (proj / "data" / "validations" / vid / "result.json").unlink()
+    assert any("result.json" in r for r in review(SID, settings(proj), **kw(proj)).refusals)
