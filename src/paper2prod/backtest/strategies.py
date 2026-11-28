@@ -155,12 +155,36 @@ def discover(roots: list[Path]) -> tuple[dict[str, Found], list[str]]:
     return found, problems
 
 
+def _package(folder: Path, strategy_id: str) -> str:
+    """Register the strategy folder as its own package, so its files can import each other.
+
+    ``strategy.py`` can then write ``from .helper import x`` for a ``helper.py`` beside it.
+    Each strategy has its own package, so two strategies can each have a ``helper.py``.
+    """
+    import types
+
+    root = "p2p_strategies"
+    if root not in sys.modules:
+        pkg = types.ModuleType(root)
+        pkg.__path__ = []
+        sys.modules[root] = pkg
+    name = f"{root}.{strategy_id.replace('-', '_')}"
+    pkg = sys.modules.get(name)
+    if pkg is None:
+        pkg = types.ModuleType(name)
+        pkg.__package__ = name
+        sys.modules[name] = pkg
+    pkg.__path__ = [str(folder)]
+    return name
+
+
 def _import(folder: Path, ref: str, strategy_id: str):
     file_stem, name = ref.split(":")
     path = folder / f"{file_stem}.py"
     if not path.is_file():
         raise StrategyLoadError(f"{path} not found (from {ref!r} in {folder / STRATEGY_FILE})")
-    mod_name = f"p2p_strategies.{strategy_id.replace('-', '_')}.{file_stem}"
+    package = _package(folder, strategy_id)
+    mod_name = f"{package}.{file_stem}"
     module = sys.modules.get(mod_name)
     if module is None:
         spec = importlib.util.spec_from_file_location(mod_name, path)

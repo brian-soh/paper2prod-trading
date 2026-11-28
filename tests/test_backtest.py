@@ -283,3 +283,26 @@ def test_code_hash_covers_every_file_a_strategy_could_read(tmp_path):
     assert with_weights != base
     (folder / "weights.csv").write_text("a,2\n")
     assert code_hash(folder) not in (base, with_weights)
+
+
+def test_a_strategy_can_import_helper_modules_from_its_own_folder(tmp_path):
+    from paper2prod.backtest.strategies import discover, load_classes
+
+    for sid, shares in (("with-helper-a", 3), ("with-helper-b", 7)):
+        folder = tmp_path / "strategies" / sid
+        shutil.copytree(HERE / "strategies" / "hold-session", folder)
+        (folder / "helper.py").write_text(f"DEFAULT_SHARES = {shares}\n")
+        code = (folder / "strategy.py").read_text()
+        code = code.replace(
+            "from paper2prod.strategy import",
+            "from .helper import DEFAULT_SHARES\nfrom paper2prod.strategy import",
+        ).replace("shares: int = 10 ", "shares: int = DEFAULT_SHARES ")
+        (folder / "strategy.py").write_text(code)
+        yml = (folder / "strategy.yaml").read_text().replace("hold-session", sid)
+        (folder / "strategy.yaml").write_text(yml)
+    found, problems = discover([tmp_path / "strategies"])
+    assert not problems
+    # Each strategy gets its own helper, even though both files are called helper.py.
+    for sid, shares in (("with-helper-a", 3), ("with-helper-b", 7)):
+        _, config_cls = load_classes(found[sid])
+        assert config_cls().shares == shares

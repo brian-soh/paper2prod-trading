@@ -95,6 +95,10 @@ What the base class gives you:
 | `self.session_open`, `self.session_close`, `self.flatten_at` | Today's open, close and flatten time (UTC datetimes) from the exchange calendar, early closes included; `None` outside a session |
 | `record(name, value, on_price=False)` | Log a signal's value for the run's chart (see below) |
 
+A strategy can be more than one file: put `helper.py` beside `strategy.py` and import it with
+a relative import, `from .helper import ...`. Every file in the folder is part of the code hash a
+run records, data files included.
+
 Override `on_ready` rather than `on_start`. If you do override `on_start` or `handle_event`, call
 the base class's version first.
 
