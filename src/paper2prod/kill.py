@@ -475,7 +475,7 @@ def save_report(root: Path, rep: KillReport) -> Path:
 def fallback_client_id(ids) -> int:
     """A second client ID for the kill, used only when its own is still held by a hung
     connection. Never one of the configured IDs."""
-    taken = {ids.node, ids.kill, ids.check}
+    taken = {ids.node, ids.kill, ids.check, getattr(ids, "fx_node", ids.node)}
     candidate = ids.kill + 1000 if ids.kill + 1000 <= 32767 else ids.kill - 1000
     while candidate in taken:
         candidate += 1

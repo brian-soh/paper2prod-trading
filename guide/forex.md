@@ -126,6 +126,64 @@ Two things to know:
 When a currency can't be converted to your base currency (no quote yet for the pair that links
 them), nothing can be measured, so entries are blocked until it can.
 
+## The forex node
+
+Forex paper trading runs in its **own node**, a separate process from the stock node: its own
+IBKR client ID (`ibkr.paper.client_ids.fx_node`), its own folder (`data/node/paper-fx/`), its
+own event log, heartbeat, state and command inbox. A fault in one node can't stall the other.
+
+Every `p2p node` command reaches the forex node with `--asset fx` before the command:
+
+```sh
+uv run p2p node --asset fx check     # read-only: which strategies may run, and the checks
+uv run p2p node --asset fx run       # one forex day's session, then reconcile and exit
+uv run p2p node --asset fx status
+uv run p2p node --asset fx halt --note "..."
+```
+
+It runs **promoted forex strategies only**, at their pinned code, never a demo. The stock node
+never loads a forex strategy and the forex node never loads a stock one.
+
+### Shadow first, and its own orders switch
+
+A session is a **shadow** session (orders go to a simulated exchange inside the process and
+nothing is sent to IBKR) unless `forex.paper_orders` is `true` *and* every strategy has finished
+`node.shadow_sessions_required` clean shadow sessions at its promoted code. `forex.paper_orders`
+is separate from `node.paper.orders`: turning stock paper orders on never turns forex ones on.
+
+### The gateway's daily restart
+
+IB Gateway restarts once a day (`ibkr.paper.restart_time`). That moment falls inside every forex
+day, and the node does not trade through it. So:
+
+- a strategy whose window contains the restart is refused;
+- a session that would still be running at the restart does not start: start the forex node
+  after it.
+
+### The order gate
+
+Every order passes the forex order gate before it can leave the process:
+
+- only a spot pair the node trades, as a plain market or limit order, sent once (a changed or
+  re-sent order is dropped);
+- an order that reduces the position is an exit, and passes only up to the position: it can
+  never flip a long into a short;
+- any other order is an entry, and passes only if the forex risk layer approved that very order,
+  in that direction, for at least that many units.
+
+### What "flat" means, and reconciliation
+
+The node keeps its own forex book, built from the fills it sees. **Flat** means every pair's
+position on that book is zero. A session that ends with a position on the book blocks the next
+one until you have looked into it.
+
+After each session the node reconciles: the book is flat, and (with paper orders on) every order
+and each currency's cash change match IBKR's executions. **Executions and cash movements are the
+record.** IBKR's pair-style forex position is shown beside them as a cross-check only: it is a
+bookmark kept apart from the cash balances, it depends on an account setting, and it can be
+edited by hand. IBKR's cash balances are shown but not compared, because the account is shared
+with the stock node.
+
 ## Data
 
 ```sh

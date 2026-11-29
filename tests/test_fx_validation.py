@@ -278,3 +278,324 @@ def test_the_report_is_written_for_a_forex_validation(template):
     assert len(data["series"][1].values) == len(data["series"][0].values)
     page = report_path(Paths(tmp, settings), v.id).read_text()
     assert "measured in CAD" in page and "Long-only" not in page
+
+
+# --- the forex node's session: what starts, in which mode, and what refuses -----------------------
+
+from datetime import UTC, datetime, timedelta  # noqa: E402
+
+from paper2prod import gateway as gw  # noqa: E402
+from paper2prod.fx.session import (  # noqa: E402
+    fx_eligible,
+    fx_node_dirs,
+    restart_inside,
+    run_fx_session,
+)
+from paper2prod.node.eligibility import eligible  # noqa: E402
+from paper2prod.node.events import read_events  # noqa: E402
+from paper2prod.node.session import NodeError  # noqa: E402
+from paper2prod.node.state import load_state  # noqa: E402
+from paper2prod.promotion import revoke  # noqa: E402
+
+ACCOUNT = "DU1234567"
+DAY = date(2024, 3, 12)
+# Test values only: every one of these is the user's to choose in their own config.
+NODE = {"shadow_sessions_required": 2, "max_clock_drift_seconds": "2", "flatten_grace_seconds": 60}
+
+
+def node_settings(proj, *, restart="13:00", paper_orders=False, **forex):
+    data = fx.fx_settings(proj, forex={"paper_orders": paper_orders, **forex}).model_dump()
+    data["ibkr"] = {"paper": {"account_id": ACCOUNT, "restart_time": restart}}
+    data["node"] = NODE
+    return type(fx.fx_settings(proj)).model_validate(data)
+
+
+class FakeFxGateway:
+    """An IBKR session that reports what the test tells it to. It has no way to place an order."""
+
+    def __init__(self, **over):
+        self.accounts_list = [ACCOUNT]
+        self.kind = "real-time"
+        self.virtual: list[dict] = []
+        self.execs: list[dict] = []
+        self.opened: list[int] = []
+        self.fail_on_open: set[int] = set()
+        self.clock = None
+        self.__dict__.update(over)
+
+    def open(self, client_id: int):
+        if client_id in self.fail_on_open:
+            raise gw.GatewayError("nothing answers on 127.0.0.1:4002")
+        self.opened.append(client_id)
+        return self
+
+    def accounts(self):
+        return list(self.accounts_list)
+
+    def fx_contract(self, base, quote):
+        ids = {"EUR/USD": 12087792, "USD/CAD": 15016062}
+        return {"con_id": ids[f"{base}/{quote}"], "sec_type": "CASH", "min_tick": 5e-05}
+
+    def fx_quote(self, base, quote):
+        return {"kind": self.kind, "bid": Decimal("1.1"), "ask": Decimal("1.1001")}
+
+    def positions_detail(self):
+        return list(self.virtual)
+
+    def open_orders(self):
+        return []
+
+    def server_time(self):
+        return self.clock()
+
+    def account_summary(self):
+        return [(ACCOUNT, "TotalCashValue", "1000000.00", "CAD")]
+
+    def executions(self):
+        return list(self.execs)
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def env(proj, monkeypatch):
+    """A project with the forex strategy promoted to paper trading and a complete config folder."""
+    cfg = proj / "config"
+    cfg.mkdir(exist_ok=True)
+    import yaml
+
+    (cfg / "risk.yaml").write_text(yaml.safe_dump({"forex": FOREX_RISK}))
+    (cfg / "costs.yaml").write_text(fx.COSTS)
+    monkeypatch.setenv("P2P_CONFIG_DIR", str(cfg))
+    monkeypatch.delenv("P2P_ENV", raising=False)
+    settings = fx.fx_settings(proj)
+    acks = {a.key for a in review(SID, settings, **kw(proj)).acks}
+    promote(SID, settings, note="ok", typed_id=SID, acknowledged=acks, **kw(proj))
+    return proj
+
+
+def early(day=DAY) -> datetime:
+    """Half an hour before the strategy's window opens (02:00 New York)."""
+    return fx.fx_calendar().at(day, "02:00") - timedelta(minutes=30)
+
+
+def drive(settings, clock: list):
+    """A stand-in for the live node: the session's core wired into a backtest engine and run
+    over that forex day's quotes, as the tests of the core do."""
+
+    def run_node(core, *, settings=settings, risk, pairs, rate_pairs, now):
+        from nautilus_trader.backtest.engine import BacktestEngine, BacktestEngineConfig
+        from nautilus_trader.config import LoggingConfig
+        from nautilus_trader.model.currencies import CAD, EUR, USD
+        from nautilus_trader.model.enums import AccountType, OmsType
+        from nautilus_trader.model.identifiers import Venue
+        from nautilus_trader.model.objects import Money
+
+        cal = core.calendar
+        data = load_fx_data(
+            settings.forex.catalog_path, pairs[0], cal, [core.session], base="CAD", model=None
+        )
+        engine = BacktestEngine(
+            BacktestEngineConfig(logging=LoggingConfig(log_level="ERROR", bypass_logging=True))
+        )
+        engine.add_venue(
+            Venue("IDEALPRO"),
+            oms_type=OmsType.NETTING,
+            account_type=AccountType.MARGIN,
+            base_currency=None,
+            starting_balances=[Money(10**9, c) for c in (CAD, USD, EUR)],
+        )
+        for inst in data.instruments.values():
+            engine.add_instrument(inst)
+        for ticks in data.quotes.values():
+            engine.add_data(ticks)
+        clock.append(engine.kernel.clock.utc_now)
+        core.wire(
+            engine.kernel.msgbus,
+            engine.kernel.exec_engine,
+            engine.cache,
+            engine.portfolio,
+            engine.kernel.clock,
+        )
+        for strategy in core.strategies.values():
+            engine.add_strategy(strategy)
+        open_, close = cal.open_close(core.session)
+        engine.run(start=open_ - timedelta(minutes=1), end=close + timedelta(minutes=1))
+        core.tick()
+
+    return run_node
+
+
+def fx_session(proj, gateway=None, *, at=None, settings=None, check_only=False):
+    settings = settings or node_settings(proj)
+    gateway = gateway or FakeFxGateway()
+    clock: list = []
+    start = at or early()
+
+    def now():
+        return max(clock[-1](), start) if clock else start
+
+    gateway.clock = now
+    out = run_fx_session(
+        settings,
+        proj,
+        open_session=gateway.open,
+        run_node=drive(settings, clock),
+        now=now,
+        check_only=check_only,
+    )
+    return out, gateway, settings
+
+
+def test_a_promoted_forex_strategy_runs_a_shadow_session_and_reconciles(env):
+    out, gateway, settings = fx_session(env)
+    assert out.ok and out.started and out.mode == "shadow", (out.problem, out.checks)
+    assert out.shadow_because == ["forex.paper_orders is false"]
+    assert out.session == DAY.isoformat() and out.checks.ok
+    summary = out.summary
+    assert summary["asset_class"] == "fx" and summary["flat"] and summary["currency"] == "CAD"
+    assert summary["strategies"][SID]["fills"] == 2 and summary["strategies"][SID]["flat"]
+    assert out.recon.ok and out.recon.rows[0].item == "Forex book flat"
+    dirs = fx_node_dirs(settings, env)
+    assert dirs.root.name == "paper-fx" and not (dirs.root.parent / "paper").exists()
+    state = load_state(dirs.state)
+    assert state.sessions[DAY.isoformat()]["reconciled"] is True
+    # The kill script's self-test, the checks and the reconciliation each used their own ID;
+    # the forex node's own ID was never opened by the session code (shadow sends nothing).
+    ids = settings.ibkr.paper.client_ids
+    assert set(gateway.opened) == {ids.kill, ids.check} and ids.fx_node not in gateway.opened
+    names = [c.name for c in out.checks.checks]
+    assert "Forex book is flat" in names and "No gateway restart during the session" in names
+
+
+def test_each_node_runs_only_its_own_asset_class(env):
+    settings = node_settings(env)
+    from paper2prod.config import load_risk
+
+    risk = load_risk()
+    stock_ok, stock_refused = eligible(settings, env, risk)
+    assert stock_ok == [] and stock_refused == []  # the stock node doesn't even list it
+    fx_ok, fx_refused = fx_eligible(settings, env, risk, fx.fx_calendar(), DAY)
+    assert [r.id for r in fx_ok] == [SID] and fx_refused == []
+    assert fx_ok[0].params == fx_ok[0].promotion["setup"]["chosen_params"]
+
+
+def test_a_window_or_a_session_that_contains_the_gateway_restart_is_refused(env):
+    # 23:45 in Vancouver is 02:45 in New York: inside the strategy's 02:00 to 06:00 window.
+    inside = node_settings(env, restart="23:45")
+    out, gateway, _ = fx_session(env, settings=inside)
+    assert not out.started and out.problem == "no promoted forex strategy can run"
+    assert "gateway's daily restart" in out.refusals[0].reasons[0] and gateway.opened == []
+    # 22:15 in Vancouver is 01:15 in New York: before the window, but after a node started at
+    # 01:00 would already be running. The strategy is fine; the session must start later.
+    before = node_settings(env, restart="22:15")
+    cal = fx.fx_calendar()
+    at = cal.at(DAY, "02:00") - timedelta(minutes=60)
+    out, _, _ = fx_session(env, settings=before, at=at)
+    assert not out.started and "start the forex node after the restart" in out.problem
+    out, _, _ = fx_session(env, settings=before, at=at + timedelta(minutes=30))
+    assert out.started and out.ok
+    start, end = datetime(2024, 3, 12, 5, 0, tzinfo=UTC), datetime(2024, 3, 12, 9, 0, tzinfo=UTC)
+    assert restart_inside(inside, start, end) == datetime(2024, 3, 12, 6, 45, tzinfo=UTC)
+    assert restart_inside(inside, start, start + timedelta(hours=1)) is None
+
+
+def test_what_refuses_a_forex_session(env):
+    def refused(settings=None, gateway=None, **kw):
+        out, gateway, _ = fx_session(env, gateway, settings=settings, **kw)
+        assert not out.started
+        return out, gateway
+
+    out, _ = refused(node_settings(env, pairs=["USD/CAD"]))
+    assert "EUR/USD isn't in forex.pairs" in out.refusals[0].reasons[0]
+    out, _ = refused(gateway=FakeFxGateway(kind="none"))
+    assert "Forex quotes" in out.problem
+    out, _ = refused(gateway=FakeFxGateway(accounts_list=["U1234567"]))
+    assert "IB Gateway up and logged in" in out.problem
+    out, gateway = refused(gateway=FakeFxGateway(fail_on_open={9}))
+    assert "nothing answers" in out.problem
+    # After the window: nothing left to trade today.
+    late = fx.fx_calendar().at(DAY, "06:00") + timedelta(minutes=5)
+    out, _ = refused(at=late)
+    assert "already over" in out.problem
+    # Unset config stops everything before any connection.
+    for settings, match in (
+        (node_settings(env, restart=None), "ibkr.paper.restart_time"),
+        (node_settings(env, margin_rate=None), "forex.margin_rate"),
+        (node_settings(env, roll_time=None), "forex.roll_time"),
+    ):
+        gateway = FakeFxGateway()
+        with pytest.raises(NodeError, match=match):
+            fx_session(env, gateway, settings=settings)
+        assert gateway.opened == []
+    (env / "config" / "risk.yaml").write_text("forex: {sizing_capital: '100000'}\n")
+    with pytest.raises(NodeError, match=r"forex\.max_daily_loss"):
+        fx_session(env)
+
+
+def test_delayed_quotes_are_shadow_only_and_orders_need_finished_shadow_sessions(env):
+    out, _, _ = fx_session(env, FakeFxGateway(kind="delayed"), check_only=True)
+    assert out.checks.ok and out.data == "delayed" and out.mode == "shadow"
+    wants = node_settings(env, paper_orders=True)
+    out, _, _ = fx_session(env, settings=wants, check_only=True)
+    assert out.mode == "shadow"
+    assert out.shadow_because == [f"{SID} has 0 of 2 clean shadow sessions at its promoted code"]
+    # One real shadow session counts; the stock node's orders switch is a different setting.
+    fx_session(env, settings=wants)
+    out, _, _ = fx_session(env, settings=wants, check_only=True, at=early(date(2024, 3, 13)))
+    assert out.shadow_because == [f"{SID} has 1 of 2 clean shadow sessions at its promoted code"]
+    assert "orders" not in type(wants.forex).model_fields or wants.node.paper.orders is False
+
+
+def test_revoked_or_changed_code_never_runs(env):
+    settings = node_settings(env)
+    strategy_file = env / "strategies" / SID / "strategy.py"
+    original = strategy_file.read_text()
+    strategy_file.write_text(original + "\n# edited after the promotion\n")
+    out, gateway, _ = fx_session(env)
+    assert not out.started and gateway.opened == []
+    assert any("changed" in r or "hash" in r for r in out.refusals[0].reasons)
+    events = read_events(fx_node_dirs(settings, env).events(DAY))
+    assert [e["kind"] for e in events] == ["refused", "node"]
+    strategy_file.write_text(original)
+    revoke(SID, fx.fx_settings(env), note="stop", base_dir=env)
+    out, gateway, _ = fx_session(env)
+    assert not out.started and out.refusals == [] and gateway.opened == []
+
+
+def test_a_book_that_is_not_flat_blocks_the_next_session_until_cleared(env, monkeypatch):
+    import json
+
+    from typer.testing import CliRunner
+
+    from paper2prod.cli import app as cli_app
+    from paper2prod.fx.node import book_path
+
+    settings = node_settings(env)
+    dirs = fx_node_dirs(settings, env)
+    path = book_path(dirs, "shadow")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    book = {"session": "2024-03-11", "base": "CAD", "commission_paid": "0"}
+    book |= {"balances": {"CAD": "100000", "EUR": "5000", "USD": "-5500"}}
+    path.write_text(json.dumps(book | {"positions": {"EUR/USD": 5000}}))
+    out, _, _ = fx_session(env)
+    assert not out.started and "Forex book is flat" in out.problem
+    assert "EUR/USD +5,000" in out.problem
+    # IBKR's own pair position is only ever a note beside it.
+    virtual = [{"account": ACCOUNT, "symbol": "EUR", "currency": "USD", "sec_type": "CASH"}]
+    virtual[0] |= {"con_id": 12087792, "shares": Decimal(5000)}
+    path.write_text(json.dumps(book | {"positions": {}}))
+    out, _, _ = fx_session(env, FakeFxGateway(virtual=virtual), check_only=True)
+    note = next(c for c in out.checks.checks if "cross-check" in c.name)
+    assert out.checks.ok and not note.ok and not note.blocking and "EUR.USD 5000" in note.detail
+    # The node commands reach the forex node's own folder with --asset fx, and the stock
+    # node's without it.
+    monkeypatch.setattr("paper2prod.cli._settings_or_exit", lambda: settings)
+    monkeypatch.chdir(env)
+    fx_session(env)  # a session on record
+    status = CliRunner().invoke(cli_app, ["node", "--asset", "fx", "status"])
+    assert status.exit_code == 0 and DAY.isoformat() in status.output
+    stock = CliRunner().invoke(cli_app, ["node", "status"])
+    assert stock.exit_code == 0 and DAY.isoformat() not in stock.output
+    assert CliRunner().invoke(cli_app, ["node", "--asset", "bonds", "status"]).exit_code == 2

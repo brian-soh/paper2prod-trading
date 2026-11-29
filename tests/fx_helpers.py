@@ -98,6 +98,9 @@ params:
 SCRIPT_PY = '''"""A test strategy that follows its plan: [minutes after the open, action, units]."""
 from decimal import Decimal
 
+from nautilus_trader.model.enums import OrderSide
+from nautilus_trader.model.objects import Price, Quantity
+
 from paper2prod.fx.strategy import Paper2ProdFxConfig, Paper2ProdFxStrategy
 
 
@@ -117,6 +120,37 @@ class Scripted(Paper2ProdFxStrategy):
             action, units, *rest = self.config.on_cancel
             limit = Decimal(str(rest[0])) if rest else None
             getattr(self, action)(int(units), limit=limit)
+
+    # Ways around the base class's guards, for the tests of what stops them further down.
+    def raw_buy(self, units, limit=None):
+        self._raw(OrderSide.BUY, units, limit)
+
+    def raw_sell(self, units, limit=None):
+        self._raw(OrderSide.SELL, units, limit)
+
+    def _raw(self, side, units, limit):
+        qty = Quantity.from_int(units)
+        if limit is None:
+            order = self.order_factory.market(self.instrument_id, side, qty)
+        else:
+            px = Price(limit, self.instrument.price_precision)
+            order = self.order_factory.limit(self.instrument_id, side, qty, px)
+        self.raw_orders = [*getattr(self, "raw_orders", []), order]
+        self.submit_order(order)
+
+    def raw_bracket(self, units, limit=None):
+        bracket = self.order_factory.bracket(
+            self.instrument_id,
+            OrderSide.BUY,
+            Quantity.from_int(units),
+            sl_trigger_price=Price(Decimal("0.5"), self.instrument.price_precision),
+            tp_price=Price(Decimal("2.0"), self.instrument.price_precision),
+        )
+        self.submit_order_list(bracket)
+
+    def raw_grow(self, units, limit=None):
+        """Modify the newest raw order to ``units``."""
+        self.modify_order(self.raw_orders[-1], Quantity.from_int(units))
 
     def on_minute(self, bid, ask):
         if not self.config.every_day and self.session != self.first:

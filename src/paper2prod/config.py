@@ -88,12 +88,13 @@ class IbkrClientIds(_Strict):
     node: int = Field(default=1, ge=0, le=32767)
     kill: int = Field(default=2, ge=0, le=32767)
     check: int = Field(default=9, ge=0, le=32767)
+    fx_node: int = Field(default=3, ge=0, le=32767)  # the forex node, a separate process
 
     @model_validator(mode="after")
     def _distinct(self) -> IbkrClientIds:
-        ids = [self.node, self.kill, self.check]
+        ids = [self.node, self.kill, self.check, self.fx_node]
         if len(set(ids)) != len(ids):
-            raise ValueError("node, kill and check need different client IDs")
+            raise ValueError("node, kill, check and fx_node need different client IDs")
         return self
 
 
@@ -376,6 +377,14 @@ class ForexSettings(_Strict):
             "The share of a forex position's value your broker holds as margin, e.g. 0.05. "
             "An entry that would need more margin than the account's equity is blocked. "
             "Yours to set, from your broker's margin page."
+        ),
+    )
+    paper_orders: bool = Field(
+        default=False,
+        description=(
+            "Whether the forex node may send orders to the PAPER account once its strategies "
+            "have finished their shadow sessions. Separate from node.paper.orders: turning "
+            "stock paper orders on never turns forex ones on."
         ),
     )
     catalog_path: Path = Field(default=Path("data/catalog-fx"))

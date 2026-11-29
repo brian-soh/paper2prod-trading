@@ -54,6 +54,7 @@ def node_config(
         StreamingConfig,
         TradingNodeConfig,
     )
+    from nautilus_trader.model.identifiers import InstrumentId
 
     if mode not in ("shadow", "orders"):
         raise gw.GatewayError(f"unknown node mode {mode!r}")
@@ -119,7 +120,15 @@ def node_config(
         ),
         data_clients={IB: data_client},
         exec_clients=exec_clients,
-        exec_engine=LiveExecEngineConfig(reconciliation=mode == "orders"),
+        exec_engine=LiveExecEngineConfig(
+            reconciliation=mode == "orders",
+            # Only this node's own instruments. The account is shared with the forex node,
+            # whose orders and positions are not this node's to adopt at start-up.
+            reconciliation_instrument_ids=[
+                InstrumentId.from_str(f"{symbol}.{venue}")
+                for symbol, venue in sorted(venues.items())
+            ],
+        ),
         # NautilusTrader's risk engine runs with its defaults here. The backtests' rate and
         # size caps (risk.nautilus_backstop) are left off on purpose: they apply to sells too,
         # so they could deny the flatten and strand a position, and the size cap does nothing

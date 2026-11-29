@@ -38,15 +38,27 @@ class FxBook:
     def position(self, pair: Pair | str) -> int:
         return self.positions.get(str(pair), 0)
 
-    def on_fill(self, pair: Pair, side: str, units: int, price: Decimal, cost: Decimal) -> None:
-        """Apply one fill. ``cost`` is what it was charged, in the base currency."""
+    def on_fill(
+        self,
+        pair: Pair,
+        side: str,
+        units: int,
+        price: Decimal,
+        cost: Decimal,
+        cost_currency: str | None = None,
+        cost_in_base: Decimal | None = None,
+    ) -> None:
+        """Apply one fill. ``cost`` is what it was charged, in ``cost_currency`` (the base
+        currency unless the broker says otherwise); ``cost_in_base`` is that amount in the
+        base currency, for the running total."""
         if side not in ("buy", "sell") or units <= 0 or price <= 0:
             raise ValueError("a fill needs a side, positive units and a positive price")
         sign = 1 if side == "buy" else -1
         self._move(pair.base, sign * Decimal(units))
         self._move(pair.quote, -sign * Decimal(units) * price)
-        self._move(self.base, -cost)
-        self.commission_paid += cost
+        self._move(cost_currency or self.base, -cost)
+        in_base = cost if cost_currency in (None, self.base) else cost_in_base
+        self.commission_paid += in_base if in_base is not None else ZERO
         left = self.position(pair) + sign * units
         if left:
             self.positions[pair.symbol] = left

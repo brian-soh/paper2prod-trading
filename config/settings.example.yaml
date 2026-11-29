@@ -23,7 +23,7 @@ ibkr:
   paper:
     host: 127.0.0.1             # the gateway is only ever reached on this machine
     port: 4002                  # IB Gateway's paper port; nothing else is accepted
-    client_ids: {node: 1, kill: 2, check: 9}
+    client_ids: {node: 1, kill: 2, check: 9, fx_node: 3}
     account_id: null            # your paper account ID (DU...), checked against what IBKR reports
     restart_time: null          # IBC's daily Gateway restart, HH:MM in display_timezone
 
@@ -123,6 +123,9 @@ forex:
   # Yours: the share of a position's value your broker holds as margin, e.g. "0.05". An entry
   # needing more margin than the account's equity is blocked. From your broker's margin page.
   margin_rate: null
+  # Whether the forex node may send orders to the PAPER account, once its strategies have
+  # finished their shadow sessions. Separate from node.paper.orders.
+  paper_orders: false
   catalog_path: data/catalog-fx
   synthetic_catalog_path: data/catalog-fx-synthetic
 

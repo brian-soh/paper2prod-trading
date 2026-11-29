@@ -37,6 +37,7 @@ Override ``on_ready`` instead of ``on_start``, and ``on_session_open`` for per-d
 
 from __future__ import annotations
 
+import contextlib
 import math
 from collections import Counter
 from collections.abc import Callable
@@ -143,6 +144,9 @@ class Paper2ProdFxStrategy(Strategy):
         self._flatten_tag: str | None = None  # a flatten waiting for working orders to end
         self._half: dict[str, Any] = {}  # the newest bid or ask bar, waiting for its other side
         self._windows: dict[date, tuple[datetime, datetime, datetime, datetime]] = {}
+        # The rate that turns this forex day's fills into the base currency, fixed at the
+        # day's first fill (see ``_record_fill``).
+        self.session_rate: Decimal | None = None
 
     def attach(self, context: FxContext) -> None:
         self.p2p = context
@@ -194,6 +198,7 @@ class Paper2ProdFxStrategy(Strategy):
         if self.p2p.risk is not None:
             self.p2p.risk.on_session_open(session)
         self.session = session
+        self.session_rate = None
         self._half.clear()
         self.on_session_open(session)
 
@@ -540,7 +545,14 @@ class Paper2ProdFxStrategy(Strategy):
         charged = event.commission.as_decimal()
         side = "buy" if event.order_side == OrderSide.BUY else "sell"
         book = self.p2p.book
-        book.on_fill(self.pair, side, units, px, charged)
+        # The cost comes out of whichever currency the venue charged it in (the base currency
+        # in a backtest; a broker may say otherwise), and is shown in the base currency.
+        charged_in = event.commission.currency.code
+        try:
+            cost = self.p2p.rates.convert(charged, charged_in, book.base)
+        except NoRate:
+            cost = charged
+        book.on_fill(self.pair, side, units, px, charged, charged_in, cost)
         working = self._working.get(key)
         if working is not None:
             working[1] -= units
@@ -549,11 +561,16 @@ class Paper2ProdFxStrategy(Strategy):
         calendar = self.p2p.calendar
         at = datetime.fromtimestamp(event.ts_event / NS, tz=calendar.tz)
         session = self.session or calendar.session_of(at) or at.date()
-        try:
-            to_base = self.p2p.rates.rate(self.pair.quote, book.base)
-        except NoRate:
-            to_base = ZERO
-        cost = (self.p2p.fill_costs or {}).pop(key, None)
+        # A trade's result is made in the pair's quote currency. To show it in the base
+        # currency, every fill of the forex day is converted at one rate, fixed at the day's
+        # first fill. Converting each fill at its own moment's rate would count the change in
+        # that rate on the whole amount traded as profit or loss, which it isn't: only the
+        # result is exposed to it. (The book's equity is exact; this is the per-trade view.)
+        if self.session_rate is None:
+            with contextlib.suppress(NoRate):
+                self.session_rate = self.p2p.rates.rate(self.pair.quote, book.base)
+        to_base = self.session_rate if self.session_rate is not None else ZERO
+        cost_split = (self.p2p.fill_costs or {}).pop(key, None)
         self.p2p.fills.append(
             {
                 "ts": event.ts_event,
@@ -564,11 +581,13 @@ class Paper2ProdFxStrategy(Strategy):
                 "price": px,
                 "value": px * units * to_base,  # in the account's base currency
                 "value_quote": px * units,
-                "commission": cost.commission if cost else charged,
+                "commission": cost_split.commission if cost_split else cost,
                 "sell_fees": ZERO,
-                "odd_lot": cost.odd_lot if cost else ZERO,
-                "spread": cost.spread if cost else ZERO,
-                "total_cost": charged,
+                "odd_lot": cost_split.odd_lot if cost_split else ZERO,
+                "spread": cost_split.spread if cost_split else ZERO,
+                "total_cost": cost,  # in the base currency
+                "cost_charged": charged,  # as the venue charged it
+                "cost_currency": charged_in,
                 "tag": self._tags.get(key, "strategy"),
             }
         )

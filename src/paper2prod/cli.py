@@ -1607,10 +1607,42 @@ def risk_show(
 # --- node (IBKR paper) --------------------------------------------------------------------------
 
 
+# Which node a `p2p node` command is about: the stock node or the forex node. They are
+# separate processes with separate folders; every command acts on one of them.
+_ASSET = {"value": "stock"}
+AssetOpt = Annotated[
+    str,
+    typer.Option("--asset", help="Which node: stock (the default) or fx (the forex node)."),
+]
+
+
+def _use_asset(asset: str) -> bool:
+    """Point this command at one node. Returns whether it is the forex node."""
+    if asset not in ("stock", "fx"):
+        raise typer.BadParameter("stock or fx", param_hint="--asset")
+    _ASSET["value"] = asset
+    return asset == "fx"
+
+
 def _node_dirs(settings):
+    if _ASSET["value"] == "fx":
+        from paper2prod.fx.session import fx_node_dirs
+
+        return fx_node_dirs(settings, Path.cwd())
     from paper2prod.node.session import node_dirs
 
     return node_dirs(settings, Path.cwd())
+
+
+@node_app.callback()
+def node_group(asset: AssetOpt = "stock") -> None:
+    """The trading node (IBKR paper account). `--asset fx` goes before the command and points
+    it at the forex node: `p2p node --asset fx check`."""
+    _use_asset(asset)
+
+
+def _node_calendar(settings):
+    return _fx_calendar(settings) if _ASSET["value"] == "fx" else _calendar(settings)
 
 
 def _print_checks(result) -> None:
@@ -1631,6 +1663,8 @@ def _node_session(check_only: bool):
     from paper2prod.node.session import NodeError, run_session
 
     settings = _settings_or_exit()
+    if _ASSET["value"] == "fx":
+        from paper2prod.fx.session import run_fx_session as run_session
     try:
         return settings, run_session(
             settings,
@@ -1661,6 +1695,7 @@ def node_check() -> None:
 @node_app.command("run")
 def node_run() -> None:
     """Run today's session, then reconcile and exit. Shadow mode unless config says otherwise."""
+    fx = _ASSET["value"] == "fx"
     _settings, out = _node_session(check_only=False)
     _print_refusals(out.refusals)
     _print_checks(out.checks)
@@ -1669,10 +1704,13 @@ def node_run() -> None:
         raise typer.Exit(code=1)
     typer.echo(f"{PAPER}  {out.mode} session finished on {out.data} data.")
     for sid, ran in (out.summary or {}).get("strategies", {}).items():
+        unit = f"{(out.summary or {}).get('currency', '')} " if fx else "US$"
         typer.echo(
-            f"{PAPER}    {sid}: result US${ran['result']} · {ran['fills']} fills · "
+            f"{PAPER}    {sid}: result {unit}{ran['result']} · {ran['fills']} fills · "
             f"{'flat' if ran['flat'] else 'NOT FLAT'}"
         )
+    for currency, amount in ((out.summary or {}).get("residue") or {}).items():
+        typer.echo(f"{PAPER}    left in {currency}: {amount} (reported, not converted)")
     if out.recon is not None:
         typer.echo(f"{PAPER}  reconciliation: {'matched' if out.recon.ok else 'MISMATCH'}")
         for row in out.recon.rows:
@@ -1744,7 +1782,7 @@ def node_events(
     except EventLogError as exc:
         typer.echo(f"{PAPER}  ERROR  {exc}", err=True)
         raise typer.Exit(code=1) from exc
-    cal = _calendar(settings)
+    cal = _node_calendar(settings)
     shown = [e for e in events if kind is None or e["kind"] == kind][-last:]
     import json
     from datetime import datetime as _dt
@@ -1793,9 +1831,11 @@ def _node_command(action: str, *, strategy=None, note: str = "", confirm=None) -
         if ack["result"] != "ack":
             raise typer.Exit(code=1)
         return
-    cal = _calendar(settings)
+    cal = _node_calendar(settings)
     now = datetime.now(UTC)
-    today = cal.to_exchange(now).date()
+    forex = _ASSET["value"] == "fx"
+    # A forex day is named by the date it closes on, so "today" is the day open now or next.
+    today = cal.next_session(now) if forex else cal.to_exchange(now).date()
     state = load_state(dirs.state)
     # No fresh heartbeat. If a session was started today and never closed, the node may still
     # be alive (starting up, or stalled): queue the command so it acts on it at its next tick.
@@ -1817,7 +1857,7 @@ def _node_command(action: str, *, strategy=None, note: str = "", confirm=None) -
     # Record it in the node's state too, for the session it can still affect: today's if that
     # hasn't closed yet, otherwise the next trading day's.
     session = today
-    while not cal.is_session(session) or now >= cal.open_close(session)[1]:
+    while not forex and (not cal.is_session(session) or now >= cal.open_close(session)[1]):
         session += timedelta(days=1)
     outcome = commands.apply_to_state(state, cmd, session=session, now=now)
     if not outcome.ok:
@@ -1912,6 +1952,7 @@ def node_reconcile(
     note: Annotated[str, typer.Option(help="What you found (required with --clear).")] = "",
 ) -> None:
     """Show the last reconciliation against IBKR; --clear a mismatch once you've looked into it."""
+    fx = _ASSET["value"] == "fx"
     from datetime import UTC, datetime
 
     from paper2prod.node import reconcile
@@ -1930,6 +1971,20 @@ def node_reconcile(
         state.positions = {}
         save_state(dirs.state, state)
         typer.echo(f"{PAPER}  cleared the {rec.session} mismatch: {rec.cleared['note']}")
+        if fx:
+            # Our forex book is the record of what the node holds. Clearing says you have
+            # looked and the account holds no forex position of the node's: the pair tallies
+            # start again from zero. The balances are kept as they are.
+            from paper2prod.fx.node import book_path
+            from paper2prod.node.state import read_json, write_json
+
+            for mode in ("orders", "shadow"):
+                path = book_path(dirs, mode)
+                data = read_json(path)
+                if data and data.get("positions"):
+                    typer.echo(f"{PAPER}  forex book ({mode}): {data['positions']} set to flat")
+                    data["positions"] = {}
+                    write_json(path, data)
         return
     rec = reconcile.blocking(dirs) or reconcile.latest(dirs)
     if rec is None:

@@ -50,10 +50,17 @@ class Refusal:
     reasons: tuple[str, ...]
 
 
+def asset_class_of(record: dict[str, Any]) -> str:
+    """A promotion's asset class. Stock records carry none (they predate forex)."""
+    return str(record.get("asset_class") or "equity")
+
+
 def eligible(
-    settings: Settings, base: Path, risk: RiskConfig | None
+    settings: Settings, base: Path, risk: RiskConfig | None, *, asset_class: str = "equity"
 ) -> tuple[list[Runnable], list[Refusal]]:
-    """The strategies that may run now, and every refusal with its reasons."""
+    """The strategies of one asset class that may run now, and every refusal with its
+    reasons. Each node runs one asset class: the stock node never loads a forex strategy and
+    the forex node never loads a stock one."""
     paths = Paths(Path(base).resolve(), settings)
     try:
         active = log_for(paths).active()
@@ -67,6 +74,8 @@ def eligible(
     refused: list[Refusal] = []
     for sid in sorted(active):
         rec = active[sid]
+        if asset_class_of(rec) != asset_class:
+            continue  # the other node's
         why = _reasons(sid, rec, found.get(sid), runs, validations, paths.base, risk)
         if why:
             refused.append(Refusal(sid, tuple(why)))
@@ -107,6 +116,12 @@ def _reasons(sid, rec, strat, runs, validations, base, risk) -> list[str]:
         why.append(f"its folder contains symbolic links ({', '.join(links) or 'itself'})")
     if strat.definition.demo:
         why.append("it is a demo strategy (demo: true): demos never trade")
+    fx = asset_class_of(rec) == "fx"
+    if strat.definition.asset_class != asset_class_of(rec):
+        why.append(
+            f"it was promoted as {asset_class_of(rec)} but its strategy.yaml now says "
+            f"{strat.definition.asset_class}"
+        )
     run = runs.get(rec["run_id"]) if rec.get("run_id") else None
     if run is None:
         return [*why, "the run it was promoted on is missing from the runs log"]
@@ -120,7 +135,8 @@ def _reasons(sid, rec, strat, runs, validations, base, risk) -> list[str]:
     if risk is None:
         why.append("config/risk.yaml is missing")
     else:
-        missing = risk.missing([sid])
+        # Each asset class needs its own limits, and only its own.
+        missing = risk.forex.missing([sid]) if fx else risk.missing([sid])
         if missing:
             why.append("not set in config/risk.yaml: " + ", ".join(missing))
     return why
