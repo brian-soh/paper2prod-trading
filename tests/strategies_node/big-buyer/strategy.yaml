@@ -1,0 +1,7 @@
+# Test strategy for the trading node's safety tests. Not from any paper.
+id: big-buyer
+demo: false
+entry: strategy:BigBuyer
+config: strategy:BigBuyerConfig
+symbol: SPY
+params: {}

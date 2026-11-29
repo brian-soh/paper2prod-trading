@@ -184,6 +184,7 @@ Your library, strategies, data and runs stay in gitignored folders (`library/`, 
 - [guide/promotion.md](guide/promotion.md): Gate 1 promotion, what it refuses and what it records
 - [guide/gateway.md](guide/gateway.md): IB Gateway for the IBKR paper account (Phase 2)
 - [guide/risk.md](guide/risk.md): the risk layer, its limits and the paper settled-cash ledger
+- [guide/node.md](guide/node.md): the trading node on the paper account: shadow mode, the order gate, checks and reconciliation
 
 Run the tests with `uv run pytest`.
 

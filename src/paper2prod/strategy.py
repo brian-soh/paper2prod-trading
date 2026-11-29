@@ -118,6 +118,7 @@ class Paper2ProdStrategy(Strategy):
         self._reserved: dict[str, Decimal] = {}  # working buys: cash set aside
         self._selling: dict[str, int] = {}  # working sells: shares not yet filled
         self._tags: dict[str, str] = {}
+        self._flatten_tag: str | None = None  # a flatten waiting for working sells to end
         self._last_price: Decimal | None = None
         self._bar_at: int | None = None  # ts of the newest bar (ns), for runs with bars only
         self._windows: dict[date, tuple[datetime, datetime, datetime]] = {}
@@ -175,18 +176,33 @@ class Paper2ProdStrategy(Strategy):
         self.on_session_open(session)
 
     def _on_flatten(self, event) -> None:
+        self._platform_flatten()
+
+    def _platform_flatten(self, tag: str = "forced_flatten") -> None:
+        """Cancel everything and sell the position at market. The trading node calls this too
+        (its flatten backstop and the flatten-all command); it can only reduce the position.
+
+        If a sell is still working, the closing sell waits until that sell is confirmed
+        cancelled (or filled): sending it at once could sell the same shares twice, and the
+        node's order gate would rightly drop it.
+        """
         self.cancel_all_orders(self.instrument_id)
         self._reserved.clear()
-        self._selling.clear()  # every working order is being cancelled
         if self.p2p.risk is not None:
             self.p2p.risk.release_all(self.p2p.strategy_id)
+        if self._selling:
+            self._flatten_tag = tag
+            return
+        self._sell_out(tag)
+
+    def _sell_out(self, tag: str) -> None:
+        self._flatten_tag = None
         qty = self.position
-        if qty > 0:
+        if qty == 0:
+            return
+        if tag == "forced_flatten":
             self.p2p.forced_flattens += 1
-            self._submit(OrderSide.SELL, qty, None, tag="forced_flatten")
-        elif qty < 0:  # only in replication mode
-            self.p2p.forced_flattens += 1
-            self._submit(OrderSide.BUY, -qty, None, tag="forced_flatten")
+        self._submit(OrderSide.SELL if qty > 0 else OrderSide.BUY, abs(qty), None, tag=tag)
 
     def _on_close(self, event) -> None:
         session = self._session_of(event)
@@ -382,6 +398,8 @@ class Paper2ProdStrategy(Strategy):
                 shares = decision.shares
         cost = self._buy_cost(shares, price, limit)
         if cost > self.available_cash:
+            if risk is not None:
+                risk.withdraw(self.p2p.strategy_id)
             return self._block("settled cash")
         order = self._submit(OrderSide.BUY, shares, limit, tag="strategy", cost=cost)
         self._reserved[order.client_order_id.value] = cost
@@ -409,9 +427,11 @@ class Paper2ProdStrategy(Strategy):
 
     def flatten(self) -> None:
         """Cancel working orders and close the whole position at market."""
+        if self._selling:  # a sell is working: close out once it is confirmed cancelled
+            self._platform_flatten(tag="strategy")
+            return
         self.cancel_all_orders(self.instrument_id)
         self._reserved.clear()
-        self._selling.clear()  # every working order is being cancelled
         if self.p2p.risk is not None:
             self.p2p.risk.release_all(self.p2p.strategy_id)
         qty = self.position
@@ -466,6 +486,8 @@ class Paper2ProdStrategy(Strategy):
                 self._selling.pop(event.client_order_id.value, None)
                 if self.p2p.risk is not None:
                     self.p2p.risk.release(event.client_order_id.value)
+            if self._flatten_tag is not None and not self._selling:
+                self._sell_out(self._flatten_tag)  # the sells being cancelled are all over
         super().handle_event(event)
 
     def _record_fill(self, event: OrderFilled) -> None:

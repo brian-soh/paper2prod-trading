@@ -1,0 +1,7 @@
+# Test strategy for the trading node's safety tests. Not from any paper.
+id: take-profit
+demo: false
+entry: strategy:TakeProfit
+config: strategy:TakeProfitConfig
+symbol: SPY
+params: {}

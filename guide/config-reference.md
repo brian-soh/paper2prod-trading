@@ -55,6 +55,20 @@ itself lives in `.env`, never in settings.
 
 An `ibkr.live` block is refused until live trading is built (phase 3).
 
+### node (settings.yaml)
+
+The trading node, paper account only. See [node.md](node.md).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `node.paper.orders` | `false` | `false`: shadow mode, nothing is sent to IBKR. `true`: strategies that finished their shadow sessions send paper orders. |
+| `node.shadow_sessions_required` | none | Clean shadow sessions on real-time data needed before paper orders. Yours to set. |
+| `node.max_clock_drift_seconds` | none | Largest clock gap to IBKR allowed at the pre-open check, as a quoted string. Yours to set. |
+| `node.flatten_grace_seconds` | none | Seconds after flatten time before the node sells what is still held. Yours to set. |
+
+The node refuses to start while any of the last three is unset. A `node.live` or top-level
+`live` section is rejected.
+
 ## costs.yaml
 
 Backtests apply this file at cost levels `1x` and `2x` (level `none` doesn't need it). Write money and rates as **quoted strings** (`"0.005"`): YAML reads bare decimals as floats, and the loader refuses floats so money is never rounded. Take every value from IBKR's commission page for your account; the code has no defaults, and a run names any value it still needs.

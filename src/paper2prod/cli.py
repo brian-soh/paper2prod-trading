@@ -46,6 +46,14 @@ risk_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(risk_app, name="risk")
+node_app = typer.Typer(
+    help=(
+        "The trading node on the IBKR paper account: promoted strategies only, shadow mode "
+        "first. Paper only."
+    ),
+    no_args_is_help=True,
+)
+app.add_typer(node_app, name="node")
 validate_app = typer.Typer(
     help="Gate 1: the eight tests that separate a real edge from luck and overfitting.",
     no_args_is_help=True,
@@ -1286,6 +1294,352 @@ def risk_show() -> None:
         typer.echo(f"Unset: {', '.join(missing)}. Paper trading won't start until they're set.")
         raise typer.Exit(code=1)
     typer.echo("All set.")
+
+
+# --- node (IBKR paper) --------------------------------------------------------------------------
+
+
+def _node_dirs(settings):
+    from paper2prod.node.session import node_dirs
+
+    return node_dirs(settings, Path.cwd())
+
+
+def _print_checks(result) -> None:
+    for c in result.checks:
+        mark = "ok  " if c.ok else ("FAIL" if c.blocking else "note")
+        typer.echo(f"{PAPER}  {mark}  {c.name}: {c.detail}")
+
+
+def _print_refusals(refusals) -> None:
+    for r in refusals:
+        who = "every strategy" if r.strategy == "*" else r.strategy
+        typer.echo(f"{PAPER}  refused  {who}:")
+        for reason in r.reasons:
+            typer.echo(f"{PAPER}             {reason}")
+
+
+def _node_session(check_only: bool):
+    from paper2prod.node.session import NodeError, run_session
+
+    settings = _settings_or_exit()
+    try:
+        return settings, run_session(
+            settings,
+            Path.cwd(),
+            check_only=check_only,
+            say=lambda m: typer.echo(f"{PAPER}  {m}"),
+        )
+    except NodeError as exc:
+        typer.echo(f"{PAPER}  ERROR  {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+
+@node_app.command("check")
+def node_check() -> None:
+    """Read-only: which strategies may run, and the pre-open checks. Places no order."""
+    _settings, out = _node_session(check_only=True)
+    _print_refusals(out.refusals)
+    _print_checks(out.checks)
+    typer.echo(f"{PAPER}  market data: {out.data} · this session would run in {out.mode} mode")
+    for why in out.shadow_because:
+        typer.echo(f"{PAPER}    shadow because {why}")
+    if not out.checks.ok:
+        typer.echo(f"{PAPER}  Checks failed: the node would not start.")
+        raise typer.Exit(code=1)
+    typer.echo(f"{PAPER}  All blocking checks passed.")
+
+
+@node_app.command("run")
+def node_run() -> None:
+    """Run today's session, then reconcile and exit. Shadow mode unless config says otherwise."""
+    _settings, out = _node_session(check_only=False)
+    _print_refusals(out.refusals)
+    _print_checks(out.checks)
+    if not out.started:
+        typer.echo(f"{PAPER}  ERROR  nothing started: {out.problem}", err=True)
+        raise typer.Exit(code=1)
+    typer.echo(f"{PAPER}  {out.mode} session finished on {out.data} data.")
+    for sid, ran in (out.summary or {}).get("strategies", {}).items():
+        typer.echo(
+            f"{PAPER}    {sid}: result US${ran['result']} · {ran['fills']} fills · "
+            f"{'flat' if ran['flat'] else 'NOT FLAT'}"
+        )
+    if out.recon is not None:
+        typer.echo(f"{PAPER}  reconciliation: {'matched' if out.recon.ok else 'MISMATCH'}")
+        for row in out.recon.rows:
+            if not row.ok:
+                typer.echo(f"{PAPER}    {row.item}: ours {row.ours} · IBKR {row.ibkr} {row.note}")
+    if out.problem:
+        typer.echo(f"{PAPER}  ERROR  {out.problem}", err=True)
+    if not out.ok:
+        raise typer.Exit(code=1)
+
+
+@node_app.command("status")
+def node_status() -> None:
+    """What the node last recorded: heartbeat, halts, pauses, the last session."""
+    from paper2prod.node import reconcile
+    from paper2prod.node.state import heartbeat_age, load_state, node_running
+
+    dirs = _node_dirs(_settings_or_exit())
+    state = load_state(dirs.state)
+    age = heartbeat_age(dirs.heartbeat)
+    beat = "never" if age is None else f"{age:.0f}s ago"
+    typer.echo(
+        f"{PAPER}  node {'running' if node_running(dirs) else 'not running'} · heartbeat {beat}"
+    )
+    typer.echo(f"{PAPER}  last session {state.session or 'none'} · mode {state.mode or '-'}")
+    if state.halt:
+        typer.echo(f"{PAPER}  halted for {state.halt['session']}: {state.halt.get('reason')}")
+    for sid, info in sorted(state.paused.items()):
+        typer.echo(f"{PAPER}  paused {sid} (by hand, {info.get('at')}): {info.get('note') or '-'}")
+    for sid, info in sorted(state.autopaused.items()):
+        typer.echo(
+            f"{PAPER}  auto-paused {sid}: drawdown {info.get('depth')} past {info.get('band')}"
+        )
+    waiting = reconcile.blocking(dirs)
+    if waiting is not None:
+        typer.echo(
+            f"{PAPER}  reconciliation mismatch from {waiting.session} blocks the next session"
+        )
+    for day in sorted(state.sessions)[-5:]:
+        s = state.sessions[day]
+        clean = "clean" if s.get("clean") else "not clean"
+        typer.echo(f"{PAPER}  {day}  {s.get('mode')} · {s.get('data')} · {clean}")
+
+
+@node_app.command("events")
+def node_events(
+    session: Annotated[str | None, typer.Option(help="Session date, YYYY-MM-DD.")] = None,
+    kind: Annotated[str | None, typer.Option(help="Only this kind of event.")] = None,
+    last: Annotated[int, typer.Option(help="Show the last N events.", min=1)] = 40,
+) -> None:
+    """Print a session's event log (after checking it wasn't edited)."""
+    from paper2prod.node.events import EventLogError, read_events, verify
+    from paper2prod.node.state import load_state
+
+    settings = _settings_or_exit()
+    dirs = _node_dirs(settings)
+    folder = dirs.root / "events"
+    files = sorted(folder.glob("*.jsonl")) if folder.exists() else []
+    if session is not None:
+        files = [f for f in files if f.stem == session]
+    if not files:
+        typer.echo(f"{PAPER}  no event log{' for ' + session if session else ''} yet")
+        raise typer.Exit(code=1)
+    path = files[-1]
+    recorded = load_state(dirs.state).sessions.get(path.stem, {})
+    try:
+        verify(path, head=recorded.get("head"), count=recorded.get("events"))
+        events = read_events(path)
+    except EventLogError as exc:
+        typer.echo(f"{PAPER}  ERROR  {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    cal = _calendar(settings)
+    shown = [e for e in events if kind is None or e["kind"] == kind][-last:]
+    import json
+    from datetime import datetime as _dt
+
+    for e in shown:
+        at = cal.to_display(_dt.fromisoformat(e["ts"])).strftime("%H:%M:%S")
+        who = f" {e['strategy']}" if e.get("strategy") else ""
+        typer.echo(f"{PAPER}  {at}  {e['kind'].upper():<11}{who}  {json.dumps(e['payload'])}")
+    typer.echo(f"{PAPER}  {path.stem}: {len(events)} events, chain verified ({e['mode']} mode)")
+
+
+def _node_command(action: str, *, strategy=None, note: str = "", confirm=None) -> None:
+    """Send a command to the running node; or, for a halt, pause or resume while it isn't
+    running, record it in the node's state so the next session starts with it."""
+    import time
+    from datetime import UTC, datetime, timedelta
+
+    from paper2prod.node import commands
+    from paper2prod.node.state import load_state, node_running, save_state
+
+    settings = _settings_or_exit()
+    dirs = _node_dirs(settings)
+    try:
+        cmd = commands.new_command(
+            action, user="cli", strategy=strategy, note=note, confirm=confirm
+        )
+    except commands.CommandError as exc:
+        typer.echo(f"{PAPER}  ERROR  {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    if node_running(dirs):
+        commands.send(dirs, cmd)
+        ack = None
+        for _ in range(50):
+            ack = commands.read_ack(dirs, cmd["id"])
+            if ack is not None:
+                break
+            time.sleep(0.2)
+        if ack is None:
+            typer.echo(
+                f"{PAPER}  ERROR  the node didn't answer within 10s. The command is still queued; "
+                "if the node is hung, use IBKR Mobile (the kill script arrives in M11).",
+                err=True,
+            )
+            raise typer.Exit(code=1)
+        typer.echo(f"{PAPER}  {ack['result']}: {ack['reason']}")
+        if ack["result"] != "ack":
+            raise typer.Exit(code=1)
+        return
+    cal = _calendar(settings)
+    now = datetime.now(UTC)
+    today = cal.to_exchange(now).date()
+    state = load_state(dirs.state)
+    # No fresh heartbeat. If a session was started today and never closed, the node may still
+    # be alive (starting up, or stalled): queue the command so it acts on it at its next tick.
+    maybe_alive = state.session == today.isoformat() and not state.closed
+    if maybe_alive:
+        commands.send(dirs, cmd)
+    if action in commands.NEEDS_NODE:
+        typer.echo(
+            f"{PAPER}  ERROR  the node isn't answering"
+            + (
+                ": the command is queued in case it recovers, but don't rely on it."
+                if maybe_alive
+                else ", so there is nothing for it to cancel or flatten."
+            )
+            + " Check positions in IBKR.",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    # Record it in the node's state too, for the session it can still affect: today's if that
+    # hasn't closed yet, otherwise the next trading day's.
+    session = today
+    while not cal.is_session(session) or now >= cal.open_close(session)[1]:
+        session += timedelta(days=1)
+    outcome = commands.apply_to_state(state, cmd, session=session, now=now)
+    if not outcome.ok:
+        typer.echo(f"{PAPER}  ERROR  {outcome.reason}", err=True)
+        raise typer.Exit(code=1)
+    if action == "resume_autopaused":
+        # The band is measured from the resume, as it is when a running node resumes.
+        from paper2prod.node import autopause
+
+        curves = autopause.load_curves(dirs.drawdown("orders"))
+        if strategy in curves:
+            curves[strategy].restart_from_here()
+            autopause.save_curves(dirs.drawdown("orders"), curves)
+    save_state(dirs.state, state)
+    typer.echo(f"{PAPER}  recorded for the next start: {outcome.reason}")
+    if maybe_alive:
+        typer.echo(f"{PAPER}  also queued for the node, whose heartbeat is stale")
+
+
+@node_app.command("halt")
+def node_halt(
+    note: Annotated[str, typer.Option(help="Why (kept in the log).")] = "",
+) -> None:
+    """Stop new entries for the rest of the session. Exits and the flatten still run."""
+    _node_command("halt_entries", note=note)
+
+
+@node_app.command("pause")
+def node_pause(
+    strategy: Annotated[str, typer.Argument(help="Strategy ID.")],
+    note: Annotated[str, typer.Option(help="Why (kept in the log).")] = "",
+) -> None:
+    """Stop one strategy's new entries until you unpause it."""
+    _node_command("pause", strategy=strategy, note=note)
+
+
+@node_app.command("cancel-all")
+def node_cancel_all() -> None:
+    """Cancel every working order (running node only)."""
+    _node_command("cancel_all")
+
+
+@node_app.command("flatten-all")
+def node_flatten_all(
+    note: Annotated[str, typer.Option(help="Why (kept in the log).")] = "",
+) -> None:
+    """Halt entries, cancel every order and sell every position at market (running node only)."""
+    _node_command("flatten_all", note=note)
+
+
+@node_app.command("resume")
+def node_resume(
+    strategy: Annotated[str, typer.Argument(help="An auto-paused strategy's ID.")],
+    note: Annotated[str, typer.Option(help="Why you are resuming it (required).")] = "",
+    confirm: Annotated[str, typer.Option(help="The strategy ID again, typed out.")] = "",
+) -> None:
+    """Lift a strategy's auto-pause. Its drawdown band is then measured from today."""
+    _node_command("resume_autopaused", strategy=strategy, note=note, confirm=confirm)
+
+
+@node_app.command("unpause")
+def node_unpause(
+    strategy: Annotated[str, typer.Argument(help="A strategy you paused by hand.")],
+    note: Annotated[str, typer.Option(help="Why (required).")] = "",
+    confirm: Annotated[str, typer.Option(help="The strategy ID again, typed out.")] = "",
+) -> None:
+    """Lift a manual pause. Only while the node is stopped; it applies from the next start."""
+    from paper2prod.node.state import load_state, node_running, save_state
+
+    dirs = _node_dirs(_settings_or_exit())
+    state = load_state(dirs.state)
+    problem = None
+    if node_running(dirs):
+        problem = "the node is running: a pause can only be lifted between sessions"
+    elif strategy not in state.paused:
+        problem = f"{strategy} isn't paused by hand"
+    elif confirm != strategy:
+        problem = "type the strategy's ID with --confirm to lift its pause"
+    elif not note.strip():
+        problem = "lifting a pause needs a --note"
+    if problem:
+        typer.echo(f"{PAPER}  ERROR  {problem}", err=True)
+        raise typer.Exit(code=1)
+    state.paused.pop(strategy)
+    save_state(dirs.state, state)
+    typer.echo(f"{PAPER}  {strategy} is no longer paused by hand (from the next start).")
+
+
+@node_app.command("reconcile")
+def node_reconcile(
+    clear: Annotated[bool, typer.Option("--clear", help="Clear the blocking mismatch.")] = False,
+    note: Annotated[str, typer.Option(help="What you found (required with --clear).")] = "",
+) -> None:
+    """Show the last reconciliation against IBKR; --clear a mismatch once you've looked into it."""
+    from datetime import UTC, datetime
+
+    from paper2prod.node import reconcile
+    from paper2prod.node.state import load_state, save_state
+
+    dirs = _node_dirs(_settings_or_exit())
+    if clear:
+        try:
+            rec = reconcile.clear(dirs, note, datetime.now(UTC))
+        except ValueError as exc:
+            typer.echo(f"{PAPER}  ERROR  {exc}", err=True)
+            raise typer.Exit(code=1) from exc
+        # Our record of the account's positions starts again from what IBKR reports at the
+        # next pre-open check, which still refuses to start on a position in a traded symbol.
+        state = load_state(dirs.state)
+        state.positions = {}
+        save_state(dirs.state, state)
+        typer.echo(f"{PAPER}  cleared the {rec.session} mismatch: {rec.cleared['note']}")
+        return
+    rec = reconcile.blocking(dirs) or reconcile.latest(dirs)
+    if rec is None:
+        typer.echo(f"{PAPER}  no reconciliation yet")
+        return
+    verdict = (
+        "matched" if rec.ok else ("cleared" if rec.cleared else "MISMATCH, blocks the next session")
+    )
+    typer.echo(f"{PAPER}  {rec.session} ({rec.mode}): {verdict}")
+    for row in rec.rows:
+        typer.echo(
+            f"{PAPER}    {'ok  ' if row.ok else 'DIFF'}  {row.item}: "
+            f"ours {row.ours} · IBKR {row.ibkr} {row.note}"
+        )
+    for line in rec.info:
+        typer.echo(f"{PAPER}    {line}")
+    if rec.blocking:
+        raise typer.Exit(code=1)
 
 
 if __name__ == "__main__":

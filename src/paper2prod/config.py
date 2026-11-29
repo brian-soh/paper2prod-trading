@@ -222,6 +222,63 @@ class BacktestSettings(_Strict):
         return value
 
 
+class NodePaperSettings(_Strict):
+    orders: bool = Field(
+        default=False,
+        description=(
+            "False: shadow mode, nothing is sent to IBKR. True: promoted strategies that have "
+            "finished their shadow sessions send orders to the paper account."
+        ),
+    )
+
+
+class NodeSettings(_Strict):
+    """The trading node (paper account only). The three values below are yours to choose;
+    the node refuses to start while any of them is unset."""
+
+    paper: NodePaperSettings = Field(default_factory=NodePaperSettings)
+    shadow_sessions_required: int | None = Field(
+        default=None,
+        ge=1,
+        le=250,
+        description=(
+            "Clean shadow sessions on real-time data a strategy needs, at its promoted code, "
+            "before it may send paper orders."
+        ),
+    )
+    max_clock_drift_seconds: Rate | None = Field(
+        default=None, description="Largest gap allowed between this machine's clock and IBKR's."
+    )
+    flatten_grace_seconds: int | None = Field(
+        default=None,
+        ge=1,
+        le=240,
+        description=(
+            "Seconds after flatten time before the node itself cancels and sells whatever a "
+            "strategy still holds."
+        ),
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_live(cls, data):
+        if isinstance(data, dict) and "live" in data:
+            raise ValueError("node.live isn't supported: the node trades the paper account only")
+        return data
+
+    @field_validator("max_clock_drift_seconds")
+    @classmethod
+    def _drift(cls, v: Decimal | None) -> Decimal | None:
+        if v is not None and not (1 <= v <= 60):
+            # IBKR reports its time in whole seconds, so a tighter limit could never pass.
+            raise ValueError("must be between 1 and 60 seconds")
+        return v
+
+    def missing(self) -> list[str]:
+        names = ("shadow_sessions_required", "max_clock_drift_seconds", "flatten_grace_seconds")
+        return [f"node.{n}" for n in names if getattr(self, n) is None]
+
+
 class Settings(_Strict):
     display_timezone: str = Field(
         description="IANA timezone for showing times, e.g. America/Vancouver."
@@ -233,6 +290,17 @@ class Settings(_Strict):
     data: DataSettings = Field(default_factory=DataSettings)
     research: ResearchSettings = Field(default_factory=ResearchSettings)
     backtest: BacktestSettings = Field(default_factory=BacktestSettings)
+    node: NodeSettings = Field(default_factory=NodeSettings)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_live(cls, data):
+        if isinstance(data, dict) and "live" in data:
+            raise ValueError(
+                "a live section isn't supported: live trading needs a Gate 2 promotion, "
+                "P2P_ENV=live and live.enabled, and is built in phase 3"
+            )
+        return data
 
     @field_validator("display_timezone")
     @classmethod

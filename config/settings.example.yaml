@@ -57,3 +57,21 @@ backtest:
   # backtests refuse to run until you set it. Use the amount you'll actually trade with, or
   # per-order minimums will look smaller than they will be.
   starting_cash: null
+
+node:
+  # The trading node (`uv run p2p node run`). It only ever trades the paper account above.
+  paper:
+    # false: shadow mode. Strategies run on IBKR's data and fill against a local simulated
+    # exchange; nothing is sent to IBKR. true: a strategy that has finished its shadow
+    # sessions sends orders to the paper account (real-time data required).
+    orders: false
+  # The next three values are yours to choose; the node refuses to start while any is null.
+  # Clean shadow sessions on real-time data a strategy needs, at its promoted code, before it
+  # may send paper orders.
+  shadow_sessions_required: null
+  # Largest gap allowed between this machine's clock and IBKR's, in seconds, as a quoted
+  # string (e.g. "2").
+  max_clock_drift_seconds: null
+  # Seconds after flatten time before the node itself cancels and sells whatever a strategy
+  # still holds.
+  flatten_grace_seconds: null

@@ -1,0 +1,7 @@
+# Test strategy for the trading node's safety tests. Not from any paper.
+id: rogue-reprice
+demo: false
+entry: strategy:RogueReprice
+config: strategy:RogueConfig
+symbol: SPY
+params: {}

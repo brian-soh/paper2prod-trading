@@ -40,7 +40,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from paper2prod.config import RiskConfig
 
@@ -112,6 +112,14 @@ class RiskLayer:
     events: list[RiskEvent] = field(default_factory=list)
     manual_halt: str | None = None
     paused: set[str] = field(default_factory=set)
+    # The trading node's additions (None in backtests):
+    # the shared settled-cash ledger, so the layer works out the cash available itself
+    # rather than trusting the figure a strategy passes in;
+    ledger: Any = None
+    # the order gate, told which order was approved and for how many shares;
+    gate: Any = None
+    # and a callback given every entry decision, allows included, for the event log.
+    on_decision: Callable[[dict], None] | None = None
 
     def __post_init__(self) -> None:
         missing = self.config.missing()
@@ -124,6 +132,8 @@ class RiskLayer:
         self._quote_at: dict[str, datetime] = {}
         self._orders: deque[datetime] = deque()
         self._pending: dict[str, _Pending] = {}
+        # strategy -> (symbol, shares, limit) of the entry just allowed
+        self._grants: dict[str, tuple[str, int, Decimal | None]] = {}
         self._day = _Day()
 
     # --- facts the strategies report ---------------------------------------------------------
@@ -155,6 +165,23 @@ class RiskLayer:
         self._orders.append(at)
         if key is not None and shares > 0:
             self._pending[key] = _Pending(strategy, symbol, shares, cost)
+            # Only the entry this layer just allowed is approved at the order gate, and for no
+            # more than it allowed. An order that arrives here without a decision gets nothing.
+            grant = self._grants.pop(strategy, None)
+            if self.gate is not None and grant is not None:
+                granted_symbol, granted, limit = grant
+                if granted_symbol == symbol and shares <= granted:
+                    self.gate.approve(key, strategy, symbol, shares, limit)
+
+    def withdraw(self, strategy: str) -> None:
+        """The entry just allowed isn't being sent after all."""
+        self._grants.pop(strategy, None)
+
+    def settled_free(self) -> Decimal | None:
+        """Settled cash not set aside by any strategy's working buys (None without a ledger)."""
+        if self.ledger is None:
+            return None
+        return self.ledger.settled - sum((p.cost for p in self._pending.values()), ZERO)
 
     def release(self, key: str, *, cost: Decimal | None = None) -> None:
         """A working buy filled in part (``cost`` is what stays set aside) or is over."""
@@ -251,6 +278,66 @@ class RiskLayer:
         at: datetime,
     ) -> Decision:
         """A buy that opens or adds to a long position. ``cost_of(n)`` is n shares' full cost."""
+        free = self.settled_free()
+        if free is not None:
+            # In the trading node the layer doesn't take the caller's word for the numbers:
+            # never more cash than the shared ledger has, never a price below the last one the
+            # platform saw (a limit order is priced at its limit, which the gate enforces),
+            # and never a cost below price times shares.
+            settled_available = min(settled_available, free)
+            mark = self._marks.get(symbol)
+            if limit is not None:
+                price = limit
+            elif mark is not None:
+                price = max(price, mark)
+            floor, quoted = price, cost_of
+
+            def cost_of(n: int) -> Decimal:
+                return max(quoted(n), floor * n)
+
+        self._grants.pop(strategy, None)
+        decision = self._decide(
+            strategy,
+            symbol,
+            shares,
+            price=price,
+            cost_of=cost_of,
+            settled_available=settled_available,
+            limit=limit,
+            at=at,
+        )
+        if decision.allowed and decision.shares > 0:
+            self._grants[strategy] = (symbol, decision.shares, limit)
+        if self.on_decision is not None:
+            self.on_decision(
+                {
+                    "at": at.isoformat(),
+                    "strategy": strategy,
+                    "symbol": symbol,
+                    "action": decision.action,
+                    "rule": decision.rule,
+                    "requested": shares,
+                    "allowed": decision.shares if decision.allowed else 0,
+                    "reason": decision.reason,
+                    "price": str(price),
+                    "cost": str(cost_of(decision.shares)) if decision.allowed else None,
+                    "settled_available": str(settled_available),
+                }
+            )
+        return decision
+
+    def _decide(
+        self,
+        strategy: str,
+        symbol: str,
+        shares: int,
+        *,
+        price: Decimal,
+        cost_of: Callable[[int], Decimal],
+        settled_available: Decimal,
+        limit: Decimal | None,
+        at: datetime,
+    ) -> Decision:
         lim = self.config.limits
         capital = self.config.account.sizing_capital
 

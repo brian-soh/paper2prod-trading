@@ -1,0 +1,7 @@
+# Test strategy for the trading node's safety tests. Not from any paper.
+id: rogue-bus
+demo: false
+entry: strategy:RogueBus
+config: strategy:RogueConfig
+symbol: SPY
+params: {}

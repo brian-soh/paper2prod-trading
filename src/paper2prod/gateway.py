@@ -223,6 +223,13 @@ class Session(Protocol):
     def close(self) -> None: ...
 
 
+class NodeSession(Session, Protocol):
+    """What the trading node's checks and reconciliation need on top of ``Session``."""
+
+    def server_time(self) -> datetime: ...
+    def executions(self) -> list[dict[str, Any]]: ...
+
+
 def _stock(symbol: str):
     from ibapi.contract import Contract
 
@@ -236,8 +243,9 @@ def _stock(symbol: str):
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 
-def ib_session(host: str, port: int, client_id: int, timeout: float = 15.0) -> Session:
-    """A synchronous IBKR API session on its own client ID (paper port only)."""
+def require_paper(host: str, port: int) -> None:
+    """Refuse anything but the local paper gateway. Every IBKR connection goes through this:
+    the check session, and the trading node before it builds anything."""
     from paper2prod.config import PAPER_PORT
 
     if port != PAPER_PORT:
@@ -253,6 +261,32 @@ def ib_session(host: str, port: int, client_id: int, timeout: float = 15.0) -> S
         raise GatewayError(
             f"P2P_ENV is {env!r}: only 'paper' is supported, live trading isn't built yet"
         )
+
+
+def require_paper_account(accounts: list[str], expected: str | None) -> str:
+    """The one paper account to trade: typed in config, and reported back by IBKR."""
+    if not expected:
+        raise GatewayError(
+            "set ibkr.paper.account_id (your DU... paper account) in config/settings.yaml: "
+            "the node never trades whichever account the gateway happens to be logged in to"
+        )
+    if not is_paper_account(expected):
+        raise GatewayError(f"{expected} isn't a paper account ID (they start with DU)")
+    if not accounts or not all(is_paper_account(a) for a in accounts):
+        raise GatewayError(
+            "the gateway isn't logged in to a paper-only login: "
+            f"it reports {', '.join(accounts) or 'no account'}"
+        )
+    if expected not in accounts:
+        raise GatewayError(
+            f"ibkr.paper.account_id is {expected}, but the gateway reports {', '.join(accounts)}"
+        )
+    return expected
+
+
+def ib_session(host: str, port: int, client_id: int, timeout: float = 15.0) -> Session:
+    """A synchronous IBKR API session on its own client ID (paper port only)."""
+    require_paper(host, port)
     if not port_open(host, port):
         raise GatewayError(
             f"nothing answers on {host}:{port}: start the gateway with `uv run p2p gateway up` "
@@ -274,6 +308,7 @@ def ib_session(host: str, port: int, client_id: int, timeout: float = 15.0) -> S
             self.account_list: list[str] = []
             self.status: dict[int, str] = {}
             self.status_changed = threading.Condition()
+            self.fees: dict[str, tuple[Decimal, str]] = {}  # execution ID -> commission, currency
 
         def _put(self, key: int, item) -> None:
             self.q.setdefault(key, queue.Queue()).put(item)
@@ -372,6 +407,35 @@ def ib_session(host: str, port: int, client_id: int, timeout: float = 15.0) -> S
             # last, close, and their delayed forms
             if tickType in (4, 9, 68, 75) and price > 0:
                 self._put(reqId, ("price", tickType, price))
+
+        def currentTime(self, time_: int) -> None:
+            self._put(-12, ("row", time_))
+            self._put(-12, ("end",))
+
+        def execDetails(self, reqId, contract, execution):
+            self._put(
+                reqId,
+                (
+                    "row",
+                    {
+                        "exec_id": execution.execId,
+                        "order_ref": execution.orderRef,
+                        "account": execution.acctNumber,
+                        "symbol": contract.symbol,
+                        "side": "buy" if execution.side == "BOT" else "sell",
+                        "shares": Decimal(str(execution.shares)),
+                        "price": Decimal(str(execution.price)),
+                        "time": execution.time,
+                    },
+                ),
+            )
+
+        def execDetailsEnd(self, reqId):
+            self._put(reqId, ("end",))
+
+        def commissionAndFeesReport(self, commissionAndFeesReport):
+            r = commissionAndFeesReport
+            self.fees[r.execId] = (Decimal(str(r.commissionAndFees)), r.currency)
 
         def orderStatus(self, orderId, status, *rest):
             with self.status_changed:
@@ -522,6 +586,28 @@ def ib_session(host: str, port: int, client_id: int, timeout: float = 15.0) -> S
 
         def global_cancel(self) -> None:
             self.ib.reqGlobalCancel(OrderCancel())
+
+        def server_time(self) -> datetime:
+            self.ib.reqCurrentTime()
+            rows = self._collect(-12, "the server time")
+            return datetime.fromtimestamp(rows[0], tz=UTC)
+
+        def executions(self) -> list[dict[str, Any]]:
+            """Today's executions placed on this client ID, each with its commission."""
+            from ibapi.execution import ExecutionFilter
+
+            rid = self._rid()
+            self.ib.reqExecutions(rid, ExecutionFilter())
+            rows = self._collect(rid, "today's executions")
+            deadline = time.monotonic() + 5  # commission reports follow the executions
+            while time.monotonic() < deadline and any(
+                r["exec_id"] not in self.ib.fees for r in rows
+            ):
+                time.sleep(0.1)
+            for r in rows:
+                fee = self.ib.fees.get(r["exec_id"])
+                r["commission"], r["commission_currency"] = fee if fee else (None, None)
+            return rows
 
         def close(self) -> None:
             if self.ib.isConnected():
