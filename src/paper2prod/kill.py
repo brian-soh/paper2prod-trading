@@ -507,10 +507,19 @@ def kill(
         marker_problem = f"the marker could not be written ({exc}): THE NODE MAY KEEP TRADING"
     open_session = open_session or (lambda cid: gw.ib_session(paper.host, paper.port, cid))
     try:
-        session = open_session(paper.client_ids.kill)
-    except gw.ClientIdInUse:
-        # A hung earlier kill or check still holds the ID: use the spare one.
-        session = open_session(fallback_client_id(paper.client_ids))
+        try:
+            session = open_session(paper.client_ids.kill)
+        except gw.ClientIdInUse:
+            # A hung earlier kill or check still holds the ID: use the spare one.
+            session = open_session(fallback_client_id(paper.client_ids))
+    except gw.GatewayError as exc:
+        # Nothing was cancelled. Leave a report saying so, for whoever started this from
+        # the monitor and is waiting to see what happened.
+        failed = KillReport(at=at.isoformat(), scope="none: could not connect")
+        failed.steps.append(Step("connect", False, _ACCOUNT_ID.sub("•••", str(exc))))
+        with contextlib.suppress(OSError):
+            save_report(root, failed)
+        raise
     try:
         rep = run_kill(
             session,

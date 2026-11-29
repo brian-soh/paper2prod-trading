@@ -1,0 +1,72 @@
+{# The kill sheet's result: polled every 2 seconds, so a kill's report appears by itself. #}
+{% set started = v.kill.started %}
+{% if started and started.waiting %}
+<div class="banner banner-warning" role="status">
+  <div class="banner-title"><span class="shape shape-warning" aria-hidden="true"></span>Kill script started at <span class="mono">{{ started.at }}</span></div>
+  <div class="banner-text">Waiting for its report (<span class="mono">{{ started.ago }}</span> so far). This updates by itself.</div>
+</div>
+{% elif started and started.failed %}
+<div class="banner banner-critical" role="alert">
+  <div class="banner-title"><span class="shape shape-critical" aria-hidden="true"></span>The kill script started at <span class="mono">{{ started.at }}</span> left no report</div>
+  <div class="banner-text">Assume it did not finish. Run it again, or use IBKR Mobile with your second username. Any report further down is from an earlier kill.</div>
+  {% if started.log %}
+  <pre class="kill-log mono">{% for line in started.log %}{{ line }}
+{% endfor %}</pre>
+  {% endif %}
+</div>
+{% endif %}
+  {% if v.kill.last %}
+  {% set rep = v.kill.last %}
+  <section class="kill-report" aria-labelledby="kr">
+    <h2 id="kr">{% if started and started.reported %}This kill's report{% else %}An earlier kill's report{% endif %} · <span class="mono">{{ rep.at }}</span></h2>
+    {% if not (started and started.reported) %}<p class="muted">This is not the result of anything you just pressed.</p>{% endif %}
+    <p class="kill-verdict">
+      {% if rep.ok %}<span class="shape shape-good" aria-hidden="true"></span><strong class="tone-good">Kill complete</strong>
+      {% else %}<span class="shape shape-critical" aria-hidden="true"></span><strong class="tone-critical">INCOMPLETE: check IBKR</strong>{% endif %}
+      {% if rep.scope %}<span class="muted">· scope: {{ rep.scope }}</span>{% endif %}
+    </p>
+    {% if rep.steps %}
+    <h3>Steps</h3>
+    <ol class="card rows">
+      {% for st in rep.steps %}
+      <li>{% if st.ok %}<span class="shape shape-good" aria-hidden="true"></span>{% else %}<span class="shape shape-critical" aria-hidden="true"></span>{% endif %}
+        <span class="row-name">{{ st.step }}<span class="row-detail">{{ st.detail }}</span></span>
+        <span class="{% if st.ok %}tone-good{% else %}tone-critical{% endif %}">{% if st.ok %}OK{% else %}FAILED{% endif %}</span></li>
+      {% endfor %}
+    </ol>
+    {% endif %}
+    <h3>Closed</h3>
+    {% if rep.closed %}
+    <ul class="card rows">
+      {% for c in rep.closed %}
+      <li>{% if c.problem %}<span class="shape shape-critical" aria-hidden="true"></span>{% else %}<span class="shape shape-good" aria-hidden="true"></span>{% endif %}
+        <span class="row-name"><span class="mono">{{ c.action }} {{ c.shares }} {{ c.symbol }}</span>
+          <span class="row-detail">filled <span class="mono">{{ c.filled }}</span>{% if c.price %} at <span class="mono">{{ c.price }}</span>{% endif %}{% if c.problem %} · {{ c.problem }}{% endif %}</span></span>
+        <span class="{% if c.problem %}tone-critical{% else %}tone-good{% endif %}">{% if c.problem %}PROBLEM{% else %}Closed{% endif %}</span></li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="card none">Nothing was closed.</p>
+    {% endif %}
+    {% if rep.left %}
+    <h3>Left open: check IBKR</h3>
+    <ul class="card rows">
+      {% for l in rep.left %}
+      <li><span class="shape shape-critical" aria-hidden="true"></span>
+        <span class="row-name"><span class="mono">{{ l.symbol }}{% if l.shares %} ×{{ l.shares }}{% endif %}</span><span class="row-detail">{{ l.why }}</span></span>
+        <span class="tone-critical">STILL HELD</span></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if rep.still_open %}
+    <h3>Orders still open: check IBKR</h3>
+    <ul class="card rows">
+      {% for o in rep.still_open %}
+      <li><span class="shape shape-critical" aria-hidden="true"></span>
+        <span class="row-name mono">{% if o is mapping %}{% for k, val in o.items() %}{{ k }} {{ val }}{{ ' · ' if not loop.last }}{% endfor %}{% else %}{{ o }}{% endif %}</span>
+        <span class="tone-critical">STILL OPEN</span></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+  {% endif %}

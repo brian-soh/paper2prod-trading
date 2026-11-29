@@ -1,0 +1,73 @@
+{% extends "monitor/base.html" %}
+{% block title %}Kill switch{% endblock %}
+{% block main %}
+{% set ns = namespace(working=0) %}
+{% for o in v.orders %}{% if (o.status or '').startswith('Working') %}{% set ns.working = ns.working + 1 %}{% endif %}{% endfor %}
+{% set node_ok = v.kill.node.reachable %}
+{% set script_ok = v.kill.script.reachable %}
+<div class="sheet">
+  <div class="sheet-head">
+    <h1>Kill switch</h1>
+    <a class="sheet-cancel" href="/paper">Cancel</a>
+  </div>
+
+  <p class="sheet-now">
+    {% if v.has_data %}
+    Now: <span class="mono">{{ ns.working }}</span> working order{{ '' if ns.working == 1 else 's' }}, <span class="mono">{{ v.positions | length }}</span> position{{ '' if v.positions | length == 1 else 's' }}{% if v.positions %} ({% for p in v.positions %}<span class="mono">{{ p.symbol }} ×{{ p.shares }}, {{ p.unrealized }}</span>{{ ', ' if not loop.last }}{% endfor %}){% endif %}.
+    {% if v.status != 'live' %}<strong>Not live:</strong> last known, as of <span class="mono">{{ v.as_of or '—' }}</span>.{% else %}As of <span class="mono">{{ v.as_of }}</span>.{% endif %}
+    {% else %}
+    Now: <strong>No data.</strong> The node has not reported what is open.
+    {% endif %}
+    Every option stops new entries for the rest of the day.
+  </p>
+
+  <form method="post" action="/paper/kill" class="kill-form">
+    <fieldset>
+      <legend class="sr-only">What to do</legend>
+      <label class="kill-option">
+        <input type="radio" name="option" value="cancel"{% if not node_ok %} disabled{% endif %}>
+        <span class="kill-option-body">
+          <span class="kill-option-title">Halt and cancel orders</span>
+          <span class="kill-option-does">Keeps every position. Working orders are cancelled, stops too.</span>
+          <span class="kill-option-via {% if node_ok %}tone-good{% else %}tone-critical{% endif %}"><span class="shape {% if node_ok %}shape-good{% else %}shape-critical{% endif %}" aria-hidden="true"></span>{{ v.kill.node.label }}{% if not node_ok %} · can't be used now{% endif %}</span>
+        </span>
+      </label>
+      <label class="kill-option">
+        <input type="radio" name="option" value="flatten"{% if node_ok %} checked{% else %} disabled{% endif %}>
+        <span class="kill-option-body">
+          <span class="kill-option-title">Halt, cancel and close all</span>
+          <span class="kill-option-does">Cancels every order, then sells each position at market.</span>
+          <span class="kill-option-via {% if node_ok %}tone-good{% else %}tone-critical{% endif %}"><span class="shape {% if node_ok %}shape-good{% else %}shape-critical{% endif %}" aria-hidden="true"></span>{{ v.kill.node.label }}{% if not node_ok %} · can't be used now{% endif %}</span>
+        </span>
+      </label>
+      <label class="kill-option">
+        <input type="radio" name="option" value="kill"{% if not node_ok %} checked{% endif %}>
+        <span class="kill-option-body">
+          <span class="kill-option-title">Out-of-band kill</span>
+          <span class="kill-option-does">Use if the node is frozen. Separate process, own client ID: cancels every order, then closes each position.</span>
+          <span class="kill-option-via {% if script_ok %}tone-good{% else %}tone-critical{% endif %}"><span class="shape {% if script_ok %}shape-good{% else %}shape-critical{% endif %}" aria-hidden="true"></span>{{ v.kill.script.label }}{% if not script_ok %} · it will probably fail, but you can still try{% endif %}</span>
+        </span>
+      </label>
+    </fieldset>
+
+    <div class="fallback" id="ibkr-mobile">
+      <strong>{% if node_ok or script_ok %}Neither answers?{% else %}Neither path answers now.{% endif %}</strong>
+      Open IBKR Mobile and sign in with your second username{% if v.kill.manual_username %}, <span class="mono">{{ v.kill.manual_username }}</span>{% else %} (not set: add <span class="mono">ibkr.manual_username</span> to <span class="mono">settings.yaml</span>){% endif %}. Cancel orders and close positions there by hand. Signing in as the bot's username disconnects IB Gateway.
+    </div>
+
+    <div class="sheet-submit">
+      <button type="submit" class="hold-button" data-hold-ms="2000">
+        <span class="hold-text hold-any">Halt and do the selected option</span>
+        <span class="hold-text hold-cancel">Halt and cancel orders</span>
+        <span class="hold-text hold-flatten">Halt, cancel and close all</span>
+        <span class="hold-text hold-kill">Run the out-of-band kill</span>
+      </button>
+      <p class="hold-hint" data-hold-status aria-live="polite">Pressing the button sends it straight away.</p>
+    </div>
+  </form>
+
+  <div id="kill-status" hx-get="/paper/kill/status" hx-trigger="every 2s" hx-swap="innerHTML">
+    {% include "monitor/_kill_status.html" %}
+  </div>
+</div>
+{% endblock %}

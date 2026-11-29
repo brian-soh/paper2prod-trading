@@ -313,6 +313,84 @@ class AlertSettings(_Strict):
         return [f"alerts.{n}" for n in names if getattr(self, n) is None]
 
 
+class MonitorSettings(_Strict):
+    """The monitor web app (`p2p monitor`). It listens on 127.0.0.1 only; `tailscale serve`
+    publishes it inside your own tailnet."""
+
+    hostname: str | None = Field(
+        default=None,
+        description=(
+            "This machine's name in your tailnet, e.g. laptop.tail1234.ts.net. Leave null to "
+            "use the monitor from this machine's own browser only."
+        ),
+    )
+    port: int = Field(
+        default=8100, ge=1024, le=65535, description="For this machine's own browser."
+    )
+    serve_port: int = Field(
+        default=8101,
+        ge=1024,
+        le=65535,
+        description=(
+            "A second port on 127.0.0.1, only for `tailscale serve`. Every request on it must "
+            "carry a signed-in Tailscale user."
+        ),
+    )
+    allowed_users: list[str] = Field(
+        default_factory=list,
+        description=(
+            "The Tailscale logins (e.g. you@example.com) that may use the monitor from the "
+            "tailnet. Required with hostname: being in the tailnet is not enough by itself."
+        ),
+    )
+    heartbeat_stale_seconds: int | None = Field(
+        default=None,
+        ge=2,
+        le=3600,
+        description=(
+            "Seconds without a heartbeat before the monitor greys its numbers out as stale. "
+            "Yours to choose; the monitor refuses to start while it is unset."
+        ),
+    )
+
+    @field_validator("hostname")
+    @classmethod
+    def _tailnet_name(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        v = v.strip().lower().rstrip(".")
+        if not re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+", v):
+            raise ValueError("use the machine's full tailnet name, e.g. laptop.tail1234.ts.net")
+        if not v.endswith(".ts.net"):
+            raise ValueError(
+                "only a Tailscale name ending in .ts.net is accepted: the monitor is published "
+                "with `tailscale serve`, inside your tailnet, never on the public internet"
+            )
+        return v
+
+    @field_validator("allowed_users")
+    @classmethod
+    def _logins(cls, v: list[str]) -> list[str]:
+        out = [u.strip().lower() for u in v]
+        if any(not re.fullmatch(r"[!-~]{3,100}", u) for u in out):
+            raise ValueError("each entry is a Tailscale login, e.g. you@example.com")
+        return out
+
+    @model_validator(mode="after")
+    def _ports_differ(self) -> MonitorSettings:
+        if self.port == self.serve_port:
+            raise ValueError("monitor.port and monitor.serve_port must differ")
+        return self
+
+    def missing(self) -> list[str]:
+        out = (
+            [] if self.heartbeat_stale_seconds is not None else ["monitor.heartbeat_stale_seconds"]
+        )
+        if self.hostname and not self.allowed_users:
+            out.append("monitor.allowed_users")
+        return out
+
+
 class Settings(_Strict):
     display_timezone: str = Field(
         description="IANA timezone for showing times, e.g. America/Vancouver."
@@ -326,6 +404,7 @@ class Settings(_Strict):
     backtest: BacktestSettings = Field(default_factory=BacktestSettings)
     node: NodeSettings = Field(default_factory=NodeSettings)
     alerts: AlertSettings = Field(default_factory=AlertSettings)
+    monitor: MonitorSettings = Field(default_factory=MonitorSettings)
 
     @model_validator(mode="before")
     @classmethod

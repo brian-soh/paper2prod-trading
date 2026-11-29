@@ -502,3 +502,83 @@ def test_the_node_tells_the_kill_script_which_symbols_are_its_own(tmp_path, cata
 
     s = start(tmp_path, catalog)
     assert kill.read_symbols(s.core.dirs.root) == {"SPY": []}
+
+
+# --- the snapshot, and the command rules the monitor relies on ------------------------------------
+
+
+def test_the_snapshot_is_a_read_out_with_no_account_in_it(tmp_path, catalog):  # noqa: F811
+    seen = []
+    h.run(
+        start(
+            tmp_path, catalog, at=[(10, lambda core: seen.append(core.dirs.snapshot.read_text()))]
+        )
+    )
+    snap = json.loads(seen[0])
+    assert snap["mode"] == "shadow" and snap["strategies"][SID]["state"] == "running"
+    assert snap["positions"][0]["shares"] == snap["strategies"][SID]["position"] > 0
+    assert Decimal(snap["cash"]["settled"]) < Decimal("10000")  # money is a decimal string
+    assert h.ACCOUNT not in seen[0] and "account" not in snap
+
+
+def test_a_failing_snapshot_changes_nothing_about_trading(tmp_path, catalog, monkeypatch):  # noqa: F811
+    s = start(tmp_path, catalog)
+
+    def broken():
+        raise KeyError("boom")
+
+    monkeypatch.setattr(s.core, "snapshot", broken)
+    h.run(s)
+    assert s.filled("BUY") > 0 and not s.core.risk.halted and s.core.clean
+    warnings = [e for e in events(s, "alert") if "snapshot" in e["payload"]["what"]]
+    assert len(warnings) == 1 and warnings[0]["payload"]["level"] == "warning"  # said once
+
+
+def test_the_node_reads_a_bounded_number_of_commands_per_tick(tmp_path, catalog):  # noqa: F811
+    s = start(tmp_path, catalog)
+    for i in range(commands.PER_TICK + 15):
+        cmd = commands.new_command(
+            "halt_entries", user="test", now=s.core.now() + timedelta(microseconds=i)
+        )
+        commands.send(s.core.dirs, cmd)
+    s.core.tick()
+    assert len(commands.pending(s.core.dirs)) == 15
+    s.core.tick()
+    assert commands.pending(s.core.dirs) == []
+
+
+def test_a_late_flatten_cancel_or_resume_is_refused_but_a_late_halt_is_honoured(tmp_path, catalog):  # noqa: F811
+    """A node that was down or stuck must not come back and act on orders from minutes ago."""
+    s = start(tmp_path, catalog, mode="orders", runnable={"band": -0.05})
+    core = s.core
+    core.curves[SID] = autopause.Curve(base=Decimal(1000), pnl=Decimal(-80), peak=Decimal(20))
+    core.tick()
+    late = core.now() - timedelta(seconds=commands.PROMPT_SECONDS + 5)
+    for action in commands.PROMPT_ONLY:
+        cmd = commands.new_command(
+            action, user="test", strategy=SID, confirm=SID, note="n", now=late
+        )
+        out = core.handle_command(cmd["id"], cmd)
+        assert not out.ok and "was not carried out" in out.reason, action
+    assert not core.risk.halted and SID in core.state.autopaused
+    halt = commands.new_command("halt_entries", user="test", now=late)
+    assert core.handle_command(halt["id"], halt).ok and core.risk.halted
+
+
+def test_answered_commands_from_earlier_days_are_cleared_at_a_start(tmp_path, catalog):  # noqa: F811
+    from paper2prod.node.state import NodeDirs
+
+    dirs = NodeDirs.under(tmp_path / "data")
+    old = datetime(2024, 5, 20, 15, tzinfo=UTC)
+    answered = commands.new_command("halt_entries", user="test", now=old)
+    waiting = commands.new_command("pause", user="test", strategy=SID, now=old)
+    for cmd in (answered, waiting):
+        commands.send(dirs, cmd)
+    commands.write_ack(dirs, answered["id"], commands.Outcome(True, "ok"), old)
+    commands.write_ack(dirs, "20240520-150000-000000-orphan", commands.Outcome(True, "ok"), old)
+    s = start(tmp_path, catalog)
+    left = sorted(p.stem for p in dirs.commands.glob("*.json"))
+    assert left == [waiting["id"]] and list(dirs.acks.glob("*.json")) == []
+    s.core.tick()  # the one never answered is refused as stale, not carried out
+    assert SID not in s.core.risk.paused
+    assert "typed on 2024-05-20" in commands.read_ack(dirs, waiting["id"])["reason"]

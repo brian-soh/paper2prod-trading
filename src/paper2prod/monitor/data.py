@@ -1,0 +1,886 @@
+"""What the monitor's screens show, built from the files the node, the kill script and the
+alerter leave behind. Nothing here writes anything, and nothing here talks to the node.
+
+Two rules shape every value:
+
+- **Stale numbers never look live.** The view says whether the node is reporting (``live``),
+  silent (``stale``), finished for the day (``closed``) or has never run (``none``), and when
+  its numbers were taken (``as_of``). The templates dim everything that isn't live.
+- **Missing is not zero.** A file that is absent or unreadable gives ``None``, shown as "no
+  data", never a 0 that could be taken for a real figure.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Callable
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any
+
+from paper2prod import kill
+from paper2prod.calendar import TradingCalendar
+from paper2prod.config import RiskConfig, Settings
+from paper2prod.node import reconcile
+from paper2prod.node.events import read_events, verify
+from paper2prod.node.state import NodeDirs
+
+EVENTS_SHOWN = 40
+PHASE_ALLOWANCE_SECONDS = 300  # a node that is starting up or shutting down doesn't tick
+CLOCK_SLACK_SECONDS = 5  # a heartbeat this far ahead of our clock is still "now"
+PROBE_SECONDS = 2  # the gateway port is probed at most this often
+KILL_REPORT_SECONDS = 60  # a kill started from here should have left its report by now
+MINUS = chr(0x2212)  # a real minus sign, not a hyphen
+
+STATE_LABELS = {
+    "running": ("Running", "good"),
+    "waiting": ("Waiting", "info"),
+    "paused": ("Paused", "muted"),
+    "auto-paused": ("Auto-paused", "warning"),
+    "halted": ("Halted", "serious"),
+}
+
+
+def _read(path: Path) -> dict[str, Any] | None:
+    try:
+        data = json.loads(path.read_bytes().decode("utf-8", "replace"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _dec(value: Any) -> Decimal | None:
+    try:
+        return Decimal(str(value)) if value is not None else None
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def usd(value: Any, *, signed: bool = False) -> str:
+    """US$1,234.50; with ``signed`` always a + or a real minus sign."""
+    d = _dec(value)
+    if d is None:
+        return "—"
+    body = f"US${abs(d):,.2f}"
+    if d < 0:
+        return MINUS + body
+    return ("+" if signed and d > 0 else "") + body
+
+
+def pct(value: Any, *, signed: bool = False) -> str:
+    d = _dec(value)
+    if d is None:
+        return "—"
+    body = f"{abs(d) * 100:.1f}%"
+    if d < 0:
+        return MINUS + body
+    return ("+" if signed and d > 0 else "") + body
+
+
+def tone_of(value: Any) -> str:
+    d = _dec(value)
+    return "muted" if d is None or d == 0 else ("gain" if d > 0 else "loss")
+
+
+def ago(seconds: float | None) -> str:
+    if seconds is None:
+        return "never"
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return f"{seconds}s"
+    minutes, s = divmod(seconds, 60)
+    if minutes < 60:
+        return f"{minutes}m {s:02d}s"
+    hours, m = divmod(minutes, 60)
+    return f"{hours}h {m:02d}m"
+
+
+def mask(account: str | None) -> str:
+    if not account:
+        return "account not set"
+    return account[:2] + "•••" + account[-4:] if len(account) > 6 else account[:2] + "•••"
+
+
+class Reader:
+    """Builds the views. One per app; every call reads the files afresh."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        base: Path,
+        *,
+        risk: Callable[[], RiskConfig | None],
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        port_open: Callable[[str, int], bool] | None = None,
+    ) -> None:
+        self.settings = settings
+        self.root = kill.node_root(settings, base)
+        self.dirs = NodeDirs(self.root)
+        self.calendar = TradingCalendar.from_settings(settings)
+        self.risk = risk
+        self.now = now
+        self.port_open = port_open
+        self._probe: tuple[float, bool] | None = None
+        self._events_cache: tuple[Any, list[dict[str, Any]], str | None] | None = None
+        self._chain_cache: tuple[Any, dict[str, Any]] | None = None
+        self.folder = self.root.parents[1] / "monitor"
+
+    # --- small pieces -------------------------------------------------------------------------
+
+    def clock(self, when: datetime | str | None, fmt: str = "%H:%M") -> str:
+        if when is None:
+            return "—"
+        try:
+            when = datetime.fromisoformat(when) if isinstance(when, str) else when
+            if not isinstance(when, datetime) or when.tzinfo is None:
+                return "—"
+            return self.calendar.to_display(when).strftime(fmt)
+        except (ValueError, TypeError, OverflowError):
+            return "—"
+
+    def env(self, snap: dict[str, Any] | None) -> dict[str, Any]:
+        """The PAPER band at the top of every page."""
+        paper = self.settings.ibkr.paper
+        risk = self._risk()
+        capital = risk.account.sizing_capital if risk is not None else None
+        shadow = bool(snap) and snap.get("mode") == "shadow"
+        return {
+            "name": "PAPER",
+            "account": mask(paper.account_id),
+            "port": paper.port,
+            "capital": usd(capital) if capital is not None else "not set",
+            "shadow": shadow,
+            "note": (
+                "SHADOW: nothing is sent to IBKR; fills are simulated"
+                if shadow
+                else "Paper fills are simulated by IBKR"
+            ),
+        }
+
+    def _risk(self) -> RiskConfig | None:
+        try:
+            return self.risk()
+        except Exception:
+            return None
+
+    def _events(self, session: str | None) -> tuple[list[dict[str, Any]], str | None]:
+        """Today's events (oldest first) and why they can't be trusted, if they can't. The file
+        is only parsed again when it has changed, however often the page polls."""
+        if not session:
+            return [], None
+        try:
+            path = self.dirs.events(date.fromisoformat(session))
+            stat = path.stat()
+        except (ValueError, OSError):
+            return [], None
+        key = (str(path), stat.st_mtime_ns, stat.st_size)
+        if self._events_cache is not None and self._events_cache[0] == key:
+            return self._events_cache[1], self._events_cache[2]
+        try:
+            events, problem = [e for e in read_events(path) if isinstance(e, dict)], None
+        except Exception as exc:  # edited, cut short, not text, absurdly nested: all "untrusted"
+            events, problem = [], f"{type(exc).__name__}: {str(exc)[:200]}"
+        self._events_cache = (key, events, problem)
+        return events, problem
+
+    # --- the monitor page ---------------------------------------------------------------------
+
+    def _age(self, stamp: Any, now: datetime) -> float | None:
+        """Seconds since an ISO timestamp, or None if it can't be read. Never raises."""
+        try:
+            when = datetime.fromisoformat(stamp)
+            if when.tzinfo is None:
+                return None
+            return (now - when).total_seconds()
+        except (TypeError, ValueError):
+            return None
+
+    def _status(self, now: datetime) -> dict[str, Any]:
+        """Whether the node is reporting, and the files that say so. One place decides."""
+        snap = _read(self.dirs.snapshot)
+        state = _read(self.dirs.state) or {}
+        beat = _read(self.dirs.heartbeat) or {}
+        session = state.get("session") if isinstance(state.get("session"), str) else None
+        today = self.calendar.to_exchange(now).date()
+        open_now = session == today.isoformat() and state.get("closed") is False
+        limit = self.settings.monitor.heartbeat_stale_seconds
+        beat_age = self._age(beat.get("ts"), now) if beat.get("session") == session else None
+        phase = beat.get("phase") if beat.get("phase") in ("starting", "closing") else "running"
+        # While the engine connects or shuts down nothing ticks: allow for that, but not for
+        # ever. A node that died while starting is as dead as any other.
+        allowed = max(limit, PHASE_ALLOWANCE_SECONDS) if phase != "running" else limit
+        # A snapshot from another session is history, never today's numbers.
+        if snap is not None and snap.get("session") != session:
+            snap = None
+        snap_age = self._age(snap.get("as_of"), now) if snap else None
+        why = None
+        if snap is None and not session:
+            status = "none"
+        elif not open_now:
+            status = "closed"
+        elif beat_age is None:
+            status, why = "stale", "the node has written no heartbeat for this session"
+        elif beat_age > allowed:
+            status, why = "stale", "the node has stopped reporting"
+        elif beat_age < -CLOCK_SLACK_SECONDS:
+            status, why = "stale", "the node's heartbeat is ahead of this clock"
+        elif snap is not None and (snap_age is None or snap_age > allowed):
+            # The node is beating but its figures have stopped: they are old, so say so.
+            status, why = "stale", "the node is running but its figures have stopped updating"
+        else:
+            status = "live"
+        return {
+            "status": status,
+            "why": why,
+            "snap": snap,
+            "state": state,
+            "beat": beat,
+            "session": session,
+            "today": today,
+            "beat_age": beat_age,
+            "snap_age": snap_age,
+            "phase": phase,
+            "limit": limit,
+            # The last session never reached its close, and it wasn't today: the node died.
+            "unclosed": session if state.get("closed") is False and not open_now else None,
+        }
+
+    def node_is_live(self) -> bool:
+        try:
+            return self._status(self.now())["status"] == "live"
+        except Exception:
+            return False
+
+    def paper(self) -> dict[str, Any]:
+        """The monitor page's view. If anything in the node's files can't be made sense of,
+        the page still comes up, marked as not live, with the kill switch in reach."""
+        try:
+            return self._paper()
+        except Exception as exc:
+            return self._unreadable(exc)
+
+    def _unreadable(self, exc: Exception) -> dict[str, Any]:
+        now = self.now()
+        why = f"the node's files can't be read ({type(exc).__name__}: {str(exc)[:120]})"
+        stale = {"for": "unknown", "since": "unknown", "why": why}
+        return {
+            "status": "stale",
+            "live": False,
+            "env": self.env(None),
+            "now": self.clock(now, "%H:%M:%S"),
+            "tz": self.settings.display_timezone,
+            "today": self.calendar.to_display(now).strftime("%a %b %-d"),
+            "as_of": None,
+            "stale_after": self.settings.monitor.heartbeat_stale_seconds,
+            "stale": stale,
+            "health": {
+                "heartbeat": {"label": "unreadable", "tone": "critical"},
+                "gateway": {"label": "not checked", "tone": "muted"},
+                "data": {"label": "unknown", "tone": "muted"},
+            },
+            "session": self._session(now, None, self.calendar.to_exchange(now).date()),
+            "halted": None,
+            "killed": False,
+            "unclosed": None,
+            "tiles": [],
+            "strategies": [],
+            "positions": [],
+            "orders": [],
+            "events": [],
+            "events_untrusted": why,
+            "last_session": None,
+            "kill": self.kill_layers("stale", None),
+            "has_data": False,
+        }
+
+    def _paper(self) -> dict[str, Any]:
+        now = self.now()
+        st = self._status(now)
+        status, snap, state, beat = st["status"], st["snap"], st["state"], st["beat"]
+        session, today, beat_age, limit = st["session"], st["today"], st["beat_age"], st["limit"]
+        events, untrusted = self._events(session)
+        same_day = session == today.isoformat()
+        halt = state.get("halt") if isinstance(state.get("halt"), dict) else None
+        halted = (snap or {}).get("halted") or (
+            halt.get("reason") if halt and halt.get("session") == session else None
+        )
+        view: dict[str, Any] = {
+            "status": status,
+            "live": status == "live",
+            "env": self.env(snap),
+            "now": self.clock(now, "%H:%M:%S"),
+            "tz": self.settings.display_timezone,
+            "today": self.calendar.to_display(now).strftime("%a %b %-d"),
+            # With its date whenever it isn't today's: yesterday's time must not read as today's.
+            "as_of": (
+                self.clock(snap.get("as_of"), "%H:%M:%S" if same_day else "%b %-d %H:%M:%S")
+                if snap
+                else None
+            ),
+            "stale_after": limit,
+            "stale": None,
+            "health": self._health(status, beat_age, snap, st["phase"]),
+            "session": self._session(now, snap, today),
+            "halted": halted,
+            "killed": bool((snap or {}).get("killed")),
+            "unclosed": st["unclosed"],
+            "tiles": self._tiles(snap, None if same_day else session),
+            "strategies": self._strategies(snap, state),
+            "positions": self._positions(snap),
+            "orders": self._orders(snap, events),
+            # Not the per-bar signal values: they would push everything else off the feed.
+            "events": [
+                self.describe(e)
+                for e in reversed([e for e in events if e.get("kind") != "signal"][-EVENTS_SHOWN:])
+            ],
+            "events_untrusted": untrusted,
+            "last_session": self._last_session(state),
+            "kill": self.kill_layers(status, beat_age),
+            "has_data": snap is not None,
+        }
+        if status == "stale":
+            silent = beat_age if beat_age is not None and beat_age > limit else st["snap_age"]
+            view["stale"] = {
+                "for": ago(silent) if silent is not None else "unknown",
+                "since": self.clock(beat.get("ts"), "%H:%M:%S") if beat.get("ts") else "never",
+                "why": st["why"],
+            }
+        return view
+
+    def _health(self, status, beat_age, snap, phase) -> dict[str, Any]:
+        if status == "live":
+            beat = {"label": f"{ago(beat_age)} ago", "tone": "good"}
+            if phase != "running":
+                doing = "starting up" if phase == "starting" else "shutting down"
+                beat = {"label": f"{doing} ({ago(beat_age)})", "tone": "warning"}
+        elif status == "stale":
+            beat = {"label": f"silent {ago(beat_age)}", "tone": "critical"}
+        else:
+            beat = {"label": "node not running", "tone": "muted"}
+        gateway = {"label": "not checked", "tone": "muted"}
+        if self.port_open is not None:
+            up = self._gateway_up()
+            gateway = (
+                {"label": "port answers", "tone": "good"}
+                if up
+                else {"label": "not answering", "tone": "critical"}
+            )
+        kind = (snap or {}).get("data")
+        data = {
+            "real-time": {"label": "live", "tone": "good"},
+            "delayed": {"label": "delayed: shadow only", "tone": "warning"},
+        }.get(kind, {"label": "none" if snap else "no session", "tone": "muted"})
+        if status != "live":
+            data = {**data, "tone": "muted"}
+        return {"heartbeat": beat, "gateway": gateway, "data": data}
+
+    def _session(self, now: datetime, snap, today: date) -> dict[str, Any]:
+        """Today's (or the next) session's times, all from the exchange calendar."""
+        day = today
+        while not self.calendar.is_session(day) or (
+            now >= self.calendar.open_close(day)[1] and not (snap and day == today)
+        ):
+            day += timedelta(days=1)
+        open_, close = self.calendar.open_close(day)
+        flatten = self.calendar.flatten_time(day)
+        start = open_ - timedelta(minutes=45)
+        end = close + timedelta(minutes=30)
+        span = (end - start).total_seconds()
+
+        def pos(t: datetime) -> float:
+            return round(min(100.0, max(0.0, (t - start).total_seconds() / span * 100)), 1)
+
+        ticks = [
+            {"pos": pos(open_), "label": f"{self.clock(open_)} open", "tone": "muted"},
+            {"pos": pos(flatten), "label": f"{self.clock(flatten)} flatten", "tone": "warning"},
+            {"pos": pos(close), "label": f"{self.clock(close)} close", "tone": "muted"},
+        ]
+        left = (flatten - now).total_seconds()
+        return {
+            "date": day.isoformat(),
+            "is_today": day == today,
+            "label": self.calendar.to_display(open_).strftime("%a %b %-d"),
+            "open": self.clock(open_),
+            "flatten": self.clock(flatten),
+            "close": self.clock(close),
+            "early": self.calendar.is_early_close(day),
+            "to_flatten": ago(left) if day == today and left > 0 and now >= open_ else None,
+            "in_session": day == today and open_ <= now < close,
+            "ticks": ticks,
+            "now_pos": pos(now) if day == today else None,
+        }
+
+    def _gateway_up(self) -> bool:
+        """Whether the gateway's port answers. Probed at most every couple of seconds, however
+        many pages are open."""
+        if self.port_open is None:
+            return True
+        stamp = time.monotonic()
+        if self._probe is not None and stamp - self._probe[0] < PROBE_SECONDS:
+            return self._probe[1]
+        paper = self.settings.ibkr.paper
+        try:
+            up = bool(self.port_open(paper.host, paper.port))
+        except Exception:
+            up = False
+        self._probe = (stamp, up)
+        return up
+
+    def _tiles(self, snap, past: str | None = None) -> list[dict[str, str]]:
+        if snap is None:
+            return []
+        cash = snap.get("cash") or {}
+        capital = _dec(snap.get("sizing_capital"))
+        result = _dec(snap.get("day_result"))
+        of_capital = pct(result / capital, signed=True) if result is not None and capital else "—"
+        pending = cash.get("pending") or []
+        settles = (
+            "settles " + ", ".join(f"{usd(a)} on {d}" for d, a in pending)
+            if pending
+            else "nothing waiting to settle"
+        )
+        held = len(snap.get("positions") or [])
+        return [
+            {
+                "label": f"Result on {past}, after costs" if past else "Today, after costs",
+                "value": usd(result, signed=True),
+                "sub": f"{of_capital} of sizing capital",
+                "tone": tone_of(result),
+            },
+            {
+                "label": "Settled USD",
+                "value": usd(cash.get("settled")),
+                "sub": f"unsettled {usd(cash.get('unsettled'))} · {settles}",
+                "tone": "text",
+            },
+            {
+                "label": "Open positions",
+                "value": f"{held} of {snap.get('max_open_positions', '—')}",
+                "sub": f"all flat by {self.clock(snap.get('flatten'))}",
+                "tone": "text",
+            },
+            {
+                "label": "Risk blocks today",
+                "value": str(snap.get("risk_blocks", "—")),
+                "sub": snap.get("halted") or "entries are on",
+                "tone": "text",
+            },
+        ]
+
+    def _strategies(self, snap, state) -> list[dict[str, Any]]:
+        out = []
+        for sid, s in ((snap or {}).get("strategies") or {}).items():
+            label, tone = STATE_LABELS.get(s.get("state"), (str(s.get("state")), "muted"))
+            depth, band = _dec(s.get("drawdown")), _dec(s.get("band"))
+            used = 0.0
+            if depth is not None and band:
+                used = float(min(Decimal(100), max(Decimal(0), depth / band * 100)))
+            out.append(
+                {
+                    "id": sid,
+                    "symbol": s.get("symbol"),
+                    "state": s.get("state"),
+                    "state_label": label,
+                    "tone": tone,
+                    "today": usd(s.get("today"), signed=True),
+                    "today_tone": tone_of(s.get("today")),
+                    "cash_share": pct(s.get("cash_share")),
+                    "budget": usd(s.get("budget")),
+                    "drawdown": pct(depth),
+                    "band": pct(band) if band is not None else "no band",
+                    "dd_used": round(used, 1),
+                    "position": s.get("position") or 0,
+                    "fills": s.get("fills", 0),
+                    "blocked": s.get("blocked", 0),
+                    # Built with Gate 2 (M14): shown as not available rather than as a number.
+                    "match": "from Gate 2",
+                    "slippage": "from Gate 2",
+                    "next": f"flatten at {self.clock(snap.get('flatten'))}",
+                    "can_pause": sid not in (state.get("paused") or {}),
+                    "can_resume": sid in (state.get("autopaused") or {}),
+                    "paused_by_hand": sid in (state.get("paused") or {}),
+                }
+            )
+        return out
+
+    def _positions(self, snap) -> list[dict[str, Any]]:
+        return [
+            {
+                "symbol": p.get("symbol"),
+                "shares": p.get("shares"),
+                "avg": p.get("avg") or "—",
+                "last": p.get("last") or "—",
+                "unrealized": usd(p.get("unrealized"), signed=True),
+                "tone": tone_of(p.get("unrealized")),
+                "strategy": p.get("strategy"),
+                "exit_by": self.clock(snap.get("flatten")),
+            }
+            for p in (snap or {}).get("positions") or []
+        ]
+
+    def _orders(self, snap, events) -> list[dict[str, Any]]:
+        rows = [
+            {
+                "time": "working",
+                "side": o.get("side"),
+                "symbol": o.get("symbol"),
+                "shares": o.get("shares"),
+                "type": "LMT " + str(o["limit"]) if o.get("limit") else "MKT",
+                "status": f"Working ({o.get('filled', 0)} filled)",
+                "tone": "accent",
+                "strategy": o.get("strategy"),
+            }
+            for o in (snap or {}).get("orders") or []
+        ]
+        for e in reversed(events):
+            if e.get("kind") != "fill":
+                continue
+            p = e.get("payload") or {}
+            rows.append(
+                {
+                    "time": self.clock(e.get("ts"), "%H:%M:%S"),
+                    "side": str(p.get("side", "")).upper(),
+                    "symbol": p.get("symbol"),
+                    "shares": p.get("shares"),
+                    "type": "simulated" if p.get("simulated") else "fill",
+                    "status": f"Filled {p.get('price')}",
+                    "tone": "muted",
+                    "strategy": e.get("strategy"),
+                }
+            )
+        return rows[:30]
+
+    def _last_session(self, state) -> dict[str, Any] | None:
+        sessions = state.get("sessions") if isinstance(state.get("sessions"), dict) else {}
+        if not sessions:
+            return None
+        day = sorted(sessions)[-1]
+        s = sessions[day]
+        return {
+            "date": day,
+            "mode": s.get("mode"),
+            "data": s.get("data"),
+            "clean": s.get("clean") is True,
+            "reconciled": s.get("reconciled") is True,
+            "strategies": [
+                {
+                    "id": sid,
+                    "result": usd(r.get("result"), signed=True),
+                    "tone": tone_of(r.get("result")),
+                    "fills": r.get("fills", 0),
+                    "flat": r.get("flat") is True,
+                }
+                for sid, r in (s.get("strategies") or {}).items()
+            ],
+        }
+
+    def describe(self, event: dict[str, Any]) -> dict[str, str]:
+        """One event in plain words for the feed."""
+        kind, p = str(event.get("kind")), event.get("payload") or {}
+        who = f"{event['strategy']}: " if event.get("strategy") else ""
+        label, tone, text = kind.upper(), "muted", ""
+        if kind == "fill":
+            sim = " (simulated)" if p.get("simulated") else ""
+            text = f"{str(p.get('side', '')).upper()} {p.get('shares')} {p.get('symbol')} at "
+            text += f"{p.get('price')}{sim}."
+        elif kind == "risk":
+            action = p.get("action")
+            if action == "block":
+                label, tone = "BLOCKED", "warning"
+                text = f"BUY {p.get('requested')} {p.get('symbol')} blocked: {p.get('reason')}."
+            elif action == "shrink":
+                label, tone = "SHRUNK", "warning"
+                text = f"BUY {p.get('requested')} {p.get('symbol')} cut to {p.get('allowed')}: "
+                text += f"{p.get('reason')}."
+            elif action == "halt":
+                label, tone = "HALT", "critical"
+                text = str(p.get("reason"))
+            else:
+                text = f"BUY {p.get('allowed')} {p.get('symbol')} allowed."
+        elif kind == "gate_denied":
+            label, tone = "DROPPED", "critical"
+            text = f"{p.get('side')} {p.get('shares')} {p.get('symbol')} dropped by the order "
+            text += f"gate: {p.get('reason')}."
+        elif kind == "order":
+            if p.get("ended"):
+                text = f"Order {p.get('ended')}" + (f": {p['reason']}" if p.get("reason") else ".")
+            elif p.get("event"):
+                text = str(p["event"]).capitalize() + "."
+            else:
+                text = f"{p.get('side')} {p.get('shares')} {p.get('symbol')} sent."
+        elif kind == "check":
+            tone = "good" if p.get("ok") else "critical"
+            text = f"{p.get('name')}: {p.get('detail')}"
+        elif kind == "alert":
+            label = "ALERT"
+            tone = {"critical": "critical", "warning": "warning"}.get(p.get("level"), "muted")
+            extra = "; ".join(f"{k}: {v}" for k, v in p.items() if k not in ("level", "what") and v)
+            text = str(p.get("what")) + (f" ({extra})" if extra else "")
+        elif kind == "signal":
+            text = f"{p.get('name')} = {p.get('value')}"
+        elif kind == "node":
+            text = str(p.get("event", "")).capitalize() + "."
+        elif kind == "command":
+            text = (
+                f"{p.get('action')} from {p.get('user')}"
+                if p.get("action")
+                else f"Rejected: {p.get('rejected')}"
+            )
+        elif kind == "ack":
+            tone = "good" if p.get("result") == "ack" else "warning"
+            text = f"{p.get('result')}: {p.get('reason')}"
+        elif kind == "autopause":
+            label, tone = "AUTO-PAUSE", "warning"
+            text = f"{p.get('event')}: drawdown {pct(p.get('depth'))} against {pct(p.get('band'))}"
+        elif kind == "reconcile":
+            tone = "good" if p.get("ok") else "critical"
+            text = "Matched IBKR." if p.get("ok") else "Did not match IBKR."
+        elif kind == "flatten":
+            label, tone = "FLATTEN", "warning"
+            text = str(p.get("why"))
+        elif kind == "refused":
+            label, tone = "REFUSED", "warning"
+            text = "; ".join(p.get("reasons") or [])
+        else:
+            text = json.dumps(p)[:200]
+        return {
+            "time": self.clock(event.get("ts"), "%H:%M:%S"),
+            "kind": label,
+            "tone": tone,
+            "text": who + text,
+        }
+
+    # --- the kill layers ----------------------------------------------------------------------
+
+    def kill_layers(self, status: str, beat_age: float | None) -> dict[str, Any]:
+        """Whether each kill path can be reached right now."""
+        node_ok = status == "live"
+        gateway_ok = self._gateway_up()
+        test = self._kill_test()
+        last = self.last_kill()
+        return {
+            "started": self._kill_started(last),
+            "node": {
+                "reachable": node_ok,
+                "label": (
+                    f"Trading node · heartbeat {ago(beat_age)} ago"
+                    if node_ok
+                    else "Trading node · not answering"
+                ),
+            },
+            "script": {
+                "reachable": gateway_ok,
+                "label": (
+                    f"Kill script · {test}"
+                    if gateway_ok
+                    else "Kill script · the gateway isn't answering, so it can't reach IBKR"
+                ),
+            },
+            "manual_username": self.settings.ibkr.manual_username,
+            "last": last,
+        }
+
+    def _kill_test(self) -> str:
+        folder = self.root / "checks"
+        files = sorted(folder.glob("*.json")) if folder.exists() else []
+        for path in reversed(files):
+            for check in (_read(path) or {}).get("checks") or []:
+                if check.get("name") == "Kill-script self-test":
+                    result = "passed" if check.get("ok") else "FAILED"
+                    return f"self-test {result} {self.clock(check.get('at'))} on {path.stem}"
+        return "self-test not run yet"
+
+    def _kill_started(self, last: dict[str, Any] | None) -> dict[str, Any] | None:
+        """A kill started from the monitor, and whether its report has turned up. A kill that
+        left no report did not finish: that must never sit beside an older "Kill complete"."""
+        started = _read(self.folder / "kill-started.json") or {}
+        age = self._age(started.get("at"), self.now())
+        if age is None or age > 24 * 3600:
+            return None
+        report_age = self._age((last or {}).get("at_iso"), self.now())
+        reported = report_age is not None and report_age <= age + CLOCK_SLACK_SECONDS
+        tail: list[str] = []
+        if not reported:
+            try:
+                text = (self.folder / "kill.log").read_bytes()[-4000:].decode("utf-8", "replace")
+                tail = [line for line in text.splitlines() if line.strip()][-8:]
+            except OSError:
+                tail = []
+        return {
+            "at": self.clock(started.get("at"), "%H:%M:%S"),
+            "ago": ago(age),
+            "reported": reported,
+            "waiting": not reported and age <= KILL_REPORT_SECONDS,
+            "failed": not reported and age > KILL_REPORT_SECONDS,
+            "log": tail,
+        }
+
+    def last_kill(self) -> dict[str, Any] | None:
+        folder = self.root / "kills"
+        files = sorted(folder.glob("*.json")) if folder.exists() else []
+        if not files:
+            return None
+        rep = _read(files[-1])
+        if rep is None:
+            return None
+
+        def rows(name: str) -> list[dict[str, Any]]:
+            value = rep.get(name)
+            return [r for r in value if isinstance(r, dict)] if isinstance(value, list) else []
+
+        return {
+            "at": self.clock(rep.get("at"), "%b %-d %H:%M:%S"),
+            "at_iso": rep.get("at") if isinstance(rep.get("at"), str) else None,
+            "ok": rep.get("ok") is True,
+            "scope": str(rep.get("scope")),
+            "steps": rows("steps"),
+            "closed": rows("closed"),
+            "left": rows("left"),
+            "still_open": rows("still_open"),
+        }
+
+    # --- ops ----------------------------------------------------------------------------------
+
+    def ops(self) -> dict[str, Any]:
+        """The Ops page's view; like ``paper``, it comes up whatever state the files are in."""
+        try:
+            return self._ops()
+        except Exception as exc:
+            paper = self._unreadable(exc)
+            return {
+                **{k: paper[k] for k in ("env", "status", "live", "health", "kill", "now", "tz")},
+                "unclosed": None,
+                "root": str(self.root),
+                "checks": None,
+                "recon": None,
+                "limits": self._limits(self._risk()),
+                "alerts": None,
+                "chain": {"ok": False, "detail": paper["events_untrusted"]},
+                "paused": [],
+                "autopaused": [],
+                "halt": None,
+            }
+
+    def _ops(self) -> dict[str, Any]:
+        paper = self.paper()
+        state = _read(self.dirs.state) or {}
+        for name in ("paused", "autopaused", "sessions"):
+            if not isinstance(state.get(name), dict):
+                state[name] = {}
+        session = state.get("session") if isinstance(state.get("session"), str) else None
+        folder = self.root / "checks"
+        files = sorted(folder.glob("*.json")) if folder.exists() else []
+        checks = _read(files[-1]) if files else None
+        try:
+            waiting = reconcile.blocking(self.dirs)
+            recon = waiting or reconcile.latest(self.dirs)
+        except Exception:
+            waiting, recon = None, None
+        chain = self._chain(session, state)
+        risk = self._risk()
+        alerts = _read(self.root / "alerts" / "state.json")
+        return {
+            **{k: paper[k] for k in ("env", "status", "live", "health", "kill", "now", "tz")},
+            "unclosed": paper.get("unclosed"),
+            "root": str(self.root),
+            "checks": (
+                {
+                    "session": checks.get("session"),
+                    "ok": all(c.get("ok") for c in checks.get("checks", []) if c.get("blocking")),
+                    "items": [
+                        {
+                            "name": c.get("name"),
+                            "ok": c.get("ok") is True,
+                            "detail": c.get("detail"),
+                            "time": self.clock(c.get("at"), "%H:%M:%S"),
+                        }
+                        for c in checks.get("checks", [])
+                    ],
+                }
+                if checks
+                else None
+            ),
+            "recon": (
+                {
+                    "session": recon.session,
+                    "mode": recon.mode,
+                    "at": self.clock(recon.at, "%b %-d %H:%M"),
+                    "ok": recon.ok,
+                    "ran": recon.ran,
+                    "blocking": recon.blocking,
+                    "cleared": recon.cleared,
+                    "rows": [vars(r) for r in recon.rows],
+                    "info": recon.info,
+                }
+                if recon is not None
+                else None
+            ),
+            "limits": self._limits(risk),
+            "alerts": (
+                {
+                    "last_pass": self.clock(alerts.get("last_pass"), "%b %-d %H:%M:%S"),
+                    "open": [
+                        {"id": k, "title": v.get("title"), "count": v.get("count")}
+                        for k, v in (alerts.get("open") or {}).items()
+                    ],
+                    "pending": len(alerts.get("pending") or []),
+                }
+                if alerts
+                else None
+            ),
+            "chain": chain,
+            "paused": sorted((state.get("paused") or {}).items()),
+            "autopaused": sorted((state.get("autopaused") or {}).items()),
+            "halt": state.get("halt"),
+        }
+
+    def _chain(self, session: str | None, state: dict[str, Any]) -> dict[str, Any] | None:
+        """Whether the session's event log passes its integrity check. Checked again only when
+        the file has changed. The end the node recorded is compared only once the session has
+        closed and reconciled: before that the log is still growing."""
+        if not session:
+            return None
+        try:
+            path = self.dirs.events(date.fromisoformat(session))
+            stat = path.stat()
+        except (ValueError, OSError):
+            return None
+        recorded = (state.get("sessions") or {}).get(session) or {}
+        final = state.get("closed") is True and recorded.get("reconciled") is not None
+        key = (str(path), stat.st_mtime_ns, stat.st_size, final)
+        if self._chain_cache is not None and self._chain_cache[0] == key:
+            return self._chain_cache[1]
+        try:
+            n = verify(
+                path,
+                head=recorded.get("head") if final else None,
+                count=recorded.get("events") if final else None,
+            )
+            result = {"ok": True, "detail": f"{session}: {n} events, chain verified"}
+        except Exception as exc:
+            result = {"ok": False, "detail": f"{type(exc).__name__}: {str(exc)[:200]}"}
+        self._chain_cache = (key, result)
+        return result
+
+    def _limits(self, risk: RiskConfig | None) -> list[dict[str, str]] | None:
+        if risk is None:
+            return None
+        lim = risk.limits
+        rows = [
+            ("Buys", "settled cash only, per currency"),
+            ("Short sales", "blocked"),
+            ("Sizing capital", usd(risk.account.sizing_capital)),
+            ("Max position", pct(lim.max_position_share) + " of sizing capital"),
+            ("Open positions", f"max {lim.max_open_positions}"),
+            ("Order rate", f"max {lim.max_orders_per_minute} per minute"),
+            ("Daily loss halt", usd(lim.max_daily_loss)),
+            ("Price band", "±" + pct(lim.price_band_pct) + " from last trade"),
+            ("Stale quote", f"{lim.max_quote_age_seconds}s"),
+            ("Flatten", f"close {MINUS} {self.settings.flatten_minutes_before_close} min"),
+        ]
+        rows += [
+            (f"{sid} cash share", pct(s.cash_share)) for sid, s in sorted(risk.strategies.items())
+        ]
+        return [{"k": k, "v": v} for k, v in rows]

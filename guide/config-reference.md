@@ -80,6 +80,18 @@ Phone alerts through ntfy. See [alerts.md](alerts.md). The server and topic are 
 | `alerts.critical_repeat_seconds` | none | Seconds between repeats of a critical alert until it is acknowledged. Yours to set. |
 | `alerts.max_messages_per_day` | none | Optional. Your ntfy server's daily message limit; near it only critical alerts are sent. |
 
+### monitor (settings.yaml)
+
+The monitor web app. See [monitor.md](monitor.md).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `monitor.hostname` | `null` | This machine's tailnet name (`….ts.net`), for phone access through `tailscale serve`. `null`: this machine's browser only. |
+| `monitor.port` | `8100` | Port on 127.0.0.1 for this machine's browser. The monitor never listens on a network interface. |
+| `monitor.serve_port` | `8101` | A second port on 127.0.0.1, only for `tailscale serve`. Every request on it needs an allowed Tailscale user. |
+| `monitor.allowed_users` | `[]` | Tailscale logins allowed in from the tailnet. Required with `hostname`. |
+| `monitor.heartbeat_stale_seconds` | none | Seconds without a heartbeat before the numbers are greyed out as stale. Yours to set. |
+
 ## costs.yaml
 
 Backtests apply this file at cost levels `1x` and `2x` (level `none` doesn't need it). Write money and rates as **quoted strings** (`"0.005"`): YAML reads bare decimals as floats, and the loader refuses floats so money is never rounded. Take every value from IBKR's commission page for your account; the code has no defaults, and a run names any value it still needs.

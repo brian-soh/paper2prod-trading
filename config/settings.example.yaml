@@ -88,3 +88,16 @@ alerts:
   # Optional: your ntfy server's daily message limit (the public ntfy.sh allows 250). Near it,
   # info and warning alerts stop so that critical ones still get through.
   max_messages_per_day: null
+
+monitor:
+  # The monitor web app (`uv run p2p monitor`): PnL, positions, orders, halt and kill, from
+  # this machine's browser or your phone. It listens on 127.0.0.1 only. To reach it from your
+  # phone, run `tailscale serve --bg 8101` and set this machine's tailnet name here.
+  hostname: null                  # e.g. laptop.tail1234.ts.net; null: this machine only
+  port: 8100                      # for this machine's own browser
+  serve_port: 8101                # only for `tailscale serve --bg 8101`
+  # The Tailscale logins that may use the monitor from the tailnet (required with hostname).
+  allowed_users: []               # e.g. [you@example.com]
+  # Seconds without a heartbeat from the node before the numbers are greyed out as stale.
+  # Yours to choose; the monitor refuses to start while it is null.
+  heartbeat_stale_seconds: null

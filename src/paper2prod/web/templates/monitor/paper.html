@@ -1,0 +1,50 @@
+{% extends "monitor/base.html" %}
+{% block title %}Paper{% endblock %}
+{% block main %}
+<h1 class="sr-only">Paper trading monitor</h1>
+<div id="all" class="live-wrap">
+  <div id="live" hx-get="/paper/live" hx-trigger="every 1s" hx-swap="innerHTML">
+{% include "monitor/_live.html" %}
+  </div>
+  <p class="more-links"><a class="show-all" href="#all">All events and orders</a><a class="show-less" href="#live">Show less</a></p>
+</div>
+
+{% if v.strategies %}
+<section aria-labelledby="act" class="actions">
+  <h2 id="act">Strategy actions</h2>
+  <p class="sub">A pause stops that strategy's new entries. Only an auto-paused strategy can be resumed here.</p>
+  <ul class="card rows action-rows">
+    {% for s in v.strategies %}
+    <li class="action-row">
+      <div class="action-name"><span class="mono">{{ s.id }}</span>
+        <span class="chip tone-{{ s.tone }}"><span class="shape shape-{{ s.tone }}" aria-hidden="true"></span>{{ s.state_label }}</span>
+        <span class="action-asof">state at <span class="mono">{{ v.now }}</span></span></div>
+      <div class="action-forms">
+        {% if s.can_pause %}
+        <form method="post" action="/paper/pause"><input type="hidden" name="strategy" value="{{ s.id }}"><button type="submit" class="btn">Pause</button></form>
+        {% elif s.paused_by_hand %}
+        <span class="muted">Paused by hand. Lifting a manual pause happens on the laptop.</span>
+        {% endif %}
+        {% if s.can_resume %}
+        <details class="resume">
+          <summary>Resume after auto-pause…</summary>
+          <form method="post" action="/paper/resume" class="resume-form">
+            <input type="hidden" name="strategy" value="{{ s.id }}">
+            <p>This strategy was paused automatically because its drawdown reached its auto-pause line. If you resume it, the drawdown band is then measured from today. The resume is logged with your note.</p>
+            <label for="confirm-{{ loop.index }}">Type the strategy ID to confirm</label>
+            <input class="mono" type="text" id="confirm-{{ loop.index }}" name="confirm" required autocomplete="off" autocapitalize="off" spellcheck="false">
+            <label for="note-{{ loop.index }}">Note: why it is safe to resume</label>
+            <textarea id="note-{{ loop.index }}" name="note" rows="3" required></textarea>
+            <button type="submit" class="btn">Resume</button>
+          </form>
+        </details>
+        {% endif %}
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+<p class="footnote">This screen can halt, pause, cancel and flatten. Raising a limit or resizing a strategy happens in <span class="mono">risk.yaml</span> on the laptop.</p>
+{% endblock %}

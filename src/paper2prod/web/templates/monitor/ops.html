@@ -1,0 +1,175 @@
+{% extends "monitor/base.html" %}
+{% block title %}Ops{% endblock %}
+{% block main %}
+<h1 class="sr-only">Ops: checks, reconciliation, limits</h1>
+<p class="as-of"><span class="shape shape-muted" aria-hidden="true"></span>This page does not refresh itself. Read at <span class="mono">{{ v.now }}</span> ({{ v.tz }}).</p>
+{% if v.unclosed %}
+<div class="banner banner-critical" role="alert">
+  <div class="banner-title"><span class="shape shape-critical" aria-hidden="true"></span>The session on <span class="mono">{{ v.unclosed }}</span> never closed</div>
+  <div class="banner-text">The node stopped before its close, so it did not flatten or reconcile that day. Check positions and orders in IBKR.</div>
+</div>
+{% endif %}
+<p class="as-of">Reading the node's files in <span class="mono">{{ v.root }}</span></p>
+<div class="ops">
+  <div class="ops-col">
+    <section aria-labelledby="pre">
+      <h2 id="pre">Pre-open checks{% if v.checks and v.checks.session %} · <span class="mono">{{ v.checks.session }}</span>{% endif %}</h2>
+      <p class="sub">Trading turns on only after every blocking check passes. One failure keeps every strategy off and sends a critical alert.</p>
+      {% if v.checks %}
+      <p class="verdict">{% if v.checks.ok %}<span class="shape shape-good" aria-hidden="true"></span><span class="tone-good">All blocking checks passed</span>{% else %}<span class="shape shape-critical" aria-hidden="true"></span><span class="tone-critical">A blocking check FAILED</span>{% endif %}</p>
+      <ol class="card rows">
+        {% for c in v.checks['items'] %}
+        <li>{% if c.ok %}<span class="shape shape-good" aria-hidden="true"></span>{% else %}<span class="shape shape-critical" aria-hidden="true"></span>{% endif %}
+          <span class="row-name">{{ c.name }}<span class="row-detail">{{ c.detail }}</span></span>
+          <span class="row-state"><span class="{% if c.ok %}tone-good{% else %}tone-critical{% endif %}">{% if c.ok %}Passed{% else %}FAILED{% endif %}</span> <span class="mono muted">{{ c.time }}</span></span></li>
+        {% endfor %}
+      </ol>
+      {% else %}
+      <p class="card none">No checks have run yet</p>
+      {% endif %}
+    </section>
+
+    <section aria-labelledby="rec">
+      <h2 id="rec">Last reconciliation{% if v.recon %} · <span class="mono">{{ v.recon.session }}</span>, <span class="mono">{{ v.recon.at }}</span>{% endif %}</h2>
+      <p class="sub">Our records against IBKR. A mismatch blocks the next session until you clear it here.</p>
+      {% if v.recon %}
+      <p class="verdict">
+        {% if v.recon.ok %}<span class="shape shape-good" aria-hidden="true"></span><span class="tone-good">Everything matched IBKR</span>
+        {% elif not v.recon.ran %}<span class="shape shape-critical" aria-hidden="true"></span><span class="tone-critical">IBKR could not be asked: this blocks like a mismatch</span>
+        {% else %}<span class="shape shape-critical" aria-hidden="true"></span><span class="tone-critical">MISMATCH</span>{% endif %}
+        {% if v.recon.mode %}<span class="muted">· mode <span class="mono">{{ v.recon.mode }}</span></span>{% endif %}
+      </p>
+      {% if v.recon.rows %}
+      <div class="card table-wrap">
+        <table>
+          <thead><tr><th>Item</th><th>Our records</th><th>IBKR</th><th>Result</th></tr></thead>
+          <tbody class="mono">
+            {% for r in v.recon.rows %}
+            <tr><td class="sans">{{ r.item }}</td><td>{{ r.ours }}</td><td>{{ r.ibkr }}</td>
+              <td class="sans">{% if r.ok %}<span class="shape shape-good" aria-hidden="true"></span> <span class="tone-good">Match</span>{% else %}<span class="shape shape-critical" aria-hidden="true"></span> <span class="tone-critical">MISMATCH</span>{% endif %}{% if r.note %} <span class="muted">· {{ r.note }}</span>{% endif %}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
+      {% if v.recon.info %}
+      <ul class="info-list">{% for line in v.recon.info %}<li>{{ line }}</li>{% endfor %}</ul>
+      {% endif %}
+      {% if v.recon.cleared %}
+      <p class="cleared"><span class="shape shape-info" aria-hidden="true"></span>Cleared{% if v.recon.cleared.at %} at <span class="mono">{{ v.recon.cleared.at }}</span>{% endif %}: {{ v.recon.cleared.note }}</p>
+      {% endif %}
+      {% if v.recon.blocking %}
+      <form method="post" action="/ops/reconcile/clear" class="card clear-form">
+        <p><span class="shape shape-critical" aria-hidden="true"></span> <strong>This mismatch is blocking the next session.</strong> Check IBKR first. Clearing it lets the next session start, and is logged with your note.</p>
+        <label for="clear-note">Note: what you found and why it is safe to continue</label>
+        <input type="hidden" name="session" value="{{ v.recon.session }}">
+        <textarea id="clear-note" name="note" rows="3" maxlength="500" required></textarea>
+        <button type="submit" class="btn">Clear this mismatch</button>
+      </form>
+      {% endif %}
+      {% else %}
+      <p class="card none">No reconciliation has run yet</p>
+      {% endif %}
+    </section>
+
+    <section aria-labelledby="blk">
+      <h2 id="blk">Current blocks</h2>
+      <p class="sub">Read-only. A halt and a manual pause are lifted on the laptop, not here.</p>
+      <dl class="card blocks">
+        <div><dt>Halt</dt>
+          <dd>{% if v.halt %}<span class="shape shape-serious" aria-hidden="true"></span> <span class="tone-serious">Halted</span>
+            {% if v.halt is mapping %}<span class="block-detail">{% for k, val in v.halt.items() %}{{ k }}: <span class="mono">{{ val }}</span>{{ ' · ' if not loop.last }}{% endfor %}</span>{% else %}<span class="block-detail">{{ v.halt }}</span>{% endif %}
+            {% else %}<span class="shape shape-muted" aria-hidden="true"></span> None{% endif %}</dd></div>
+        <div><dt>Paused by hand</dt>
+          <dd>{% if v.paused %}<ul>{% for sid, why in v.paused %}<li><span class="shape shape-muted" aria-hidden="true"></span> <span class="mono">{{ sid }}</span>
+            <span class="block-detail">{% if why is mapping %}{% for k, val in why.items() %}{{ k }}: <span class="mono">{{ val }}</span>{{ ' · ' if not loop.last }}{% endfor %}{% else %}{{ why }}{% endif %}</span></li>{% endfor %}</ul>
+            {% else %}<span class="shape shape-muted" aria-hidden="true"></span> None{% endif %}</dd></div>
+        <div><dt>Auto-paused</dt>
+          <dd>{% if v.autopaused %}<ul>{% for sid, why in v.autopaused %}<li><span class="shape shape-warning" aria-hidden="true"></span> <span class="mono">{{ sid }}</span>
+            <span class="block-detail">{% if why is mapping %}{% for k, val in why.items() %}{{ k }}: <span class="mono">{{ val }}</span>{{ ' · ' if not loop.last }}{% endfor %}{% else %}{{ why }}{% endif %}</span></li>{% endfor %}</ul>
+            <p class="block-detail">Resume an auto-paused strategy from the <a href="/paper">Paper</a> page.</p>
+            {% else %}<span class="shape shape-muted" aria-hidden="true"></span> None{% endif %}</dd></div>
+      </dl>
+    </section>
+  </div>
+
+  <div class="ops-col">
+    <section aria-labelledby="ks">
+      <h2 id="ks">Kill switch layers</h2>
+      <p class="sub">Each layer works when the one before it has failed.</p>
+      <ol class="card rows layers">
+        <li><span class="mono layer-n">1</span>
+          <span class="row-name">Monitor halt<span class="row-detail">Tells the trading node to halt, cancel, and optionally close. {{ v.kill.node.label }}</span></span>
+          <span class="row-state {% if v.kill.node.reachable %}tone-good{% else %}tone-critical{% endif %}"><span class="shape {% if v.kill.node.reachable %}shape-good{% else %}shape-critical{% endif %}" aria-hidden="true"></span>{% if v.kill.node.reachable %}Reachable{% else %}NOT reachable{% endif %}</span></li>
+        <li><span class="mono layer-n">2</span>
+          <span class="row-name">Kill script<span class="row-detail">Separate process, own client ID, global cancel then close each position. {{ v.kill.script.label }}</span></span>
+          <span class="row-state {% if v.kill.script.reachable %}tone-good{% else %}tone-critical{% endif %}"><span class="shape {% if v.kill.script.reachable %}shape-good{% else %}shape-critical{% endif %}" aria-hidden="true"></span>{% if v.kill.script.reachable %}Reachable{% else %}NOT reachable{% endif %}</span></li>
+        <li><span class="mono layer-n">3</span>
+          <span class="row-name">IBKR Mobile<span class="row-detail">By hand, with your second username{% if v.kill.manual_username %}, <span class="mono">{{ v.kill.manual_username }}</span>{% endif %}. Signing in as the bot's username disconnects IB Gateway.</span></span>
+          <span class="row-state tone-muted"><span class="shape shape-muted" aria-hidden="true"></span>{% if v.kill.manual_username %}By hand · check monthly{% else %}Username not set{% endif %}</span></li>
+      </ol>
+      {% if v.kill.last %}
+      <p class="sub after">Kill script last ran <span class="mono">{{ v.kill.last.at }}</span>:
+        {% if v.kill.last.ok %}<span class="shape shape-good" aria-hidden="true"></span> <span class="tone-good">Kill complete</span>{% else %}<span class="shape shape-critical" aria-hidden="true"></span> <span class="tone-critical">INCOMPLETE: check IBKR</span>{% endif %}
+        · <a href="/paper/kill">report</a></p>
+      {% endif %}
+    </section>
+
+    <section aria-labelledby="lim">
+      <h2 id="lim">Risk limits</h2>
+      {% if v.limits is none %}
+      <p class="card none"><span class="shape shape-critical" aria-hidden="true"></span> <span class="tone-critical">risk.yaml could not be read</span></p>
+      {% else %}
+      <p class="sub">Read-only here. From <span class="mono">risk.yaml</span>; edit on the laptop and restart.</p>
+      <dl class="card limits">
+        {% for m in v.limits %}
+        <div><dt>{{ m.k }}</dt><dd class="mono">{{ m.v }}</dd></div>
+        {% endfor %}
+      </dl>
+      {% endif %}
+    </section>
+
+    <section aria-labelledby="al">
+      <h2 id="al">Phone alerts</h2>
+      <div class="card table-wrap">
+        <table class="wrap">
+          <thead><tr><th>Level</th><th>Sent for</th><th>How</th></tr></thead>
+          <tbody>
+            <tr><td class="tone-critical level"><span class="shape shape-critical" aria-hidden="true"></span> Critical</td><td>Heartbeat lost, gateway down, kill fired, reconciliation mismatch, daily loss halt</td><td>Push with sound, repeats until opened</td></tr>
+            <tr><td class="tone-warning level"><span class="shape shape-warning" aria-hidden="true"></span> Warning</td><td>Risk block, auto-pause, delayed data</td><td>Push</td></tr>
+            <tr><td class="tone-muted level"><span class="shape shape-muted" aria-hidden="true"></span> Info</td><td>Fills, daily result</td><td>Silent push</td></tr>
+          </tbody>
+        </table>
+      </div>
+      {% if v.alerts is none %}
+      <p class="card none after">The alerter has not run yet</p>
+      {% else %}
+      <p class="sub after">Alerter's last pass: <span class="mono">{{ v.alerts.last_pass }}</span> · waiting to send: <span class="mono">{{ v.alerts.pending }}</span></p>
+      {% if v.alerts.open %}
+      <ul class="card rows">
+        {% for a in v.alerts.open %}
+        <li><span class="shape shape-warning" aria-hidden="true"></span><span class="row-name">{{ a.title or a.id }}<span class="row-detail mono">{{ a.id }}</span></span><span class="row-state tone-warning">Open{% if a.count %} · sent <span class="mono">{{ a.count }}</span>×{% endif %}</span></li>
+        {% endfor %}
+      </ul>
+      <form method="post" action="/ops/alerts/ack" class="ack-form">
+        <button type="submit" class="btn">Acknowledge all</button>
+        <span class="muted">Stops the repeats. It changes nothing in trading.</span>
+      </form>
+      {% else %}
+      <p class="card none"><span class="shape shape-good" aria-hidden="true"></span> No open alerts</p>
+      {% endif %}
+      {% endif %}
+    </section>
+
+    <section aria-labelledby="ch">
+      <h2 id="ch">Event log integrity</h2>
+      {% if v.chain %}
+      <p class="card none">{% if v.chain.ok %}<span class="shape shape-good" aria-hidden="true"></span> <span class="tone-good">Verified</span>{% else %}<span class="shape shape-critical" aria-hidden="true"></span> <span class="tone-critical">NOT verified</span>{% endif %}
+        <span class="block-detail mono">{{ v.chain.detail }}</span></p>
+      {% else %}
+      <p class="card none">No session to check yet</p>
+      {% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}

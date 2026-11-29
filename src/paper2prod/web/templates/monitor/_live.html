@@ -1,0 +1,247 @@
+{# The part of /paper that is replaced every second. Read-only: no forms, no inputs. #}
+<div class="live-root{% if v.status != 'live' %} is-stale{% endif %}" data-status="{{ v.status }}" data-as-of="{{ v.as_of or '' }}" data-stale-after="{{ v.stale_after }}">
+
+{% if v.status == 'stale' %}
+<div class="banner banner-critical stale-banner" role="alert">
+  <div class="banner-title"><span class="shape shape-critical" aria-hidden="true"></span>Not live for <span class="mono">{{ v.stale['for'] }}</span></div>
+  <div class="banner-text">{{ (v.stale.why or 'the node has stopped reporting')|capitalize }}. Last heartbeat <span class="mono">{{ v.stale.since }}</span>. The numbers below are old and may be wrong.</div>
+</div>
+{% endif %}
+
+{% if v.unclosed %}
+<div class="banner banner-critical" role="alert">
+  <div class="banner-title"><span class="shape shape-critical" aria-hidden="true"></span>The session on <span class="mono">{{ v.unclosed }}</span> never closed</div>
+  <div class="banner-text">The node stopped before its close, so it did not flatten or reconcile that day. Check positions and orders in IBKR. The numbers below are the last it wrote.</div>
+</div>
+{% endif %}
+
+{% if v.killed %}
+<div class="banner banner-critical" role="alert">
+  <div class="banner-title"><span class="shape shape-critical" aria-hidden="true"></span>The kill script has fired</div>
+  <div class="banner-text">Entries are halted. See the <a href="/paper/kill">kill sheet</a> for its report.</div>
+</div>
+{% endif %}
+{% if v.halted %}
+<div class="banner banner-serious" role="status">
+  <div class="banner-title"><span class="shape shape-serious" aria-hidden="true"></span>Entries are halted</div>
+  <div class="banner-text">{{ v.halted }}</div>
+</div>
+{% endif %}
+
+{% if v.status == 'none' %}
+<section class="empty" aria-label="No session">
+  <h2><span class="shape shape-muted" aria-hidden="true"></span>The node has not run yet</h2>
+  <p>There are no numbers to show. Next session: <span class="mono">{{ v.session.label }}</span>, opens <span class="mono">{{ v.session.open }}</span> ({{ v.tz }}).</p>
+</section>
+{% else %}
+
+{% if v.status == 'closed' %}
+<section class="closed card" aria-labelledby="closed-h">
+  <h2 id="closed-h"><span class="shape shape-muted" aria-hidden="true"></span>No session is open</h2>
+  <p class="closed-next">
+    {% if v.session.in_session %}The exchange is open until <span class="mono">{{ v.session.close }}</span>, but the node has no open session.
+    {% else %}Next session: <span class="mono">{{ v.session.label }}</span>, opens <span class="mono">{{ v.session.open }}</span>, flatten <span class="mono">{{ v.session.flatten }}</span>, close <span class="mono">{{ v.session.close }}</span> ({{ v.tz }}){% if v.session.early %} · early close{% endif %}.{% endif %}
+  </p>
+  {% if v.last_session %}
+  {% set ls = v.last_session %}
+  <h3>Last session · <span class="mono">{{ ls.date }}</span></h3>
+  <ul class="status-list">
+    <li>{% if ls.clean %}<span class="shape shape-good" aria-hidden="true"></span><span class="tone-good">Clean close</span>{% else %}<span class="shape shape-critical" aria-hidden="true"></span><span class="tone-critical">Not a clean close</span>{% endif %}</li>
+    <li>{% if ls.reconciled %}<span class="shape shape-good" aria-hidden="true"></span><span class="tone-good">Reconciled with IBKR</span>{% else %}<span class="shape shape-critical" aria-hidden="true"></span><span class="tone-critical">Not reconciled</span>{% endif %}</li>
+    <li><span class="label">Mode</span> <span class="mono">{{ ls.mode or '—' }}</span></li>
+    <li><span class="label">Data</span> <span class="mono">{{ ls.data or '—' }}</span></li>
+  </ul>
+  {% if ls.strategies %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Strategy</th><th class="num">Result</th><th class="num">Fills</th><th>End of day</th></tr></thead>
+      <tbody class="mono">
+        {% for r in ls.strategies %}
+        <tr><td>{{ r.id }}</td><td class="num tone-{{ r.tone }}">{{ r.result }}</td><td class="num">{{ r.fills }}</td>
+          <td class="sans">{% if r.flat %}<span class="shape shape-good" aria-hidden="true"></span> Flat{% else %}<span class="shape shape-critical" aria-hidden="true"></span> <span class="tone-critical">NOT FLAT</span>{% endif %}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+  {% else %}
+  <p class="muted">No finished session on record.</p>
+  {% endif %}
+</section>
+{% endif %}
+
+<section aria-label="Trading day" class="card timeline">
+  <div class="timeline-head">
+    <span class="timeline-day"><span class="mono">{{ v.session.label }}</span> ·
+      {% if not v.session.is_today %}next session{% elif v.session.in_session %}session open{% elif v.session.now_pos is not none and v.session.now_pos < v.session.ticks[0].pos %}before the open{% else %}after the close{% endif %}{% if v.session.early %} · early close{% endif %}</span>
+    <span class="timeline-now">{{ v.tz }} · <span class="mono">{{ v.now }}</span>{% if v.session.to_flatten %} · <span class="mono">{{ v.session.to_flatten }}</span> to flatten{% endif %}</span>
+    <span class="timeline-note">Open, flatten and close times come from the exchange calendar</span>
+  </div>
+  <div class="track" aria-hidden="true">
+    <div class="track-line"></div>
+    {% if v.session.now_pos is not none %}<div class="track-done" style="width:{{ v.session.now_pos }}%"></div>{% endif %}
+    {% for t in v.session.ticks %}
+    <div class="tick tick-{{ t.tone }}" style="left:{{ t.pos }}%"><span class="tick-mark"></span><span class="tick-label mono">{{ t.label }}</span></div>
+    {% endfor %}
+    {% if v.session.now_pos is not none %}<div class="track-now" style="left:{{ v.session.now_pos }}%"></div>{% endif %}
+  </div>
+  <p class="sr-only">Open {{ v.session.open }}, flatten {{ v.session.flatten }}, close {{ v.session.close }}.</p>
+</section>
+
+{% if v.status != 'live' %}
+<p class="as-of"><span class="shape shape-muted" aria-hidden="true"></span>
+  {% if v.as_of %}Not live. Numbers are as of <span class="mono">{{ v.as_of }}</span>, last known.{% else %}Not live. No data.{% endif %}</p>
+{% elif v.as_of %}
+<p class="as-of as-of-live">Numbers as of <span class="mono">{{ v.as_of }}</span></p>
+{% endif %}
+
+<section aria-label="Account" class="tiles data">
+  {% if v.has_data and v.tiles %}
+  {% for t in v.tiles %}
+  <div class="tile card{% if loop.first %} tile-hero{% endif %}">
+    <div class="tile-label">{{ t.label }}{% if v.status != 'live' and v.as_of %}, as of <span class="mono">{{ v.as_of }}</span>{% endif %}</div>
+    <div class="tile-value mono tone-{{ t.tone }}">{{ t.value }}</div>
+    <div class="tile-sub mono">{{ t.sub }}</div>
+  </div>
+  {% endfor %}
+  {% else %}
+  <div class="tile card tile-hero">
+    <div class="tile-label">Today, after costs</div>
+    <div class="tile-value no-data">No data</div>
+    <div class="tile-sub">The node has not reported numbers for this session.</div>
+  </div>
+  {% endif %}
+</section>
+
+<section aria-label="Health" class="phone-health">
+  <div class="mini card"><div class="mini-label">Gateway</div><div class="mini-value tone-{{ v.health.gateway.tone }}"><span class="shape shape-{{ v.health.gateway.tone }}" aria-hidden="true"></span>{{ v.health.gateway.label }}</div></div>
+  <div class="mini card"><div class="mini-label">Data</div><div class="mini-value tone-{{ v.health.data.tone }}"><span class="shape shape-{{ v.health.data.tone }}" aria-hidden="true"></span>{{ v.health.data.label }}</div></div>
+  <div class="mini card"><div class="mini-label">Flatten in</div><div class="mini-value mono">{{ v.session.to_flatten or '—' }}</div></div>
+</section>
+
+{% if v.status == 'stale' %}
+<div class="stale-help">
+  <section aria-labelledby="answers-h">
+    <h2 id="answers-h">What still answers</h2>
+    <ul class="card rows">
+      <li><span class="shape shape-good" aria-hidden="true"></span><span class="row-name">Monitor</span><span class="tone-good">Up · <span class="mono">{{ v.now }}</span></span></li>
+      <li><span class="shape shape-{{ v.health.heartbeat.tone }}" aria-hidden="true"></span><span class="row-name">Trading node</span><span class="tone-{{ v.health.heartbeat.tone }} mono">{{ v.health.heartbeat.label }}</span></li>
+      <li><span class="shape shape-{{ v.health.gateway.tone }}" aria-hidden="true"></span><span class="row-name">IB Gateway</span><span class="tone-{{ v.health.gateway.tone }}">{{ v.health.gateway.label }}</span></li>
+      <li>{% if v.kill.script.reachable %}<span class="shape shape-good" aria-hidden="true"></span>{% else %}<span class="shape shape-critical" aria-hidden="true"></span>{% endif %}<span class="row-name">Kill script</span><span class="{% if v.kill.script.reachable %}tone-good{% else %}tone-critical{% endif %}">{{ v.kill.script.label }}</span></li>
+    </ul>
+  </section>
+  <section aria-labelledby="todo-h">
+    <h2 id="todo-h">What to do</h2>
+    <ol class="steps">
+      <li>Run the out-of-band kill. It doesn't need the trading node.</li>
+      <li>If the kill script doesn't answer either, use IBKR Mobile with your second username.</li>
+      <li>Afterwards, check the node's logs before restarting it.</li>
+    </ol>
+    <p class="stale-actions">
+      <a class="btn-kill" href="/paper/kill">Run out-of-band kill</a>
+      <a class="btn" href="/paper/kill#ibkr-mobile">IBKR Mobile steps</a>
+    </p>
+  </section>
+</div>
+{% endif %}
+
+<section aria-labelledby="st" class="strategies">
+  <h2 id="st">Strategies</h2>
+  {% if v.strategies %}
+  <div class="strategy-grid data">
+    {% for s in v.strategies %}
+    <article class="card strategy">
+      <div class="strategy-head">
+        <span class="strategy-id mono">{{ s.id }}</span>
+        <span class="chip tone-{{ s.tone }}"><span class="shape shape-{{ s.tone }}" aria-hidden="true"></span>{{ s.state_label }}</span>
+        <span class="strategy-today mono tone-{{ s.today_tone }}"><span class="sr-only">Today </span>{{ s.today }}</span>
+      </div>
+      <div class="strategy-meta">
+        <span>Cash share <span class="mono val">{{ s.cash_share }}</span> <span class="mono">({{ s.budget }})</span></span>
+        <span>Position <span class="mono val">{{ s.position }} {{ s.symbol }}</span></span>
+        <span>Fills <span class="mono val">{{ s.fills }}</span></span>
+        <span>Blocked <span class="mono val">{{ s.blocked }}</span></span>
+        <span class="desk-only">Signal match <span class="val">{{ s.match }}</span></span>
+        <span class="desk-only">Avg slippage <span class="val">{{ s.slippage }}</span></span>
+      </div>
+      <div class="dd">
+        <div class="dd-head"><span>Drawdown vs auto-pause line</span><span class="mono">{{ s.drawdown }} of {{ s.band }}</span></div>
+        <div class="dd-bar" aria-hidden="true"><div class="dd-fill" style="width:{{ s.dd_used }}%"></div><div class="dd-line"></div></div>
+      </div>
+      <div class="strategy-next">Next: <span class="mono">{{ s.next }}</span>{% if s.paused_by_hand %} · paused by hand{% endif %}</div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="card none">No data</p>
+  {% endif %}
+</section>
+
+<div class="columns">
+  <div class="col-tables">
+    <section aria-labelledby="pos">
+      <h2 id="pos">Positions</h2>
+      {% if not v.has_data %}
+      <p class="card none">No data</p>
+      {% elif v.positions %}
+      <div class="card table-wrap data">
+        <table>
+          <thead><tr><th>Symbol</th><th class="num">Qty</th><th class="num">Avg</th><th class="num">Last</th><th class="num">Unrealized</th><th>Strategy</th><th>Exit by</th></tr></thead>
+          <tbody class="mono">
+            {% for p in v.positions %}
+            <tr><td>{{ p.symbol }}</td><td class="num">{{ p.shares }}</td><td class="num">{{ p.avg }}</td><td class="num">{{ p.last }}</td><td class="num tone-{{ p.tone }}">{{ p.unrealized }}</td><td>{{ p.strategy }}</td><td>{{ p.exit_by }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="card none">Flat: no positions{% if v.as_of %} as of <span class="mono">{{ v.as_of }}</span>{% endif %}.</p>
+      {% endif %}
+    </section>
+    <section aria-labelledby="ord">
+      <h2 id="ord">Orders</h2>
+      {% if v.orders %}
+      <div class="card table-wrap data">
+        <table>
+          <thead><tr><th>Time</th><th>Side</th><th>Symbol</th><th class="num">Qty</th><th>Type</th><th>Status</th><th>Strategy</th></tr></thead>
+          <tbody class="mono">
+            {% for o in v.orders %}
+            <tr><td>{{ o.time }}</td><td>{{ o.side }}</td><td>{{ o.symbol }}</td><td class="num">{{ o.shares }}</td><td>{{ o.type }}</td><td class="tone-{{ o.tone }}"><span class="shape shape-{{ o.tone }}" aria-hidden="true"></span> {{ o.status }}</td><td>{{ o.strategy }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% elif not v.has_data %}
+      <p class="card none">No data</p>
+      {% else %}
+      <p class="card none">No orders this session.</p>
+      {% endif %}
+    </section>
+  </div>
+  <section aria-labelledby="ev" class="col-events">
+    <h2 id="ev">Events <span class="h-sub">risk blocks, fills, alerts</span></h2>
+    {% if v.events_untrusted %}
+    <p class="notice notice-error"><span class="shape shape-critical" aria-hidden="true"></span><span>Today's event log can't be trusted: {{ v.events_untrusted }}</span></p>
+    {% endif %}
+    {% if v.events %}
+    <ol class="card events">
+      {% for e in v.events %}
+      <li><span class="mono event-time">{{ e.time }}</span><span class="tag tone-{{ e.tone }}"><span class="shape shape-{{ e.tone }}" aria-hidden="true"></span>{{ e.kind }}</span><span class="event-text">{{ e.text }}</span></li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p class="card none">No events this session.</p>
+    {% endif %}
+  </section>
+</div>
+{% endif %}
+</div>
+{% if nav is not defined %}
+{# Only in the polled response: refresh the header's health items too, so they never go stale. #}
+<div id="health" hx-swap-oob="innerHTML">
+  <span class="health-item tone-{{ v.health.heartbeat.tone }}"><span class="shape shape-{{ v.health.heartbeat.tone }}" aria-hidden="true"></span>Heartbeat <span class="mono">{{ v.health.heartbeat.label }}</span></span>
+  <span class="health-item tone-{{ v.health.gateway.tone }}"><span class="shape shape-{{ v.health.gateway.tone }}" aria-hidden="true"></span>Gateway <span class="mono">{{ v.health.gateway.label }}</span></span>
+  <span class="health-item tone-{{ v.health.data.tone }}"><span class="shape shape-{{ v.health.data.tone }}" aria-hidden="true"></span>Data <span class="mono">{{ v.health.data.label }}</span></span>
+  <span class="health-at">checked <span class="mono">{{ v.now }}</span></span>
+</div>
+{% endif %}

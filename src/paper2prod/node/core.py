@@ -29,6 +29,7 @@ from paper2prod.node.state import (
     money,
     save_state,
     write_heartbeat,
+    write_json,
 )
 from paper2prod.risk import RiskEvent, RiskLayer, load_ledger, save_ledger
 from paper2prod.strategy import Paper2ProdStrategy, TradingContext
@@ -129,6 +130,7 @@ class NodeCore:
             }
         if halted:
             self.risk.halt_entries(halted)
+        commands.prune(dirs, keep=session)
         # Tell the kill script which symbols are the node's to close.
         kill.remember_symbols(dirs.root, [r.symbol for r in runnables])
         for sid in self.state.blocked_entries():
@@ -160,6 +162,7 @@ class NodeCore:
         self.state.session, self.state.mode, self.state.closed = session.isoformat(), mode, False
         save_state(dirs.state, self.state)
         self._beat()  # from here on the CLI sends commands to this process
+        self._quietly("snapshot", self.write_snapshot)
         self.record(
             "node",
             {
@@ -344,6 +347,20 @@ class NodeCore:
         self._safely("auto-pause", self._check_autopause)
         if self._dirty:
             self._safely("saving state", self.persist)
+        self._quietly("snapshot", self.write_snapshot)
+
+    def _quietly(self, what: str, fn) -> None:
+        """For read-outs only (the monitor's snapshot): a failure is reported once and changes
+        nothing about trading. The monitor sees the snapshot stop and greys its numbers out."""
+        try:
+            fn()
+        except Exception as exc:
+            if what not in self._failing:
+                self._failing.add(what)
+                self.record(
+                    "alert",
+                    {"level": "warning", "what": f"node error in {what}", "why": repr(exc)},
+                )
 
     def _safely(self, what: str, fn) -> None:
         try:
@@ -377,7 +394,8 @@ class NodeCore:
             self._signals_seen[sid] = len(ctx.signals)
 
     def _read_commands(self) -> None:
-        for stem, cmd in commands.pending(self.dirs):
+        # A bounded number per tick: a flood of commands can't hold the tick up.
+        for stem, cmd in commands.pending(self.dirs)[: commands.PER_TICK]:
             try:
                 self.handle_command(stem, cmd)
             except Exception as exc:
@@ -386,6 +404,112 @@ class NodeCore:
                     self.dirs, stem, commands.Outcome(False, f"node error: {exc!r}"), self.now()
                 )
                 raise
+
+    # --- the snapshot the monitor reads -----------------------------------------------------------
+
+    def snapshot(self) -> dict[str, Any]:
+        """Where things stand right now, for the monitor. It is a read-out only: nothing reads
+        it back into the node. Money is a decimal string in US dollars."""
+        open_, close = self.calendar.open_close(self.session)
+        strategies: dict[str, Any] = {}
+        positions: list[dict[str, Any]] = []
+        orders: list[dict[str, Any]] = []
+        capital = self.risk_config.account.sizing_capital
+        for sid, strategy in self.strategies.items():
+            ctx, runnable = self.contexts[sid], self.runnables[sid]
+            held = self._position(strategy)
+            symbol = strategy.config.symbol
+            working = self._orders_of(strategy)
+            band = autopause.band_of(runnable.promotion)
+            today = self._today(sid)
+            if self.risk.halted:
+                state = "halted"
+            elif sid in self.state.autopaused:
+                state = "auto-paused"
+            elif sid in self.risk.paused:
+                state = "paused"
+            elif held or working:
+                state = "running"
+            else:
+                state = "waiting"
+            share = self.risk_config.strategies[sid].cash_share
+            strategies[sid] = {
+                "state": state,
+                "symbol": symbol,
+                "today": money(today),
+                "cash_share": str(share),
+                "budget": money(share * capital),
+                "drawdown": f"{self.curves[sid].depth(today):.4f}",
+                "band": f"{band:.4f}" if band is not None else None,
+                "fills": len(ctx.fills),
+                "blocked": sum(ctx.blocked.values()),
+                "shrinks": ctx.risk_shrinks,
+                "position": held,
+            }
+            if held:
+                holding = self.risk._holdings.get((sid, symbol))
+                last = strategy._last_price
+                cost = holding.cost if holding is not None and holding.shares else None
+                positions.append(
+                    {
+                        "strategy": sid,
+                        "symbol": symbol,
+                        "shares": held,
+                        "avg": f"{cost / holding.shares:.2f}" if cost is not None else None,
+                        "last": f"{last:.2f}" if last else None,
+                        "unrealized": (
+                            money(last * held - cost) if last and cost is not None else None
+                        ),
+                    }
+                )
+            for order in working:
+                orders.append(
+                    {
+                        "strategy": sid,
+                        "order": order.client_order_id.value,
+                        "symbol": symbol,
+                        "side": order.side.name,
+                        "shares": int(order.quantity.as_decimal()),
+                        "filled": int(order.filled_qty.as_decimal()),
+                        "type": order.order_type.name,
+                        "limit": str(order.price) if order.has_price else None,
+                        "status": order.status.name,
+                    }
+                )
+        return {
+            "as_of": self.now().isoformat(),
+            "session": self.session.isoformat(),
+            "mode": self.mode,
+            "data": self.data,
+            "phase": self.phase,
+            "open": open_.isoformat(),
+            "flatten": self.calendar.flatten_time(self.session).isoformat(),
+            "close": close.isoformat(),
+            "halted": self.risk.halted,
+            "killed": self.killed(),
+            "day_result": money(self.risk.day_result()),
+            "sizing_capital": money(capital),
+            "cash": {
+                "currency": "USD",
+                "settled": money(self.ledger.settled),
+                "unsettled": money(self.ledger.unsettled),
+                "pending": [[d.isoformat(), money(a)] for d, a in self.ledger.pending],
+            },
+            "max_open_positions": self.risk_config.limits.max_open_positions,
+            "risk_blocks": sum(sum(c.blocked.values()) for c in self.contexts.values()),
+            "strategies": strategies,
+            "positions": positions,
+            "orders": orders,
+        }
+
+    def _orders_of(self, strategy) -> list:
+        if self._cache is None or strategy.portfolio is None:
+            return []
+        about = {"instrument_id": strategy.instrument_id, "strategy_id": strategy.id}
+        return [*self._cache.orders_open(**about), *self._cache.orders_inflight(**about)]
+
+    def write_snapshot(self) -> None:
+        write_json(self.dirs.snapshot, self.snapshot())
 
     def persist(self) -> None:
         save_ledger(self.dirs.ledger(self.mode), self.ledger, self.session)
@@ -422,6 +546,15 @@ class NodeCore:
             return "the command has no readable time"
         if typed_on != self.session:
             return f"the command was typed on {typed_on}, not in this session: send it again"
+        # A halt or a pause is always honoured, however late. Anything that acts on orders or
+        # lifts a block is only carried out promptly: a node that was down or stuck must not
+        # come back and flatten, cancel or resume on an instruction from minutes ago.
+        age = (self.now() - sent).total_seconds()
+        if cmd["action"] in commands.PROMPT_ONLY and age > commands.PROMPT_SECONDS:
+            return (
+                f"the command waited {age:.0f}s before the node read it, so it was not "
+                "carried out: send it again if you still want it"
+            )
         paused = self.state.autopaused.get(cmd.get("strategy") or "")
         if (
             cmd["action"] == "resume_autopaused"
@@ -604,7 +737,7 @@ class NodeCore:
             "data": self.data,
             # A second run on the same day can't wash out what the first one recorded.
             "clean": self.clean and self.log.failed is None and earlier_clean,
-            "reconciled": False,  # until the reconciliation after the close says so
+            "reconciled": None,  # True or False once the reconciliation after the close has run
             "runs": (self._earlier or {}).get("runs", 0) + 1,
             "events": self.log.seq,
             "head": self.log.head,
@@ -614,6 +747,7 @@ class NodeCore:
         self.state.closed = True
         self.closed = True
         self.persist()
+        self._quietly("snapshot", self.write_snapshot)
         return summary
 
     def closing(self) -> None:

@@ -34,6 +34,10 @@ class NodeDirs:
     def heartbeat(self) -> Path:
         return self.root / "heartbeat.json"
 
+    @property
+    def snapshot(self) -> Path:
+        return self.root / "snapshot.json"
+
     def ledger(self, mode: str) -> Path:
         return self.root / ("ledger.json" if mode == "orders" else "ledger-shadow.json")
 

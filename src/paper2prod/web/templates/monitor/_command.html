@@ -1,0 +1,11 @@
+<span class="command-status" data-state="{{ c.state }}" {% if c.state == 'waiting' %}hx-get="/paper/command/{{ c.id }}" hx-trigger="every 1s" hx-swap="outerHTML"{% endif %}>
+{%- if c.state == 'waiting' -%}
+<span class="shape shape-muted" aria-hidden="true"></span><span class="tone-muted">Waiting for the node…</span>
+{%- elif c.state == 'ack' -%}
+<span class="shape shape-good" aria-hidden="true"></span><span class="tone-good">Done: {{ c.reason }}</span>
+{%- elif c.state == 'reject' -%}
+<span class="shape shape-critical" aria-hidden="true"></span><span class="tone-critical">Refused: {{ c.reason }}</span>
+{%- else -%}
+<span class="shape shape-warning" aria-hidden="true"></span><span class="tone-warning">Unknown command</span>
+{%- endif -%}
+</span>

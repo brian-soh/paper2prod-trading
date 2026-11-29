@@ -14,6 +14,7 @@ only to a strategy its drawdown band paused, never to a manual pause or a halt.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import secrets
@@ -28,6 +29,10 @@ NEEDS_STRATEGY = ("pause", "resume_autopaused")
 # Actions that only make sense while a node is running (they act on working orders).
 NEEDS_NODE = ("cancel_all", "flatten_all")
 _ID = re.compile(r"[A-Za-z0-9-]{1,64}")
+PER_TICK = 20  # commands the node reads in one tick
+# Actions that touch orders or lift a block: carried out only if read within this long.
+PROMPT_ONLY = ("cancel_all", "flatten_all", "resume_autopaused")
+PROMPT_SECONDS = 60
 
 
 class CommandError(Exception):
@@ -51,7 +56,8 @@ def new_command(
 ) -> dict[str, Any]:
     now = now or datetime.now(UTC)
     cmd = {
-        "id": now.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(3),
+        # Microseconds first, so commands sent together are read in the order they were sent.
+        "id": now.strftime("%Y%m%d-%H%M%S-%f-") + secrets.token_hex(3),
         "ts": now.isoformat(),
         "user": user,
         "action": action,
@@ -102,6 +108,27 @@ def pending(dirs: NodeDirs) -> list[tuple[str, Any]]:
         except Exception:  # unreadable in any way: the node rejects it and moves on
             out.append((path.stem, None))
     return out
+
+
+def prune(dirs: NodeDirs, *, keep: date) -> None:
+    """At a start: drop answered commands (and their answers) from before this session, so the
+    inbox doesn't grow for ever. Unanswered ones are left for the node to refuse as stale."""
+    today = keep.strftime("%Y%m%d")
+
+    def old(folder) -> list:
+        files = sorted(folder.glob("*.json")) if folder.exists() else []
+        return [f for f in files if not f.stem.startswith(today)]
+
+    for command in old(dirs.commands):
+        ack = dirs.acks / command.name
+        if ack.exists():
+            with contextlib.suppress(OSError):
+                command.unlink()
+                ack.unlink()
+    for ack in old(dirs.acks):
+        if not (dirs.commands / ack.name).exists():
+            with contextlib.suppress(OSError):
+                ack.unlink()
 
 
 def write_ack(dirs: NodeDirs, command_id: str, outcome: Outcome, now: datetime) -> dict[str, Any]:

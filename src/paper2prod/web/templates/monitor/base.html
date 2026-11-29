@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>{% block title %}Monitor{% endblock %} · PAPER · Paper2Prod Monitor</title>
+  <link rel="stylesheet" href="/static/tokens.css">
+  <link rel="stylesheet" href="/static/monitor/monitor.css">
+  <script src="/static/vendor/htmx/htmx.min.js" defer></script>
+  <script src="/static/monitor/monitor.js" defer></script>
+</head>
+<body>
+<div class="env-band env-paper" role="status">
+  <span class="env-name">PAPER</span>
+  <span class="mono env-detail"><span class="env-account">{{ v.env.account }}</span> <span class="env-sep" aria-hidden="true">·</span> <span>gateway :{{ v.env.port }}</span> <span class="env-sep" aria-hidden="true">·</span> <span class="env-capital">sizing capital {{ v.env.capital }}</span></span>
+  <span class="env-note">{{ v.env.note }}</span>
+</div>
+
+<header class="mon-header">
+  <a class="brand" href="/paper"><svg class="brand-mark" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="3.5" y="3.5" width="11" height="11" transform="rotate(45 9 9)" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="7" y="7" width="4" height="4" transform="rotate(45 9 9)" fill="currentColor"/></svg>Paper2Prod <span>Monitor</span></a>
+  <nav class="nav" aria-label="Account">
+    <a href="/paper" {% if nav == 'paper' %}aria-current="page"{% endif %}>Paper</a>
+    <span class="nav-off">Live · off</span>
+    <a href="/ops" {% if nav == 'ops' %}aria-current="page"{% endif %}>Ops</a>
+  </nav>
+  <div class="health" id="health" aria-label="Health">
+    <span class="health-item tone-{{ v.health.heartbeat.tone }}"><span class="shape shape-{{ v.health.heartbeat.tone }}" aria-hidden="true"></span>Heartbeat <span class="mono">{{ v.health.heartbeat.label }}</span></span>
+    <span class="health-item tone-{{ v.health.gateway.tone }}"><span class="shape shape-{{ v.health.gateway.tone }}" aria-hidden="true"></span>Gateway <span class="mono">{{ v.health.gateway.label }}</span></span>
+    <span class="health-item tone-{{ v.health.data.tone }}"><span class="shape shape-{{ v.health.data.tone }}" aria-hidden="true"></span>Data <span class="mono">{{ v.health.data.label }}</span></span>
+    <span class="health-at">checked <span class="mono">{{ v.now }}</span></span>
+  </div>
+  <div class="header-actions">
+    <form method="post" action="/paper/halt"><button type="submit" class="btn-halt">Halt new entries</button></form>
+    <a class="btn-kill" href="/paper/kill">Kill switch…</a>
+  </div>
+  <div class="who">Signed in as <span class="mono">{{ who }}</span></div>
+</header>
+
+<noscript><div class="banner banner-warning" role="alert"><div class="banner-title">JavaScript is off: this page does not refresh.</div><div class="banner-text">The numbers are from when the page loaded. Reload to update them. The buttons still work.</div></div></noscript>
+<div id="unreachable" class="banner banner-critical" role="alert" hidden>
+  <div class="banner-title"><span class="shape shape-critical" aria-hidden="true"></span>The monitor itself is not answering.</div>
+  <div class="banner-text">The numbers below are from <span class="mono" data-unreachable-time>an earlier time</span> and may be wrong.</div>
+</div>
+
+<main>
+{% if notice is defined %}
+<div class="notice-region" role="status">
+  {% if notice.error %}
+  <p class="notice notice-error"><span class="shape shape-critical" aria-hidden="true"></span><span><strong>Not done:</strong> {{ notice.error }}</span></p>
+  {% endif %}
+  {% if notice.did %}
+  <p class="notice notice-did"><span class="shape shape-info" aria-hidden="true"></span><span><strong>Sent:</strong> {{ notice.did }}</span></p>
+  {% endif %}
+  {% if notice.commands %}
+  <ul class="notice-commands">
+    {% for c in notice.commands %}
+    <li><span class="mono command-id">{{ c.id }}</span> {% include "monitor/_command.html" %}</li>
+    {% endfor %}
+  </ul>
+  <p class="notice-hint">If the node doesn't answer in about 10 seconds, use the <a href="/paper/kill">out-of-band kill</a>. It doesn't need the trading node.</p>
+  {% endif %}
+</div>
+{% endif %}
+{% block main %}{% endblock %}
+</main>
+
+<div class="bottom-bar">
+  <form method="post" action="/paper/halt"><button type="submit" class="btn-halt">Halt new entries</button></form>
+  <a class="btn-kill" href="/paper/kill">Kill switch…</a>
+</div>
+</body>
+</html>

@@ -347,7 +347,7 @@ def test_account_wide_actions_need_no_strategy(action):
 def test_new_command_builds_a_valid_record():
     c = new_command("pause", user="tester", strategy="s1", note="looking", now=NOW)
     assert commands.validate(c) is None
-    assert c["id"].startswith("20240521-140000-") and len(c["id"]) == len("20240521-140000-") + 6
+    assert c["id"].startswith("20240521-140000-000000-") and len(c["id"]) == 23 + 6
     assert c == {
         "id": c["id"],
         "ts": NOW.isoformat(),

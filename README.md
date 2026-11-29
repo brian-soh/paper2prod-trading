@@ -187,6 +187,7 @@ Your library, strategies, data and runs stay in gitignored folders (`library/`, 
 - [guide/node.md](guide/node.md): the trading node on the paper account: shadow mode, the order gate, checks and reconciliation
 - [guide/kill.md](guide/kill.md): the kill script: cancel every order and close the node's positions without the node
 - [guide/alerts.md](guide/alerts.md): phone alerts through ntfy, and acknowledging them
+- [guide/monitor.md](guide/monitor.md): the monitor web app, on this machine and on your phone through Tailscale
 
 Run the tests with `uv run pytest`.
 

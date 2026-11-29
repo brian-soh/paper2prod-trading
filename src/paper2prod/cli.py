@@ -982,6 +982,7 @@ def promotions_cmd() -> None:
 # --- gateway (IBKR paper) ---------------------------------------------------------------------
 
 PAPER = "PAPER"
+MONITOR_BIND = "127.0.0.1"  # the monitor never listens on a network interface
 
 
 def _gw(fn, *args, **kwargs):
@@ -1850,6 +1851,63 @@ def alerts_status() -> None:
         typer.echo(f"NOT YET DELIVERED  {item['id']}  {item['title']}")
     if not state.get("open") and not state.get("pending"):
         typer.echo("Nothing unacknowledged.")
+
+
+# --- monitor ------------------------------------------------------------------------------------
+
+
+@app.command("monitor")
+def run_monitor(
+    open_browser: Annotated[
+        bool, typer.Option("--open/--no-open", help="Open the monitor in your browser.")
+    ] = False,
+) -> None:
+    """Start the monitor web app: PnL, positions, orders, halt and kill. This machine only;
+    publish it to your phone inside your tailnet with `tailscale serve`."""
+    import asyncio
+    import threading
+    import webbrowser
+
+    import uvicorn
+
+    from paper2prod import gateway as gw
+    from paper2prod.monitor.app import create_app
+
+    settings = _settings_or_exit()
+    missing = settings.monitor.missing()
+    if missing:
+        typer.echo(f"ERROR  set these before the monitor can start: {', '.join(missing)}", err=True)
+        raise typer.Exit(code=1)
+    m = settings.monitor
+    local = create_app(settings, port_open=gw.port_open)
+    apps = [(local, m.port)]
+    url = f"http://127.0.0.1:{m.port}/paper"
+    typer.echo(f"{PAPER}  Paper2Prod monitor: {url}  (Ctrl+C to stop)")
+    if m.hostname:
+        # A second listener, only for tailscale serve: every request on it must carry an
+        # allowed Tailscale user. Both share one reader and one set of actions.
+        tailnet = create_app(
+            settings, tailnet=True, reader=local.state.reader, actions=local.state.actions
+        )
+        apps.append((tailnet, m.serve_port))
+        typer.echo(
+            f"{PAPER}  On your tailnet: https://{m.hostname}/paper  "
+            f"(after `tailscale serve --bg {m.serve_port}`), for {', '.join(m.allowed_users)}"
+        )
+    else:
+        typer.echo(f"{PAPER}  This machine only: monitor.hostname isn't set.")
+    if open_browser:
+        threading.Timer(1.0, webbrowser.open, args=(url,)).start()
+
+    async def serve() -> None:
+        # Both bound to 127.0.0.1: tailscale serve is the one way in from another device.
+        servers = [
+            uvicorn.Server(uvicorn.Config(a, host=MONITOR_BIND, port=port, log_level="warning"))
+            for a, port in apps
+        ]
+        await asyncio.gather(*(server.serve() for server in servers))
+
+    asyncio.run(serve())
 
 
 if __name__ == "__main__":
