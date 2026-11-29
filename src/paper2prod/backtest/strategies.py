@@ -29,7 +29,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -67,10 +67,25 @@ class BenchmarkWindow(BaseModel):
     end: str = Field(pattern=WINDOW_EDGE_RE.pattern)
 
 
+class FxWindow(BaseModel):
+    """When a forex strategy may trade each forex day: HH:MM on the market's clock
+    (``forex.timezone``). Entries from ``start``; flat by ``end``."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    start: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    end: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
 class StrategyDef(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     id: str = Field(pattern=ID_RE.pattern)
+    # equity: a US stock or ETF under the cash-account rules. fx: a spot forex pair under the
+    # forex rules (paper only); ``symbol`` is then a pair such as EUR/USD and ``window`` is
+    # required.
+    asset_class: Literal["equity", "fx"] = "equity"
+    window: FxWindow | None = None
     paper_id: str | None = None
     demo: bool = False
     entry: str = Field(pattern=ENTRY_RE.pattern)
@@ -85,6 +100,23 @@ class StrategyDef(BaseModel):
     # The report's buy-and-hold line holds over this window each session. Inferred from the
     # strategy's own fills when not set.
     benchmark_window: BenchmarkWindow | None = None
+
+    @model_validator(mode="after")
+    def _check_asset_class(self) -> StrategyDef:
+        if self.asset_class == "fx":
+            from paper2prod.fx.pairs import is_pair
+
+            if not is_pair(self.symbol):
+                raise ValueError("asset_class fx: symbol must be a pair such as EUR/USD")
+            if self.window is None:
+                raise ValueError("asset_class fx: set window: {start: HH:MM, end: HH:MM}")
+            if self.window.start == self.window.end:
+                raise ValueError("window: start and end are the same")
+            if self.paper_version is not None or self.benchmark_window is not None:
+                raise ValueError("paper_version and benchmark_window are for stocks only")
+        elif self.window is not None:
+            raise ValueError("window is for asset_class fx only")
+        return self
 
     @model_validator(mode="after")
     def _check_search(self) -> StrategyDef:
@@ -205,6 +237,20 @@ def load_classes(found: Found):
     from paper2prod.strategy import Paper2ProdConfig, Paper2ProdStrategy
 
     d = found.definition
+    if d.asset_class == "fx":
+        from paper2prod.fx.strategy import Paper2ProdFxConfig, Paper2ProdFxStrategy
+
+        strategy_cls = _import(found.folder, d.entry, d.id)
+        config_cls = _import(found.folder, d.config, d.id)
+        if not (isinstance(strategy_cls, type) and issubclass(strategy_cls, Paper2ProdFxStrategy)):
+            raise StrategyLoadError(
+                f"{d.entry} must subclass paper2prod.fx.strategy.Paper2ProdFxStrategy"
+            )
+        if not (isinstance(config_cls, type) and issubclass(config_cls, Paper2ProdFxConfig)):
+            raise StrategyLoadError(
+                f"{d.config} must subclass paper2prod.fx.strategy.Paper2ProdFxConfig"
+            )
+        return strategy_cls, config_cls
     strategy_cls = _import(found.folder, d.entry, d.id)
     config_cls = _import(found.folder, d.config, d.id)
     if not (isinstance(strategy_cls, type) and issubclass(strategy_cls, Paper2ProdStrategy)):

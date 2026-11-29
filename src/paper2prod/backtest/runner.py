@@ -192,12 +192,6 @@ def run_backtest(
     costs_path = costs_path or config_dir() / "costs.yaml"
 
     # --- what to run ------------------------------------------------------------------------
-    starting_cash = settings.backtest.starting_cash
-    if starting_cash is None:
-        raise BacktestError(
-            "backtest.starting_cash is not set in settings.yaml; set the cash a backtest "
-            'starts with, e.g. backtest: {starting_cash: "25000"}'
-        )
     found, problems = discover(paths.strategy_roots)
     if req.strategy_id not in found:
         hint = f" Problems found: {'; '.join(problems)}" if problems else ""
@@ -205,6 +199,25 @@ def run_backtest(
         raise BacktestError(f"no strategy {req.strategy_id!r} (found: {known}).{hint}")
     strat = found[req.strategy_id]
     d = strat.definition
+    if d.asset_class == "fx":  # forex has its own rules, account and costs: paper2prod.fx
+        from paper2prod.fx.backtest import run_fx_backtest
+
+        return run_fx_backtest(
+            req,
+            settings,
+            paths,
+            strat,
+            costs_path=costs_path,
+            risk_path=risk_path or config_dir() / "risk.yaml",
+            library=library,
+            say=say,
+        )
+    starting_cash = settings.backtest.starting_cash
+    if starting_cash is None:
+        raise BacktestError(
+            "backtest.starting_cash is not set in settings.yaml; set the cash a backtest "
+            'starts with, e.g. backtest: {starting_cash: "25000"}'
+        )
     try:
         strategy_cls, config_cls = load_classes(strat)
     except StrategyLoadError as exc:

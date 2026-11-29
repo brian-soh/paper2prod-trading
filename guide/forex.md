@@ -1,0 +1,127 @@
+# Forex
+
+Paper2Prod can backtest and paper-trade **spot forex**, long and short, beside stocks. Forex is
+**paper only**: a live forex account needs a margin account with your broker's leveraged forex
+permission, and that is not built.
+
+Forex has its own rules, its own settings and its own code (`src/paper2prod/fx/`). The stock
+rules (settled cash, long only, cash account) are untouched, and no forex setting can loosen
+one.
+
+## What is different from stocks
+
+| | Stocks | Forex |
+|---|---|---|
+| Account rules | Cash account: settled cash, long only | Margin: long and short |
+| Quantity | Whole shares | Whole units of the pair's first currency |
+| Session | The exchange's day | A forex day, from your settings |
+| Data | Trades and quotes | Quotes only: there is no trade feed and no volume |
+| Result currency | US dollars | Your account's `base_currency` |
+| Costs | Per share | A fraction of trade value, with a minimum, plus an odd-lot penalty |
+
+## Settings to fill in
+
+All of these ship blank. Forex commands name any that are still unset.
+
+### `config/settings.yaml`, under `forex:`
+
+| Setting | What it is |
+|---|---|
+| `pairs` | The pairs the platform may use, e.g. `[EUR/USD, USD/CAD]` |
+| `timezone` | The clock the times below are on. New York by convention; it follows daylight saving |
+| `week_open`, `week_close` | When the trading week opens and closes, e.g. `"Sun 17:15"`, `"Fri 17:00"` |
+| `daily_break_start`, `daily_break_end` | The daily break, `HH:MM` |
+| `roll_time` | When one forex day rolls into the next, `HH:MM` |
+| `holidays` | Dates whose forex day does not trade |
+| `flatten_lead_minutes` | Minutes before the day's close by which every position must be flat |
+| `starting_cash` | What a forex backtest starts with, **in `base_currency`** |
+| `margin_rate` | The share of a position's value your broker holds as margin, e.g. `"0.05"` |
+
+Take the hours from your broker. `uv run p2p gateway fx-check --pair EUR/USD` prints the hours
+IBKR publishes for the pair.
+
+A forex day is named by the date it **closes** on. With the week opening Sunday 17:15 and a
+daily break at 17:00, Monday's forex day runs from Sunday 17:15 to Monday 17:00 New York time.
+
+### `config/costs.yaml`, under `forex:`
+
+| Setting | What it is |
+|---|---|
+| `currency` | The currency the next two amounts are written in |
+| `commission_rate` | Commission as a fraction of trade value |
+| `min_per_order` | The per-order minimum, in `currency` |
+| `odd_lot_below` | Trade value, in `currency`, under which an order is an odd lot |
+| `odd_lot_penalty_bps` | How much worse an odd lot fills, in basis points of its value |
+
+## Why the base currency matters
+
+A EUR/USD trade makes or loses US dollars. If your account's base currency is something else,
+the platform measures every forex result, loss limit and exposure in **your base currency**, at
+its own latest mid quotes. To do that it needs a pair linking the two: with a Canadian-dollar
+account, trading EUR/USD needs USD/CAD in `forex.pairs` and in the data. A backtest refuses to
+start without it.
+
+### Leftover balances
+
+Spot forex exchanges two currencies, so a closed EUR/USD round trip leaves its profit or loss as
+a **US-dollar balance**. The platform calls a book **flat** when every pair's position is zero,
+and calls what is left in other currencies the **residue**. The residue is reported on every
+run and counted in the result at the latest rates. The platform never converts it for you.
+
+## The forex rules a strategy runs under
+
+A forex strategy extends `Paper2ProdFxStrategy` and sets `asset_class: fx` in its
+`strategy.yaml`. See `examples/fx-momentum-demo/`.
+
+- **Entries and exits.** An order that makes the position bigger, long or short, is an entry.
+  One that makes it smaller is an exit. An exit can never be larger than the position, so one
+  order can never turn a long into a short: close first, then enter the other way.
+- **The window.** `strategy.yaml` declares when the strategy may trade each forex day:
+  `window: {start: "02:00", end: "06:00"}`, on the market's clock. Entries are allowed from the
+  start; the platform flattens at the end.
+- **Flat well before the close.** Positions are never carried through the roll. The platform
+  flattens at the window's end or `flatten_lead_minutes` before the day's close, whichever is
+  first.
+- **Margin.** An entry is blocked when the position would need more margin than the account's
+  equity.
+
+### Why the flatten lead should be generous
+
+In the last minutes before the daily close, liquidity thins and spreads widen sharply; right
+after it, positions are rolled and financing is charged. A market order sent a minute or two
+before the close can fill far from the price a backtest assumed, or not at all before the
+break. Set `flatten_lead_minutes` so the closing order is sent while the market is still
+normal: think tens of minutes, not one or two.
+
+## Data
+
+```sh
+uv run p2p data fx-synth --start 2024-01-01 --end 2024-06-28      # synthetic, free, no keys
+uv run p2p data fx-fetch --pair EUR/USD --start 2024-01-01 --end 2024-06-28   # IBKR history
+```
+
+`fx-fetch` downloads 1-minute bid and ask history from the paper gateway. It shows how many
+requests it will make and how long that takes at IBKR's request limit, and asks first.
+
+The catalog holds **quotes**. The 1-minute bid and ask bars a strategy sees are built from them
+inside the platform, the same way in a backtest and live. Historical quotes are four per minute
+(the minute's open, its two extremes and its close), so what a strategy does *inside* a minute
+is an approximation.
+
+## Backtests
+
+```sh
+uv run p2p backtest run fx-momentum-demo --data synthetic --costs 1x
+```
+
+The three cost levels mean the same as for stocks. At `1x` every order pays the commission with
+its minimum, and an order under `odd_lot_below` also pays the odd-lot penalty. A paper account's
+simulated fills do not show the odd-lot effect, so the model charges it. `2x` doubles both and
+adds another half spread and a one-step slip.
+
+## Known limits
+
+- Paper fills are simulated by the broker. Paper trading tests signals and plumbing, not fill
+  quality.
+- Carrying a position overnight, and so financing, is out of scope.
+- Live forex is not built.

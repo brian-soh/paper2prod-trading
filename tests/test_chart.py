@@ -9,7 +9,13 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from paper2prod.backtest.runs import PROMOTIONS_SCHEMA, SCHEMA, VALIDATIONS_SCHEMA, RunStore
+from paper2prod.backtest.runs import (
+    PROMOTIONS_SCHEMA,
+    SCHEMA,
+    V5_COLUMNS,
+    VALIDATIONS_SCHEMA,
+    RunStore,
+)
 from paper2prod.calendar import TradingCalendar
 from paper2prod.data.synthetic import SynthConfig, build_catalog
 from paper2prod.strategy import Paper2ProdStrategy, StrategyError, TradingContext
@@ -186,6 +192,7 @@ def test_v1_runs_log_is_migrated(tmp_path):
     db = tmp_path / "p2p.db"
     v1 = (
         SCHEMA.replace(VALIDATIONS_SCHEMA, "")
+        .replace(V5_COLUMNS, "")
         .replace(PROMOTIONS_SCHEMA, "")
         .replace(
             "    symbol           TEXT,                    -- from v2; null on older runs\n", ""
@@ -207,4 +214,4 @@ def test_v1_runs_log_is_migrated(tmp_path):
         assert {"symbol", "replication_mode"} <= cols and "paper_mode" not in cols
         tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert {"validations", "promotions"} <= tables
-        assert con.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert con.execute("PRAGMA user_version").fetchone()[0] == 5

@@ -23,7 +23,18 @@ FOREX = {
     "daily_break_end": "17:15",
     "roll_time": "17:00",
     "flatten_lead_minutes": 60,
+    "starting_cash": "100000",  # in the base currency
+    "margin_rate": "0.05",
 }
+# Test costs: not anyone's real schedule.
+COSTS = """schedule: fixed
+forex:
+  currency: USD
+  commission_rate: "0.00003"
+  min_per_order: "2.50"
+  odd_lot_below: "30000"
+  odd_lot_penalty_bps: "1.5"
+"""
 START, END = date(2024, 5, 20), date(2024, 5, 31)
 DAY = date(2024, 5, 21)
 
@@ -41,7 +52,10 @@ def fx_settings(tmp: Path, **over) -> Settings:
         {
             "display_timezone": "America/Vancouver",
             "base_currency": "CAD",
-            "research": {"db_path": str(tmp / "data" / "p2p.db")},
+            "research": {
+                "db_path": str(tmp / "data" / "p2p.db"),
+                "strategies_path": str(tmp / "strategies"),
+            },
             "forex": FOREX
             | {
                 "catalog_path": str(tmp / "fx-real"),
@@ -63,3 +77,65 @@ def synth(pair: Pair = EURUSD, **over) -> FxSynthConfig:
 def build(path: Path, *configs: FxSynthConfig, **over) -> Path:
     build_fx_catalog(list(configs) or [synth(**over)], fx_calendar(), path)
     return path
+
+
+def costs_file(tmp: Path, text: str = COSTS) -> Path:
+    path = tmp / "costs.yaml"
+    path.write_text(text)
+    return path
+
+
+SCRIPT_YAML = """id: {id}
+asset_class: fx
+entry: strategy:Scripted
+config: strategy:ScriptedConfig
+symbol: {symbol}
+window: {{start: "{start}", end: "{end}"}}
+params:
+  plan: []
+"""
+
+SCRIPT_PY = '''"""A test strategy that follows its plan: [minutes after the open, action, units]."""
+from decimal import Decimal
+
+from paper2prod.fx.strategy import Paper2ProdFxConfig, Paper2ProdFxStrategy
+
+
+class ScriptedConfig(Paper2ProdFxConfig, frozen=True):
+    plan: list = []
+    every_day: bool = True
+
+
+class Scripted(Paper2ProdFxStrategy):
+    def on_session_open(self, session):
+        self.done = set()
+        self.first = getattr(self, "first", session)
+
+    def on_minute(self, bid, ask):
+        if not self.config.every_day and self.session != self.first:
+            return
+        minute = int((bid.ts_event / 1e9 - self.session_open.timestamp()) // 60)
+        for i, step in enumerate(self.config.plan):
+            at, action, *rest = step
+            if i in self.done or minute < at:
+                continue
+            self.done.add(i)
+            if action == "flatten":
+                self.flatten()
+            else:
+                limit = Decimal(str(rest[1])) if len(rest) > 1 else None
+                getattr(self, action)(int(rest[0]), limit=limit)
+'''
+
+
+def scripted(
+    tmp: Path, *, id: str = "fx-script", symbol: str = "EUR/USD", start="02:00", end="06:00"
+):
+    """Write the scripted test strategy under tmp/strategies and return its id."""
+    folder = tmp / "strategies" / id
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "strategy.yaml").write_text(
+        SCRIPT_YAML.format(id=id, symbol=symbol, start=start, end=end)
+    )
+    (folder / "strategy.py").write_text(SCRIPT_PY)
+    return id

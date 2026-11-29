@@ -1,0 +1,19 @@
+# DEMO: a worked example of a forex strategy, on synthetic data. It can never be promoted.
+id: fx-momentum-demo
+demo: true
+asset_class: fx
+entry: strategy:FxMomentumDemo
+config: strategy:FxMomentumDemoConfig
+symbol: EUR/USD
+description: Follows the pair's move over one hour, long or short, for three hours (demo).
+
+# When it may trade each forex day, on the market's clock (forex.timezone). Entries from start;
+# flat by end. The window must not span your gateway's daily restart.
+window: {start: "02:00", end: "06:00"}
+
+params:
+  units: 100000          # units of the base currency per trade (100,000 euros in EUR/USD)
+  anchor_minutes: 480    # minutes after the forex day opens at which the lead window starts
+  lead_minutes: 60       # the move over this many minutes is the signal
+  hold_minutes: 180      # hold this long, then close
+  threshold: 0.0         # trade only when the move is larger than this (a fraction)

@@ -107,6 +107,14 @@ def create_app(
     )
     env.filters["num"] = lambda v, fmt="{:.2f}": "—" if v is None else fmt.format(v)
     env.filters["usd"] = lambda v: "—" if v is None else f"US${Decimal(v):,.2f}"
+    # An amount in a run's own currency: forex runs are measured in the account's base currency.
+    env.filters["cash"] = lambda v, currency="USD": (
+        "—"
+        if v is None
+        else f"US${Decimal(v):,.2f}"
+        if currency == "USD"
+        else f"{currency} {Decimal(v):,.2f}"
+    )
     env.globals.update(
         STATUS_LABELS=STATUS_LABELS,
         HOLDING_LABELS=HOLDING_LABELS,

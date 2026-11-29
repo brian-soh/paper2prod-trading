@@ -365,11 +365,13 @@ def test_review_page_shows_refusals(proj, vid, monkeypatch):
 
 
 def test_v3_runs_log_renames_paper_mode(tmp_path):
-    from paper2prod.backtest.runs import PROMOTIONS_SCHEMA, SCHEMA
+    from paper2prod.backtest.runs import PROMOTIONS_SCHEMA, SCHEMA, V5_COLUMNS
 
     db = tmp_path / "p2p.db"
-    v3 = SCHEMA.replace(PROMOTIONS_SCHEMA, "").replace(
-        "replication_mode INTEGER", "paper_mode INTEGER"
+    v3 = (
+        SCHEMA.replace(PROMOTIONS_SCHEMA, "")
+        .replace(V5_COLUMNS, "")
+        .replace("replication_mode INTEGER", "paper_mode INTEGER")
     )
     with sqlite3.connect(db) as con:
         con.executescript(v3)
@@ -378,7 +380,7 @@ def test_v3_runs_log_renames_paper_mode(tmp_path):
     with sqlite3.connect(db) as con:
         cols = {r[1] for r in con.execute("PRAGMA table_info(runs)")}
         assert "replication_mode" in cols and "paper_mode" not in cols
-        assert con.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert con.execute("PRAGMA user_version").fetchone()[0] == 5
 
 
 def test_a_validation_run_on_uncommitted_platform_code_refuses(proj, vid):

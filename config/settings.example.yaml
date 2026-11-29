@@ -119,6 +119,10 @@ forex:
   # thins and spreads widen well before the close, so be generous: this is not a last-minute
   # exit.
   flatten_lead_minutes: null
+  starting_cash: null          # yours: what a forex backtest starts with, in base_currency
+  # Yours: the share of a position's value your broker holds as margin, e.g. "0.05". An entry
+  # needing more margin than the account's equity is blocked. From your broker's margin page.
+  margin_rate: null
   catalog_path: data/catalog-fx
   synthetic_catalog_path: data/catalog-fx-synthetic
 

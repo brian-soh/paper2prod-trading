@@ -58,7 +58,16 @@ def run_session_chart(request: Request, run_id: str, session: str) -> JSONRespon
     try:
         frames = load_frames(run, request.app.state.runs_dir / run.id)
         symbol = run.symbol or request.app.state.strategy_symbol(run.strategy)
-        data = session_chart(run, frames, request.app.state.calendar, day, symbol=symbol)
+        cal = request.app.state.calendar
+        if run.asset_class == "fx":  # a forex run's sessions are forex days, from settings
+            from paper2prod.config import ConfigError
+            from paper2prod.fx.calendar import FxCalendar
+
+            try:
+                cal = FxCalendar.from_settings(request.app.state.settings)
+            except ConfigError as exc:
+                raise ChartError(str(exc)) from exc
+        data = session_chart(run, frames, cal, day, symbol=symbol)
     except ChartError as exc:
         return _error(str(exc))
     return JSONResponse(data)

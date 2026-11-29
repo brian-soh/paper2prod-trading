@@ -362,6 +362,22 @@ class ForexSettings(_Strict):
             "Yours to set; be generous (see guide/forex.md)."
         ),
     )
+    starting_cash: Money | None = Field(
+        default=None,
+        gt=0,
+        description=(
+            "What a forex backtest starts with, in base_currency. Yours to set before any "
+            "forex backtest runs."
+        ),
+    )
+    margin_rate: Rate | None = Field(
+        default=None,
+        description=(
+            "The share of a forex position's value your broker holds as margin, e.g. 0.05. "
+            "An entry that would need more margin than the account's equity is blocked. "
+            "Yours to set, from your broker's margin page."
+        ),
+    )
     catalog_path: Path = Field(default=Path("data/catalog-fx"))
     synthetic_catalog_path: Path = Field(default=Path("data/catalog-fx-synthetic"))
 
@@ -630,12 +646,49 @@ class SellFees(_Strict):
         return _non_negative(v)
 
 
+class ForexCosts(_Strict):
+    """Forex commission, from your broker's forex commission page. Every value is yours and
+    ships blank. ``currency`` is the currency ``min_per_order`` and ``odd_lot_below`` are
+    written in; the commission itself is charged in the account's base currency."""
+
+    currency: str | None = None
+    commission_rate: Rate | None = None  # fraction of trade value, e.g. 0.00005 for half a basis point
+    min_per_order: Money | None = None  # in ``currency``
+    odd_lot_below: Money | None = None  # trade value under which an order is an odd lot
+    odd_lot_penalty_bps: Decimal | None = Field(default=None, ge=0, le=100)
+
+    @field_validator("currency")
+    @classmethod
+    def _ccy(cls, v: str | None) -> str | None:
+        if v is not None and not re.fullmatch(r"[A-Z]{3}", v):
+            raise ValueError("a three-letter currency code, e.g. USD")
+        return v
+
+    @field_validator("min_per_order", "odd_lot_below")
+    @classmethod
+    def _not_negative(cls, v: Decimal | None) -> Decimal | None:
+        if v is not None and v < 0:
+            raise ValueError("can't be negative")
+        return v
+
+    def missing(self) -> list[str]:
+        names = (
+            "currency",
+            "commission_rate",
+            "min_per_order",
+            "odd_lot_below",
+            "odd_lot_penalty_bps",
+        )
+        return [f"forex.{n}" for n in names if getattr(self, n) is None]
+
+
 class CostsConfig(_Strict):
     schedule: Literal["fixed", "tiered"]
     currency: str = "USD"
     fixed: FixedSchedule = Field(default_factory=FixedSchedule)
     tiered: TieredSchedule = Field(default_factory=TieredSchedule)
     sell_fees: SellFees = Field(default_factory=SellFees)
+    forex: ForexCosts = Field(default_factory=ForexCosts)
 
 
 # --- risk.yaml -------------------------------------------------------------------------------

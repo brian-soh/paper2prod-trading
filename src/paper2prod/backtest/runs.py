@@ -17,7 +17,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # Mirrors data/promotions.jsonl (the source of truth), for quick reads. From v4.
 PROMOTIONS_SCHEMA = """
@@ -64,6 +64,11 @@ CREATE TABLE IF NOT EXISTS validations (
 CREATE INDEX IF NOT EXISTS validations_by_strategy ON validations(strategy, created_at);
 """
 
+# The columns v5 added to runs (forex): kept apart so older layouts can be rebuilt in tests.
+V5_COLUMNS = """    asset_class      TEXT NOT NULL DEFAULT 'equity', -- equity | fx (from v5)
+    currency         TEXT NOT NULL DEFAULT 'USD',    -- what starting_cash and metrics are in
+"""
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS strategies (
     id          TEXT PRIMARY KEY,
@@ -77,7 +82,7 @@ CREATE TABLE IF NOT EXISTS runs (
     id               TEXT PRIMARY KEY,
     strategy         TEXT NOT NULL REFERENCES strategies(id),
     symbol           TEXT,                    -- from v2; null on older runs
-    paper_id         TEXT,
+{v5}    paper_id         TEXT,
     demo             INTEGER NOT NULL,
     status           TEXT NOT NULL,           -- running | ok | failed
     created_at       TEXT NOT NULL,
@@ -109,7 +114,7 @@ CREATE TABLE IF NOT EXISTS runs (
 );
 CREATE INDEX IF NOT EXISTS runs_by_strategy ON runs(strategy, created_at);
 CREATE INDEX IF NOT EXISTS runs_by_paper ON runs(paper_id, created_at);
-"""
+""".replace("{v5}", V5_COLUMNS)
 SCHEMA += VALIDATIONS_SCHEMA + PROMOTIONS_SCHEMA
 
 # Each step takes the log from version N to N + 1.
@@ -117,6 +122,10 @@ MIGRATIONS = {
     1: "ALTER TABLE runs ADD COLUMN symbol TEXT;",
     2: "ALTER TABLE runs ADD COLUMN paper_mode INTEGER NOT NULL DEFAULT 0;\n" + VALIDATIONS_SCHEMA,
     3: "ALTER TABLE runs RENAME COLUMN paper_mode TO replication_mode;\n" + PROMOTIONS_SCHEMA,
+    4: (
+        "ALTER TABLE runs ADD COLUMN asset_class TEXT NOT NULL DEFAULT 'equity';\n"
+        "ALTER TABLE runs ADD COLUMN currency TEXT NOT NULL DEFAULT 'USD';"
+    ),
 }
 
 
@@ -126,6 +135,8 @@ class Run(BaseModel):
     id: str
     strategy: str
     symbol: str | None = None
+    asset_class: str = "equity"
+    currency: str = "USD"
     paper_id: str | None
     demo: bool
     status: str

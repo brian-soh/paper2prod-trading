@@ -457,10 +457,16 @@ def _print_run(run) -> None:
     typer.echo(f"Code      {run.git_commit or 'no git'}{dirty} · strategy {run.code_hash}")
     if run.error:
         typer.echo(f"Error     {run.error}")
+    fx = run.asset_class == "fx"
+    money = (lambda v: f"{run.currency} {v:,.2f}") if fx else _money
+    if fx:
+        typer.echo(
+            f"Forex     {run.symbol} · amounts in {run.currency}, the account's base currency"
+        )
     if m:
         typer.echo(
-            f"Result    {_money(Decimal(m['starting_cash']))} -> "
-            f"{_money(Decimal(m['ending_equity']))}  ({_pct(m['total_return'])})"
+            f"Result    {money(Decimal(m['starting_cash']))} -> "
+            f"{money(Decimal(m['ending_equity']))}  ({_pct(m['total_return'])})"
         )
         typer.echo(
             f"          Sharpe {_num(m['sharpe'])} · max drawdown {_pct(m['max_drawdown'])} · "
@@ -469,10 +475,14 @@ def _print_run(run) -> None:
         )
         pct = m["commission_pct_of_traded"]
         typer.echo(
-            f"          commission {_money(Decimal(m['commission']))}"
+            f"          commission {money(Decimal(m['commission']))}"
             + ("" if pct is None else f" ({pct * 100:.3f}% of traded value)")
-            + f" · sell fees {_money(Decimal(m['sell_fees']))}"
-            + f" · spread adj. {_money(Decimal(m['spread_adjustment']))}"
+            + (
+                f" · odd-lot penalty {money(Decimal(m['odd_lot_penalty']))}"
+                if fx
+                else f" · sell fees {money(Decimal(m['sell_fees']))}"
+            )
+            + f" · spread adj. {money(Decimal(m['spread_adjustment']))}"
         )
     for w in run.warnings:
         typer.echo(f"Warning   {w}")

@@ -104,6 +104,29 @@ def _bars(catalog: Path, symbol: str, open_ns: int, close_ns: int) -> list[tuple
     return [(b.ts_event, float(b.close)) for b in bars if open_ns < b.ts_event <= close_ns]
 
 
+def _fx_mids(catalog: Path, symbol: str, open_ns: int, close_ns: int) -> list[tuple[int, float]]:
+    """(ts_ns, mid) once a minute for a forex pair: the last quote of each minute, stamped at
+    the minute's end as the platform's own bars are."""
+    from nautilus_trader.persistence.catalog import ParquetDataCatalog
+
+    cat = ParquetDataCatalog(str(catalog))
+    ids = [str(i.id) for i in cat.instruments() if i.id.symbol.value == symbol]
+    if not ids:
+        return []
+    ticks = cat.quote_ticks(
+        instrument_ids=ids[:1],
+        start=pd.Timestamp(open_ns, tz="UTC"),
+        end=pd.Timestamp(close_ns, tz="UTC"),
+    )
+    minute = 60 * NS
+    last: dict[int, float] = {}
+    for t in ticks:
+        if open_ns <= t.ts_event < close_ns:
+            end = (t.ts_event // minute + 1) * minute
+            last[end] = (float(t.bid_price) + float(t.ask_price)) / 2
+    return sorted(last.items())
+
+
 def session_chart(
     run: Run,
     frames: RunFrames,
@@ -139,7 +162,8 @@ def session_chart(
                 f"The catalog changed since this run ({run.snapshot_id} then, "
                 f"{manifest.snapshot_id} now): the price line may differ from what it ran on."
             )
-        bars = _bars(catalog, symbol, open_ns, close_ns)
+        read = _fx_mids if run.asset_class == "fx" else _bars
+        bars = read(catalog, symbol, open_ns, close_ns)
         if not bars:
             notes.append(f"No {symbol} bars in the catalog for {session}.")
 

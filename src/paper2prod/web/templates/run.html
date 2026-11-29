@@ -50,7 +50,7 @@
   <div class="table-wrap">
     <table class="runs chart-fills" id="chart-fills" hidden>
       <caption class="visually-hidden">Fills in this session</caption>
-      <thead><tr><th>Time</th><th>Side</th><th class="num">Shares</th><th class="num">Price</th><th class="num">Value</th><th class="num">Costs</th><th>Placed by</th></tr></thead>
+      <thead><tr><th>Time</th><th>Side</th><th class="num">{{ "Units" if run.asset_class == "fx" else "Shares" }}</th><th class="num">Price</th><th class="num">Value</th><th class="num">Costs</th><th>Placed by</th></tr></thead>
       <tbody></tbody>
     </table>
   </div>
@@ -65,7 +65,7 @@
 <div class="card">
   <h2 class="h2">Results</h2>
   <dl class="meta-strip">
-    <div><dt>Cash</dt><dd class="mono">{{ m.starting_cash|usd }} → {{ m.ending_equity|usd }}</dd></div>
+    <div><dt>Cash</dt><dd class="mono">{{ m.starting_cash|cash(run.currency) }} → {{ m.ending_equity|cash(run.currency) }}</dd></div>
     <div><dt>Return</dt><dd class="mono">{{ m.total_return|pct }}</dd></div>
     <div><dt>Sharpe (daily, √252)</dt><dd class="mono">{{ m.sharpe|num }}</dd></div>
     <div><dt>Max drawdown</dt><dd class="mono">{{ m.max_drawdown|pct }}</dd></div>
@@ -75,10 +75,11 @@
   </dl>
   <h2 class="h2">Costs</h2>
   <dl class="meta-strip">
-    <div><dt>Commission</dt><dd class="mono">{{ m.commission|usd }}{% if m.commission_pct_of_traded is not none %} · {{ '%.3f'|format(m.commission_pct_of_traded * 100) }}% of traded{% endif %}</dd></div>
-    <div><dt>Sell fees</dt><dd class="mono">{{ m.sell_fees|usd }}</dd></div>
-    <div><dt>Spread adjustment</dt><dd class="mono">{{ m.spread_adjustment|usd }}</dd></div>
-    <div><dt>Traded value</dt><dd class="mono">{{ m.traded_value|usd }}</dd></div>
+    <div><dt>Commission</dt><dd class="mono">{{ m.commission|cash(run.currency) }}{% if m.commission_pct_of_traded is not none %} · {{ '%.3f'|format(m.commission_pct_of_traded * 100) }}% of traded{% endif %}</dd></div>
+    {% if run.asset_class == "fx" %}<div><dt>Odd-lot penalty</dt><dd class="mono">{{ m.odd_lot_penalty|cash(run.currency) }} · {{ m.odd_lot_fills }} fills</dd></div>
+    {% else %}<div><dt>Sell fees</dt><dd class="mono">{{ m.sell_fees|cash(run.currency) }}</dd></div>{% endif %}
+    <div><dt>Spread adjustment</dt><dd class="mono">{{ m.spread_adjustment|cash(run.currency) }}</dd></div>
+    <div><dt>Traded value</dt><dd class="mono">{{ m.traded_value|cash(run.currency) }}</dd></div>
     <div><dt>Guards</dt><dd>{% if m.blocked_orders %}{% for k, v in m.blocked_orders.items() %}{{ k }} ×{{ v }}{% if not loop.last %}, {% endif %}{% endfor %}{% else %}no orders blocked{% endif %} · {{ m.forced_flattens }} forced flattens · {{ m.not_flat_sessions }} sessions not flat</dd></div>
     {% if m.risk %}<div><dt>Risk layer</dt><dd>{{ m.risk.shrinks }} buys shrunk{% for k, v in m.risk.blocks.items() %} · {{ k }} blocked ×{{ v }}{% endfor %}{% if m.risk.halts %} · halted {{ m.risk.halts }} day(s) on daily loss{% endif %}</dd></div>{% endif %}
   </dl>
@@ -94,7 +95,7 @@
     <div><dt>Catalog</dt><dd class="mono small">{{ run.catalog }}</dd></div>
     <div><dt>Cost level</dt><dd class="mono">{{ run.cost_level }}{% if run.commission_plan %} · {{ run.commission_plan }}{% endif %}</dd></div>
     <div><dt>costs.yaml</dt><dd class="mono">{{ run.costs_hash or '—' }}</dd></div>
-    <div><dt>Starting cash</dt><dd class="mono">{{ run.starting_cash|usd }}</dd></div>
+    <div><dt>Starting cash</dt><dd class="mono">{{ run.starting_cash|cash(run.currency) }}</dd></div>
     <div><dt>Params</dt><dd class="mono small">{% for k, v in run.params.items() %}{{ k }}={{ v }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</dd></div>
     <div><dt>Repo commit</dt><dd class="mono small">{{ run.git_commit or 'no git' }}{% if run.git_dirty %} <span class="note-warn">+ uncommitted changes ({{ run.git_diff_hash }})</span>{% endif %}</dd></div>
     <div><dt>Strategy code</dt><dd class="mono small">{{ run.code_hash }}{% if run.strategy_commit %} · {{ run.strategy_commit[:12] }}{% endif %}{% if run.strategy_dirty %} <span class="note-warn">+ uncommitted</span>{% endif %}</dd></div>

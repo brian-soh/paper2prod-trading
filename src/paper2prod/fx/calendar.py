@@ -39,6 +39,7 @@ class FxCalendar:
             raise ConfigError(
                 "set these in config/settings.yaml before using forex: " + ", ".join(missing)
             )
+        self.exchange = "forex"
         self.tz = ZoneInfo(forex.timezone)
         self.display_tz = ZoneInfo(display_timezone)
         self.open_day, self.open_time = _week_time(forex.week_open)

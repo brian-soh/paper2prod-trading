@@ -25,3 +25,13 @@ sell_fees:
   sec_fee_rate: null             # fraction of sale value; the SEC changes it from time to time
   finra_taf_per_share: null
   finra_taf_max_per_trade: null
+
+# Spot forex (paper account only). Every value is yours, from your broker's forex commission
+# page; forex backtests at 1x and 2x refuse to run until all five are set. See guide/forex.md.
+forex:
+  currency: null             # the currency min_per_order and odd_lot_below are written in
+  commission_rate: null      # fraction of trade value per order, e.g. "0.00005" for half a basis point
+  min_per_order: null        # per-order minimum, in `currency`; the whole cost at small sizes
+  odd_lot_below: null        # trade value, in `currency`, under which an order is an odd lot
+  odd_lot_penalty_bps: null  # how much worse an odd lot fills, in basis points of its value
+
