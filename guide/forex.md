@@ -93,6 +93,39 @@ before the close can fill far from the price a backtest assumed, or not at all b
 break. Set `flatten_lead_minutes` so the closing order is sent while the market is still
 normal: think tens of minutes, not one or two.
 
+## The forex risk layer
+
+`config/risk.yaml` has a `forex:` section, separate from the stock limits and changing none of
+them. **Every amount in it is in your account's base currency**, whatever pair is traded. All of
+it ships blank; a forex promotion, forex paper trading and `--with-risk` backtests refuse until
+each value is set. `uv run p2p risk show --forex` prints it.
+
+| Setting | What it limits |
+|---|---|
+| `sizing_capital` | The fixed capital the forex limits are sized from |
+| `max_daily_loss` | Halts new forex entries for the rest of the forex day once this much is lost |
+| `max_leverage` | Every forex position's value together, as a multiple of `sizing_capital` |
+| `max_pair_notional` | One pair's position value, across strategies |
+| `max_currency_exposure` | The account's net balance in any one foreign currency, long or short |
+| `max_orders_per_minute` | Entries are blocked once this many orders went out in a minute |
+| `price_band_pct` | A limit price further than this from the mid is blocked |
+| `max_quote_age_seconds` | A market entry is blocked when the pair's quote is older |
+| `strategies.<id>.max_notional` | The largest position value that strategy may hold |
+
+The layer can only **block** an entry or **shrink** it. It never blocks an exit, so a limit can
+never strand a position.
+
+Two things to know:
+
+- **Leftover balances count.** Currency exposure is read from the balances, so US dollars left
+  from earlier EUR/USD trades are US-dollar exposure.
+- **Exposure is net, and an exit can raise it.** Two positions can offset each other in one
+  currency. Closing one of them removes the offset, and the layer still lets that exit through.
+  New entries are then held back until the exposure is back inside the limit.
+
+When a currency can't be converted to your base currency (no quote yet for the pair that links
+them), nothing can be measured, so entries are blocked until it can.
+
 ## Data
 
 ```sh
