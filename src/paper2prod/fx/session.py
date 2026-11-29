@@ -311,25 +311,58 @@ def run_fx_checks(
                 blocking=False,
             )
 
+    ids = {c.get("con_id"): s for s, c in out.contracts.items() if s in traded}
+
     def virtual_positions():
         if out.account is None:
             return False, "not checked: no paper account"
-        ids = {c.get("con_id") for s, c in out.contracts.items() if s in traded}
-        rows = [
-            p
+        theirs = {
+            ids[p.get("con_id")]: p["shares"]
             for p in session_obj.positions_detail()
-            if p["account"] == out.account and p.get("sec_type") == "CASH" and p["shares"] != 0
-        ]
-        mine = [p for p in rows if p.get("con_id") in ids]
-        if not mine:
-            return True, "IBKR shows no pair position in a traded contract"
-        shown = ", ".join(f"{p['symbol']}.{p['currency']} {p['shares']}" for p in mine)
+            if p["account"] == out.account
+            and p.get("sec_type") == "CASH"
+            and p.get("con_id") in ids
+            and p["shares"] != 0
+        }
+        ours = dict(book.positions) if book is not None else {}
+        if all(Decimal(str(theirs.get(p, 0))) == ours.get(p, 0) for p in set(theirs) | set(ours)):
+            return True, "IBKR's pair positions agree with our book" + (
+                "" if theirs else " (none in a traded contract)"
+            )
+        shown = ", ".join(f"{p} {u}" for p, u in sorted(theirs.items())) or "none"
+        mine = ", ".join(f"{p} {u:+}" for p, u in sorted(ours.items())) or "flat"
         return False, (
-            f"IBKR's virtual forex position shows {shown} while our book is "
-            f"{'flat' if book is not None and book.flat else 'not flat'}: a cross-check only"
+            f"IBKR's pair position shows {shown}; our book shows {mine}. "
+            + (
+                "With paper orders on, the node would take IBKR's figure for its own at "
+                "start-up, so it does not start: make them agree in IBKR first"
+                if want_orders
+                else "A cross-check only in shadow mode: nothing is sent"
+            )
         )
 
-    attempt("IBKR's forex position (cross-check)", virtual_positions, blocking=False)
+    # IBKR's pair position never decides what is held: the book does. But with paper orders on,
+    # the engine adopts IBKR's figure when it connects, so a session doesn't start on a
+    # disagreement. In shadow mode nothing is adopted and it is only a note.
+    attempt("IBKR's forex position against our book", virtual_positions, blocking=want_orders)
+
+    def no_stray_orders():
+        working = [
+            o
+            for o in session_obj.open_orders()
+            if o.get("sec_type") == "CASH"
+            and o.get("con_id") in ids
+            and o.get("status") not in ("Filled", "Cancelled", "ApiCancelled")
+        ]
+        if not working:
+            return True, "IBKR shows no open order in a traded pair"
+        shown = ", ".join(f"{o.get('action')} {o.get('qty')} {ids[o['con_id']]}" for o in working)
+        return False, (
+            f"IBKR already has open orders in a traded pair ({shown}), left by an earlier "
+            "run: cancel them first (`uv run p2p kill --cancel-only`)"
+        )
+
+    attempt("No forex order left open at IBKR", no_stray_orders)
 
     def balances():
         cash = {
@@ -608,15 +641,28 @@ def run_live_fx_node(core: FxNodeCore, *, settings, risk, pairs, rate_pairs, now
     last_flat = max(flats) if flats else close
     backstop_at = last_flat + timedelta(seconds=settings.node.flatten_grace_seconds)
 
-    async def lifecycle() -> None:
-        def alarm(what: str, exc: Exception) -> None:
-            core.clean = False
-            if not core.risk.halted:
-                core.risk.halt_entries(f"node error: {exc!r}")
-            core.record("alert", {"level": "critical", "what": what, "why": repr(exc)})
+    # The session never runs into the gateway's restart: if the backstop is still working a
+    # position by then, the node stops a minute before it and says so.
+    hard_stop = hard_stop_for(settings, now(), close)
 
+    def alarm(what: str, exc: BaseException) -> None:
+        core.clean = False
+        if not core.risk.halted:
+            core.risk.halt_entries(f"node error: {exc!r}")
+        core.record("alert", {"level": "critical", "what": what, "why": repr(exc)})
+
+    async def lifecycle() -> None:
+        try:
+            await watch()
+        except Exception as exc:  # whatever happens, the node is stopped and it is recorded
+            alarm("the forex session loop failed", exc)
+        finally:
+            core.closing()
+            await node.stop_async()
+
+    async def watch() -> None:
         quiet_since: datetime | None = None
-        while now() < close:
+        while now() < hard_stop:
             await asyncio.sleep(1)
             try:
                 core.tick()
@@ -637,9 +683,20 @@ def run_live_fx_node(core: FxNodeCore, *, settings, risk, pairs, rate_pairs, now
                 flat = False
             quiet_since = (quiet_since or now()) if flat else None
             if quiet_since and (now() - quiet_since).total_seconds() >= SETTLE_SECONDS:
-                break
-        core.closing()
-        await node.stop_async()
+                return
+        if core.all_flat():
+            return
+        core.clean = False
+        core.record(
+            "alert",
+            {
+                "level": "critical",
+                "what": "the forex session ended without being flat",
+                "why": "stopped ahead of the gateway's restart"
+                if hard_stop < close
+                else "the forex day closed",
+            },
+        )
 
     task = kernel.loop.create_task(lifecycle())  # keep a reference: the loop holds tasks weakly
     try:
@@ -647,6 +704,13 @@ def run_live_fx_node(core: FxNodeCore, *, settings, risk, pairs, rate_pairs, now
     finally:
         task.cancel()
         node.dispose()
+
+
+def hard_stop_for(settings: Settings, start: datetime, close: datetime) -> datetime:
+    """The latest the session's loop may run: the forex day's close, or a minute before the
+    gateway's next restart if that comes first."""
+    restart = restart_inside(settings, start, close)
+    return min(close, restart - timedelta(seconds=60)) if restart is not None else close
 
 
 def s_window(core: FxNodeCore, strategy):

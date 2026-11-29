@@ -85,6 +85,9 @@ class FxContext:
     # The forex risk layer (paper trading, and backtests with --with-risk). It can only block
     # or shrink entries; see paper2prod.fx.risk.
     risk: Any = None
+    # The forex node's cap on what counts as held (None in backtests): the engine's position,
+    # but never more than the node's own book records. See ``FxNodeCore.closable``.
+    closable: Callable[[str], int] | None = None
     strategy_id: str = ""
     fill_costs: dict | None = None  # client order id -> FxFillCost of its latest fill
     blocked: Counter = field(default_factory=Counter)
@@ -292,7 +295,11 @@ class Paper2ProdFxStrategy(Strategy):
 
     @property
     def position(self) -> int:
-        """Units of the base currency held: positive long, negative short."""
+        """Units of the base currency held: positive long, negative short. In the node this is
+        capped by the node's own book, so a position only the broker reports is never treated
+        as this strategy's to close."""
+        if self.p2p is not None and self.p2p.closable is not None:
+            return int(self.p2p.closable(self.pair.symbol))
         return int(self.portfolio.net_position(self.instrument_id))
 
     @property
@@ -525,10 +532,11 @@ class Paper2ProdFxStrategy(Strategy):
             if isinstance(event, OrderFilled):
                 untracked = event.client_order_id.value not in self._working
                 self._record_fill(event)
-                window = self._window()
-                if untracked and (window is None or self.clock.utc_now() >= window[2]):
-                    # A fill for an order already counted as over (cancelled, say), after
-                    # flatten time: whatever it left is closed again.
+                if untracked:
+                    # A fill for an order already counted as over: a broker can report a
+                    # cancel and then a fill. Whatever it left (it may have taken the position
+                    # through zero behind a close-out) is cancelled and closed at once.
+                    self.p2p.blocked["fill for an order counted as over"] += 1
                     self._platform_flatten()
             elif isinstance(event, OrderCanceled | OrderRejected | OrderDenied | OrderExpired):
                 self._working.pop(event.client_order_id.value, None)

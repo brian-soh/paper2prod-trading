@@ -343,7 +343,7 @@ class FakeFxGateway:
         return list(self.virtual)
 
     def open_orders(self):
-        return []
+        return list(getattr(self, "working", []))
 
     def server_time(self):
         return self.clock()
@@ -373,6 +373,12 @@ def env(proj, monkeypatch):
     acks = {a.key for a in review(SID, settings, **kw(proj)).acks}
     promote(SID, settings, note="ok", typed_id=SID, acknowledged=acks, **kw(proj))
     return proj
+
+
+def promoted_hash(proj) -> str:
+    from paper2prod.backtest.runner import Paths
+
+    return log_for(Paths(proj, fx.fx_settings(proj))).active()[SID]["code_hash"]
 
 
 def early(day=DAY) -> datetime:
@@ -499,6 +505,14 @@ def test_a_window_or_a_session_that_contains_the_gateway_restart_is_refused(env)
     start, end = datetime(2024, 3, 12, 5, 0, tzinfo=UTC), datetime(2024, 3, 12, 9, 0, tzinfo=UTC)
     assert restart_inside(inside, start, end) == datetime(2024, 3, 12, 6, 45, tzinfo=UTC)
     assert restart_inside(inside, start, start + timedelta(hours=1)) is None
+    # The loop itself never runs into a restart either: it stops a minute before one that
+    # falls between the planned end and the forex day's close.
+    from paper2prod.fx.session import hard_stop_for
+
+    close = cal.open_close(DAY)[1]
+    afternoon = node_settings(env, restart="13:30")  # 16:30 in New York, before the 17:00 close
+    assert hard_stop_for(afternoon, at, close) == close - timedelta(minutes=31)
+    assert hard_stop_for(node_settings(env, restart="15:00"), at, close) == close
 
 
 def test_what_refuses_a_forex_session(env):
@@ -582,13 +596,36 @@ def test_a_book_that_is_not_flat_blocks_the_next_session_until_cleared(env, monk
     out, _, _ = fx_session(env)
     assert not out.started and "Forex book is flat" in out.problem
     assert "EUR/USD +5,000" in out.problem
-    # IBKR's own pair position is only ever a note beside it.
+    # IBKR's own pair position never decides what is held. In shadow mode a disagreement is a
+    # note. With paper orders on, the engine would adopt IBKR's figure when it connects, so
+    # the session does not start until the two agree.
     virtual = [{"account": ACCOUNT, "symbol": "EUR", "currency": "USD", "sec_type": "CASH"}]
     virtual[0] |= {"con_id": 12087792, "shares": Decimal(5000)}
     path.write_text(json.dumps(book | {"positions": {}}))
     out, _, _ = fx_session(env, FakeFxGateway(virtual=virtual), check_only=True)
-    note = next(c for c in out.checks.checks if "cross-check" in c.name)
-    assert out.checks.ok and not note.ok and not note.blocking and "EUR.USD 5000" in note.detail
+    note = next(c for c in out.checks.checks if "against our book" in c.name)
+    assert out.checks.ok and not note.ok and not note.blocking and "EUR/USD 5000" in note.detail
+    state = {"sessions": {}}
+    for day in ("2024-03-07", "2024-03-08"):  # two clean shadow sessions on record
+        ran = {SID: {"mode": "shadow", "code_hash": promoted_hash(env)}}
+        state["sessions"][day] = {"mode": "shadow", "data": "real-time", "clean": True}
+        state["sessions"][day] |= {"reconciled": True, "strategies": ran}
+    dirs.state.write_text(json.dumps(state))
+    orders = node_settings(env, paper_orders=True)
+    out, _, _ = fx_session(env, FakeFxGateway(virtual=virtual), settings=orders, check_only=True)
+    blocked = next(c for c in out.checks.checks if "against our book" in c.name)
+    assert out.mode == "orders" and blocked.blocking and not out.checks.ok
+    assert "does not start" in blocked.detail
+    out, _, _ = fx_session(env, settings=orders, check_only=True)
+    assert out.mode == "orders" and out.checks.ok  # they agree: both show nothing
+    dirs.state.unlink()
+    # A forex order left working at IBKR by an earlier run blocks any session, shadow too.
+    stray = {"sec_type": "CASH", "con_id": 12087792, "action": "BUY", "qty": 1000}
+    out, _, _ = fx_session(env, FakeFxGateway(working=[stray | {"status": "Submitted"}]))
+    assert not out.started and "No forex order left open" in out.problem
+    stock_order = {"sec_type": "STK", "con_id": 756733, "action": "BUY", "status": "Submitted"}
+    out, _, _ = fx_session(env, FakeFxGateway(working=[stock_order]), check_only=True)
+    assert out.checks.ok  # the stock node's orders are not the forex node's business
     # The node commands reach the forex node's own folder with --asset fx, and the stock
     # node's without it.
     monkeypatch.setattr("paper2prod.cli._settings_or_exit", lambda: settings)

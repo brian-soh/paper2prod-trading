@@ -141,6 +141,7 @@ class FxNodeCore(NodeCore):
         self._kill_seen = False
         self.phase = "starting"
         self._kill_backstop_said = False
+        self._book_mismatch: set[str] = set()
 
         self.book, self.book_from = load_book(
             book_path(dirs, mode), base_currency, risk_config.sizing_capital
@@ -227,6 +228,7 @@ class FxNodeCore(NodeCore):
                 margin_rate=margin_rate,
                 estimate_fees=estimate_fees(Pair.parse(r.symbol)),
                 risk=self.risk,
+                closable=self.closable,
                 strategy_id=r.id,
             )
             strategy = strategy_cls(config_cls(pair=r.symbol, venue=venue, **r.params))
@@ -268,9 +270,53 @@ class FxNodeCore(NodeCore):
     def position_in(self, pair: str) -> int:
         """The node's position in a pair, signed, from the engine's record of the venue's
         fills. This, not any strategy's own count, is what the gate lets an exit close."""
+        return self.closable(pair)
+
+    def engine_position(self, pair: str) -> int:
+        """The pair's position as the engine has it: its own fills, plus, with paper orders
+        on, whatever IBKR reported for the account when the node connected."""
         if self._portfolio is None:
             return 0
         return int(self._portfolio.net_position(fx_instrument_id(Pair.parse(pair), self.venue)))
+
+    def closable(self, pair: str) -> int:
+        """What an exit may close: the position the engine shows, but never more than the
+        node's own book records, and nothing when the two disagree on the direction.
+
+        IBKR's pair-style position is a bookmark that can be edited by hand, and with paper
+        orders on the engine adopts it at start-up. The book, built from this node's own
+        fills, is the record. So a position that only IBKR shows is not this node's to sell:
+        an order against it is an entry, and needs the risk layer like any other.
+        """
+        engine, book = self.engine_position(pair), self.book.position(pair)
+        if engine == 0 or book == 0 or (engine > 0) != (book > 0):
+            return 0
+        return engine if abs(engine) <= abs(book) else book
+
+    def _check_book(self) -> None:
+        """The engine's positions and the book must agree. If they don't, entries stop and it
+        is said once: something traded that the node didn't record, or the reverse."""
+        for strategy in self.strategies.values():
+            pair = strategy.pair.symbol
+            engine, book = self.engine_position(pair), self.book.position(pair)
+            if engine != book and pair not in self._book_mismatch:
+                self._book_mismatch.add(pair)
+                self.clean = False
+                if not self.risk.halted:
+                    self.risk.halt_entries(f"the engine and the forex book disagree on {pair}")
+                self.record(
+                    "alert",
+                    {
+                        "level": "critical",
+                        "what": "forex position mismatch",
+                        "why": f"{pair}: the engine shows {engine}, the node's book {book}. "
+                        "Entries are halted; check the account in IBKR",
+                    },
+                )
+
+    def tick(self) -> None:
+        super().tick()
+        self._safely("book check", self._check_book)
 
     def held(self, symbol: str) -> int:
         return self.position_in(symbol)
@@ -496,6 +542,15 @@ class FxNodeCore(NodeCore):
             if qty:
                 self.clean = False
                 positions[strategy.pair.symbol] = qty
+            if strategy.portfolio is None or strategy.quote is None:
+                # The engine never started this strategy, or no quote ever reached it: a
+                # session in which nothing could have happened is not a clean session.
+                self.clean = False
+                self.record(
+                    "alert",
+                    {"level": "critical", "what": "the strategy never received a quote"},
+                    strategy=sid,
+                )
             ran[sid] = {
                 "mode": self.mode,
                 "code_hash": self.runnables[sid].code_hash,

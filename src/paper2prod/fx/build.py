@@ -130,7 +130,6 @@ def fx_node_config(
             # Only this node's pairs: the account's stock orders and positions belong to the
             # stock node, and are left out of this node's view of the account.
             reconciliation_instrument_ids=[fx_instrument_id(p) for p in pairs],
-            filter_unclaimed_external_orders=True,
         ),
         # NautilusTrader's own risk engine at its defaults, as for stocks: the forex order
         # gate is the backstop, bounding every entry by its approval and every exit by the

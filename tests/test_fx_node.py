@@ -348,17 +348,83 @@ def test_the_kill_marker_stops_entries_and_a_closing_kill_stops_everything(tmp_p
     assert closing.core.close()["clean"] is False
 
 
-def test_the_backstop_closes_what_a_stuck_strategy_leaves(tmp_path):
+def test_the_backstop_closes_what_a_stuck_strategy_leaves(tmp_path, monkeypatch):
     backstop = [(m, lambda core: core.flatten_backstop()) for m in range(780, 800)]
     s = session(tmp_path, [[IN, "buy", 60_000]], run=False, at=backstop)
     # The strategy's own flatten at flatten time does nothing: only the node's backstop is left.
-    type(s.core.strategies[SID])._on_flatten = lambda self, event: None
+    stuck = type(s.core.strategies[SID])
+    monkeypatch.setattr(stuck, "_on_flatten", lambda self, event: None, raising=False)
     h.run(s)
     assert s.position() == 0 and s.fills() == [("buy", 60_000), ("sell", 60_000)]
     events = read_events(fx_dirs(tmp_path / "data").events(h.SESSION))
     assert any(e["kind"] == "flatten" and "backstop" in e["payload"]["why"] for e in events)
     assert "not flat after flatten time" in s.core.risk.halted
     assert s.core.close()["clean"] is False
+
+
+def test_a_position_only_the_broker_reports_is_never_the_nodes_to_sell(tmp_path):
+    """With paper orders on, the engine adopts whatever pair position IBKR reports when it
+    connects, and that figure can be a hand-edited bookmark. The node's book is the record:
+    such a position is not closable, an order against it is an entry like any other, and the
+    disagreement halts entries and is said."""
+    plan = [[IN, "sell", 25_000], [LATER, "flatten"]]
+    s = session(tmp_path, plan, run=False, risk=h.risk_config(SID, notional="1000"))
+    core = s.core
+    real = core.engine_position
+    core.engine_position = lambda pair: real(pair) + 25_000  # as if adopted at start-up
+    assert core.closable("EUR/USD") == 0 and core.strategies[SID].position == 0
+    h.run(s)
+    # Not an exit of 25,000: it was halted as soon as the disagreement was seen.
+    assert s.fills() == [] and "disagree on EUR/USD" in core.risk.halted
+    assert core.contexts[SID].blocked == {"risk: halted": 1}
+    alerts = [
+        e for e in read_events(fx_dirs(tmp_path / "data").events(h.SESSION)) if e["kind"] == "alert"
+    ]
+    assert sum("position mismatch" in e["payload"]["what"] for e in alerts) == 1  # said once
+    assert core.book.flat and core.close()["clean"] is False
+
+
+def test_what_an_exit_may_close_is_the_smaller_of_the_engine_and_the_book(tmp_path):
+    s = session(tmp_path, [], run=False)
+    core = s.core
+    for engine, book, closable in (
+        (100, 100, 100),
+        (-100, -100, -100),
+        (100, 60, 60),  # the book records less: only that much is ours
+        (60, 100, 60),
+        (100, 0, 0),  # only the broker shows it
+        (0, 100, 0),
+        (100, -100, 0),  # they disagree on the direction
+    ):
+        core.engine_position = lambda pair, e=engine: e
+        core.book.positions = {"EUR/USD": book} if book else {}
+        assert core.closable("EUR/USD") == closable == core.position_in("EUR/USD")
+
+
+def test_a_session_in_which_no_quote_arrived_is_not_a_clean_session(tmp_path):
+    r = h.runnable(tmp_path, params={"plan": []})
+    s = h.start(tmp_path, [r], h.risk_config(SID))  # built, never run: nothing reached it
+    summary = s.core.close()
+    assert summary["clean"] is False
+
+
+def test_a_fill_for_an_order_already_counted_as_over_is_closed_at_once(tmp_path):
+    from nautilus_trader.model.enums import OrderSide
+    from nautilus_trader.model.objects import Quantity
+
+    def late_fill(core):
+        # A resting exit the strategy believes is cancelled, which then fills at the venue.
+        strategy = core.strategies[SID]
+        order = strategy.order_factory.market(
+            strategy.instrument_id, OrderSide.SELL, Quantity.from_int(30_000)
+        )
+        core.gate._exits.clear()
+        strategy.submit_order(order)  # not through the base class: it isn't tracked
+
+    s = session(tmp_path, [[IN, "buy", 50_000]], at=[(IN + 5, late_fill)])
+    assert s.fills()[:3] == [("buy", 50_000), ("sell", 30_000), ("sell", 20_000)]
+    assert s.core.contexts[SID].blocked["fill for an order counted as over"] == 1
+    assert s.position() == 0
 
 
 def test_a_missing_conversion_quote_blocks_entries_in_the_node(tmp_path):
