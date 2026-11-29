@@ -261,6 +261,15 @@ def _stock(symbol: str):
     return c
 
 
+def _fx(base: str, quote: str):
+    """A spot currency pair on IBKR's forex venue: EUR/USD is symbol EUR, currency USD."""
+    from ibapi.contract import Contract
+
+    c = Contract()
+    c.symbol, c.secType, c.exchange, c.currency = base, "CASH", "IDEALPRO", quote
+    return c
+
+
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 
@@ -407,6 +416,12 @@ def ib_session(host: str, port: int, client_id: int, timeout: float = 15.0) -> S
                         "currency": c.currency,
                         "name": contractDetails.longName,
                         "min_tick": contractDetails.minTick,
+                        "sec_type": c.secType,
+                        "local_symbol": c.localSymbol,
+                        "min_size": str(getattr(contractDetails, "minSize", "")),
+                        "size_increment": str(getattr(contractDetails, "sizeIncrement", "")),
+                        "trading_hours": contractDetails.tradingHours,
+                        "time_zone": contractDetails.timeZoneId,
                     },
                 ),
             )
@@ -440,6 +455,13 @@ def ib_session(host: str, port: int, client_id: int, timeout: float = 15.0) -> S
             # last, close, and their delayed forms
             if tickType in (4, 9, 68, 75) and price > 0:
                 self._put(reqId, ("price", tickType, price))
+            # bid and ask, and their delayed forms: what a currency pair has in place of a last
+            elif tickType in (1, 2, 66, 67) and price > 0:
+                self._put(reqId, ("quote", "bid" if tickType in (1, 66) else "ask", price))
+
+        def headTimestamp(self, reqId, headTimestamp):
+            self._put(reqId, ("row", headTimestamp))
+            self._put(reqId, ("end",))
 
         def currentTime(self, time_: int) -> None:
             self._put(-12, ("row", time_))
@@ -598,6 +620,100 @@ def ib_session(host: str, port: int, client_id: int, timeout: float = 15.0) -> S
 
         def order_progress(self, order_id: int) -> dict[str, Any]:
             return dict(self.ib.progress.get(order_id) or {"status": self.ib.status.get(order_id)})
+
+        # --- forex (spot pairs on IDEALPRO). The stock methods above are not changed. ----------
+
+        def fx_contract(self, base: str, quote: str) -> dict[str, Any]:
+            rid = self._rid()
+            self.ib.reqContractDetails(rid, _fx(base, quote))
+            rows = self._collect(rid, f"{base}/{quote}'s contract")
+            if not rows:
+                raise GatewayError(f"IBKR found no contract for {base}/{quote}")
+            return rows[0]
+
+        def fx_quote(self, base: str, quote: str, wait: float = 8.0) -> dict[str, Any]:
+            """The pair's bid and ask now, and whether IBKR calls them real-time or delayed."""
+            rid = self._rid()
+            self.ib.reqMarketDataType(3)  # real-time when available, delayed otherwise
+            self.ib.reqMktData(rid, _fx(base, quote), "", False, False, [])
+            out: dict[str, Any] = {"kind": "none", "bid": None, "ask": None}
+            q = self.ib.q.setdefault(rid, queue.Queue())
+            deadline = time.monotonic() + wait
+            try:
+                while time.monotonic() < deadline:
+                    try:
+                        item = q.get(timeout=0.5)
+                    except queue.Empty:
+                        if out["bid"] and out["ask"]:
+                            break
+                        continue
+                    if item[0] == "type":
+                        out["kind"] = MARKET_DATA_TYPES.get(item[1], str(item[1]))
+                    elif item[0] == "quote":
+                        out[item[1]] = Decimal(str(item[2]))
+                    elif item[0] == "error" and not needs_subscription(item[1], item[2]):
+                        out["kind"] = f"none (IBKR {item[1]}: {item[2]})"
+                        break
+                    elif item[0] == "error":
+                        out["note"] = f"IBKR {item[1]}: {item[2]}"
+            finally:
+                self.ib.cancelMktData(rid)
+            return out
+
+        def fx_bars(
+            self,
+            base: str,
+            quote: str,
+            *,
+            what: str = "MIDPOINT",
+            end: datetime | None = None,
+            duration: str = "1 D",
+            bar: str = "1 min",
+            wait: float = 120.0,
+        ) -> list[dict[str, Any]]:
+            """Historical bars for a pair. ``what`` is MIDPOINT, BID or ASK: a currency pair has
+            no trades feed. All hours are asked for; there is no "regular session" in forex."""
+            if what not in ("MIDPOINT", "BID", "ASK", "BID_ASK"):
+                raise GatewayError(f"forex bars are MIDPOINT, BID, ASK or BID_ASK, not {what}")
+            rid = self._rid()
+            end_text = end.astimezone(UTC).strftime("%Y%m%d-%H:%M:%S") if end else ""
+            self.ib.reqHistoricalData(
+                rid, _fx(base, quote), end_text, duration, bar, what, 0, 2, False, []
+            )
+            return self._collect(rid, f"{base}/{quote}'s {bar} {what} bars", wait=wait)
+
+        def fx_head(self, base: str, quote: str, what: str = "MIDPOINT") -> str | None:
+            """The earliest moment IBKR has this kind of data for the pair."""
+            rid = self._rid()
+            self.ib.reqHeadTimeStamp(rid, _fx(base, quote), what, 0, 1)
+            try:
+                rows = self._collect(rid, f"{base}/{quote}'s earliest {what} data", wait=30)
+            finally:
+                self.ib.cancelHeadTimeStamp(rid)
+            return str(rows[0]) if rows else None
+
+        def place_fx_limit(
+            self, base: str, quote: str, action: str, units: int, price: Decimal, account: str
+        ) -> int:
+            """One limit order in a pair, for the forex order test and nothing else. The price
+            is the caller's far-from-market price; nothing here chooses it."""
+            if action not in ("BUY", "SELL") or units <= 0 or not account:
+                raise GatewayError(
+                    "a forex test order needs BUY or SELL, units above 0, an account"
+                )
+            self.ib.reqIds(1)
+            time.sleep(0.3)
+            oid = self.ib.next_id
+            with self.ib.status_changed:
+                self.ib.status.pop(oid, None)
+                self.ib.progress.pop(oid, None)
+            order = Order()
+            order.action, order.orderType, order.totalQuantity = action, "LMT", units
+            order.lmtPrice, order.tif, order.transmit = float(price), "DAY", True
+            order.orderRef, order.account = "paper2prod-fx-order-test", account
+            self.ib.placeOrder(oid, _fx(base, quote), order)
+            self.ib.next_id = oid + 1
+            return oid
 
         def contract(self, symbol: str) -> dict[str, Any]:
             rid = self._rid()

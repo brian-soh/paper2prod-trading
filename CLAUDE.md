@@ -1,6 +1,6 @@
 # Paper2Prod
 
-Open-source (Apache-2.0), fork-and-configure intraday trading platform on NautilusTrader: research papers → specs → backtests → gated paper trading → automated IBKR live trading in a cash account. Scope: IBKR only, US stocks and ETFs, long only.
+Open-source (Apache-2.0), fork-and-configure intraday trading platform on NautilusTrader: research papers → specs → backtests → gated paper trading → automated IBKR live trading in a cash account. Scope: IBKR only. US stocks and ETFs, long only, under cash-account rules; and spot forex, long and short, under margin rules, on the paper account only.
 
 ## Read before working
 `docs/` is local only (gitignored), so clones of the public repo won't have it.
@@ -18,7 +18,8 @@ Open-source (Apache-2.0), fork-and-configure intraday trading platform on Nautil
 - No AI features in the product.
 - The risk layer and the monitor can only block, shrink, pause, cancel or flatten. Nothing in the monitor raises risk.
 - Only the user passes a gate. Every promotion is typed, confirmed, noted and logged.
-- Cash account: buys use settled cash only, per currency. No short sales. `account_type: margin` stays rejected until margin is built.
+- Stocks, cash account: buys use settled cash only, per currency. No short sales. `account_type: margin` stays rejected until margin is built.
+- Forex is paper only. Its rules live in their own `forex:` config sections and in `src/paper2prod/fx/`; nothing a forex setting does can loosen a stock rule, and `strategy.py`, `risk.py` and `settlement.py` are the stock rules. Live forex needs a margin account with IBKR's Leveraged Forex permission, and is not built.
 - PAPER and LIVE are visually distinct on every screen. Live is never the default. Live needs all three keys: a Gate 2 promotion, `P2P_ENV=live`, and `live.enabled: true` with the account ID typed in config.
 - Money is `Decimal`. Session times come from an exchange calendar, never hard-coded.
 - Personal values (timezone, currency, account, usernames, limits, capital) come from config, never from code.

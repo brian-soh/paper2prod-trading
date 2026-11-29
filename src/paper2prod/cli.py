@@ -1262,6 +1262,151 @@ def gateway_order_test(
     typer.echo(f"{PAPER}  OK: orders reach IBKR and cancel cleanly.")
 
 
+# --- gateway, forex -----------------------------------------------------------------------------
+
+
+def _mask_account(account: str) -> str:
+    return account[:2] + "•••" + account[-4:] if len(account) > 6 else account[:2] + "•••"
+
+
+def _pairs(values: list[str]):
+    from paper2prod.fx.pairs import Pair, PairError
+
+    try:
+        return [Pair.parse(v) for v in values]
+    except PairError as exc:
+        typer.echo(f"{PAPER}  ERROR  {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+
+@gateway_app.command("fx-check")
+def gateway_fx_check(
+    pair: Annotated[
+        list[str], typer.Option("--pair", help="A currency pair, e.g. EUR/USD. Repeatable.")
+    ],
+    depth: Annotated[
+        bool, typer.Option("--depth/--no-depth", help="Also probe how far back history goes.")
+    ] = True,
+    save: Annotated[
+        Path | None, typer.Option(help="Also write the findings as JSON here (accounts masked).")
+    ] = None,
+) -> None:
+    """Read-only: what the paper gateway offers for forex. Balances per currency, how a pair is
+    reported, its quote, and how much 1-minute history there is. Places no order."""
+    import json
+    from dataclasses import asdict
+
+    from paper2prod.fx import gateway as fxgw
+
+    settings = _settings_or_exit()
+    pairs = _pairs(pair)
+    session = _session(settings)
+    try:
+        rep = _gw(
+            fxgw.run_fx_check,
+            session,
+            pairs,
+            expected_account=settings.ibkr.paper.account_id,
+            depth=depth,
+        )
+    finally:
+        session.close()
+    shown = ", ".join(_mask_account(a) for a in rep.accounts) or "none"
+    typer.echo(f"{PAPER}  accounts: {shown} (paper only: {'yes' if rep.paper_only else 'NO'})")
+    for currency, tags in sorted(rep.summary.items()):
+        cash = tags.get("TotalCashValue") or tags.get("CashBalance")
+        if cash is not None:
+            typer.echo(f"{PAPER}  cash {currency}: {cash}")
+    fx_positions = [p for p in rep.positions if p.get("sec_type") == "CASH"]
+    typer.echo(f"{PAPER}  forex positions reported: {len(fx_positions)}")
+    for p in fx_positions:
+        typer.echo(
+            f"{PAPER}    {p['symbol']}.{p['currency']} {p['shares']} (contract {p['con_id']})"
+        )
+    for facts in rep.pairs:
+        typer.echo(f"{PAPER}  {facts.pair}")
+        if facts.contract:
+            c = facts.contract
+            typer.echo(
+                f"{PAPER}    contract {c.get('con_id')} · {c.get('sec_type')} on "
+                f"{c.get('exchange')} · tick {c.get('min_tick')} · min size {c.get('min_size')}"
+            )
+        if facts.quote:
+            q = facts.quote
+            typer.echo(f"{PAPER}    quote {q.get('bid')} / {q.get('ask')} · data: {q.get('kind')}")
+        for what, head in facts.head.items():
+            typer.echo(f"{PAPER}    earliest {what}: {head}")
+        for what, d in facts.day.items():
+            typer.echo(f"{PAPER}    1 day of 1-minute {what}: {d['bars']} bars in {d['seconds']}s")
+        for d in facts.depth:
+            result = f"{d['bars']} bars in {d.get('seconds')}s" if d["bars"] else d.get("error")
+            typer.echo(f"{PAPER}    {d['days_back']} days back: {result}")
+        for problem in facts.problems:
+            typer.echo(f"{PAPER}    PROBLEM {problem}")
+    for problem in rep.problems:
+        typer.echo(f"{PAPER}  PROBLEM {problem}")
+    if save is not None:
+        data = asdict(rep)
+        data["accounts"] = [_mask_account(a) for a in rep.accounts]
+        for p in data["positions"]:
+            p["account"] = _mask_account(str(p.get("account", "")))
+        save.parent.mkdir(parents=True, exist_ok=True)
+        save.write_text(json.dumps(data, indent=1, default=str))
+        typer.echo(f"{PAPER}  saved to {save}")
+
+
+@gateway_app.command("fx-order-test")
+def gateway_fx_order_test(
+    pair: Annotated[str, typer.Option(help="The pair to test, e.g. EUR/USD.")],
+    units: Annotated[int, typer.Option(help="Units of the base currency in each test order.")],
+    away: Annotated[
+        str,
+        typer.Option(help='How far from the market the limits sit, as a fraction, e.g. "0.05".'),
+    ],
+    yes: Annotated[bool, typer.Option("--yes", help="Don't ask for confirmation.")] = False,
+) -> None:
+    """Place one limit buy far below and one limit sell far above the market in a pair on the
+    PAPER account, and cancel both at once. Shows whether forex orders are accepted both ways."""
+    from decimal import InvalidOperation
+
+    from paper2prod.fx import gateway as fxgw
+
+    settings = _settings_or_exit()
+    (p,) = _pairs([pair])
+    try:
+        fraction = Decimal(away)
+    except InvalidOperation as exc:
+        typer.echo(f'{PAPER}  ERROR  --away is a fraction such as "0.05"', err=True)
+        raise typer.Exit(code=1) from exc
+    if not yes:
+        typer.confirm(
+            f"{PAPER}  Place a BUY and a SELL limit of {units} {p}, {fraction:.1%} from the "
+            "market, on the paper account, and cancel both at once?",
+            abort=True,
+        )
+    session = _session(settings)
+    try:
+        rep = _gw(
+            fxgw.run_fx_order_test,
+            session,
+            p,
+            units=units,
+            away=fraction,
+            expected_account=settings.ibkr.paper.account_id,
+        )
+    finally:
+        session.close()
+    for step in rep.steps:
+        typer.echo(f"{PAPER}  {step}")
+    if not rep.ok:
+        typer.echo(
+            f"{PAPER}  The paper account did NOT accept and cancel both forex test orders.",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    typer.echo(f"{PAPER}  Both forex test orders were accepted and cancelled. Nothing filled.")
+
+
 # --- risk ---------------------------------------------------------------------------------------
 
 
