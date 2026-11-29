@@ -167,11 +167,21 @@ def build(
             paper = spec = None
 
     chosen = runs.get(result["chosen_run_id"])
+    fx = chosen is not None and chosen.asset_class == "fx"
+    if fx:  # a forex run's sessions are forex days, from settings
+        from paper2prod.config import ConfigError
+        from paper2prod.fx.calendar import FxCalendar
+
+        try:
+            cal = FxCalendar.from_settings(settings)
+        except ConfigError as exc:
+            raise ReportError(str(exc)) from exc
+    version = "Long and short" if fx else "Long-only"
     sessions = [date.fromisoformat(s) for s in real["sessions"]]
     chosen_r = np.asarray(real["returns"][real["evaluation"]["best"]], dtype=float)
 
     # --- growth of $1 -------------------------------------------------------------------------
-    series = [Series("Long-only, after costs", sessions, _growth(chosen_r), "s-strategy")]
+    series = [Series(f"{version}, after costs", sessions, _growth(chosen_r), "s-strategy")]
     rep = real.get("replication") or {}
     if rep.get("run_id"):
         r = runs.get(rep["run_id"])
@@ -181,13 +191,33 @@ def build(
             label = "Paper's version" + (" (long-short)" if rep.get("paper_version") else "")
             series.append(Series(f"{label}, {basis}", got[0], _growth(got[1]), "s-paper"))
     window = None
-    if d is not None and d.benchmark_window is not None:
+    benchmark_note = None
+    if fx and d is not None and d.window is not None:
+        # Forex: holding the pair over the strategy's own window each forex day, before costs.
+        from paper2prod.fx.backtest import fx_hold_returns
+
+        try:
+            bh = fx_hold_returns(
+                Path(real["catalog"]), chosen.symbol, cal, sessions, (d.window.start, d.window.end)
+            )
+            series.append(
+                Series(
+                    f"Holding {chosen.symbol}, same window",
+                    sessions,
+                    _growth(bh),
+                    "s-hold",
+                    dashed=True,
+                )
+            )
+            benchmark_note = f"{d.window.start} to {d.window.end}, {settings.forex.timezone}"
+        except Exception as exc:  # the line is context, never worth failing the report
+            benchmark_note = f"not drawn: {exc}"
+    elif d is not None and d.benchmark_window is not None:
         window = (d.benchmark_window.start, d.benchmark_window.end)
     elif chosen is not None:
         fills_path = paths.runs_dir / chosen.id / "fills.parquet"
         if fills_path.exists():
             window = infer_window(pd.read_parquet(fills_path), cal)
-    benchmark_note = None
     if window is not None and chosen is not None:
         try:
             bh = benchmark_returns(
@@ -251,7 +281,7 @@ def build(
             {
                 "run_id": r.id,
                 "chosen": json.dumps(r.params, sort_keys=True) == json.dumps(base, sort_keys=True),
-                "version": "Long-only",
+                "version": version,
                 "params": _params_diff(r.params, base),
                 "sharpe": r.metrics.get("sharpe"),
                 "cost_level": r.cost_level,
@@ -312,6 +342,9 @@ def build(
         "promotion": standing if standing and standing.get("validation_id") == v.id else None,
         "title": title,
         "strategy_id": v.strategy,
+        "fx": fx,
+        "side": version,
+        "currency": chosen.currency if chosen is not None else "USD",
         "paper": paper,
         "paper_label": paper_label(paper) if paper else (v.paper_id or ""),
         "result": result,

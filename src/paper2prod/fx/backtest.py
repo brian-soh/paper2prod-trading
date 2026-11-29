@@ -293,6 +293,38 @@ def simulate_fx(
     )
 
 
+def fx_hold_returns(
+    catalog_path: Path, symbol: str, cal: FxCalendar, sessions: list[date], window: tuple[str, str]
+) -> list[float]:
+    """For the report: holding the pair from the window's start to its end each forex day, at
+    the mid, before costs and in the pair's own terms."""
+    import numpy as np
+    from nautilus_trader.persistence.catalog import ParquetDataCatalog
+
+    from paper2prod.fx.data import fx_instrument_id
+
+    pair = Pair.parse(symbol)
+    catalog = ParquetDataCatalog(str(catalog_path))
+    ticks = catalog.quote_ticks(
+        instrument_ids=[str(fx_instrument_id(pair))],
+        start=cal.open_close(sessions[0])[0],
+        end=cal.open_close(sessions[-1])[1],
+    )
+    ts = np.fromiter((t.ts_event for t in ticks), dtype=np.int64, count=len(ticks))
+    mid = np.array([(float(t.bid_price) + float(t.ask_price)) / 2 for t in ticks])
+    out = []
+    for s in sessions:
+        open_ns = int(cal.open_close(s)[0].timestamp()) * 1_000_000_000
+        points = []
+        for clock in window:
+            at = int(cal.at(s, clock).timestamp()) * 1_000_000_000
+            i = int(np.searchsorted(ts, at, side="right")) - 1
+            points.append(mid[i] if i >= 0 and ts[i] >= open_ns else None)
+        a, b = points
+        out.append(b / a - 1 if a and b else 0.0)
+    return out
+
+
 def fx_requirements(settings: Settings):
     """The forex calendar and the settings a forex backtest needs, or a BacktestError naming
     what is unset."""

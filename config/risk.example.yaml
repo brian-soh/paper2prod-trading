@@ -23,3 +23,22 @@ limits:
 strategies: {}
 #  my-strategy-id:
 #    cash_share: null           # fraction of settled cash this strategy may use (all strategies <= 1)
+
+# Spot forex (paper account only). These limits are separate from the stock limits above and
+# change none of them. EVERY AMOUNT IS IN YOUR ACCOUNT'S BASE CURRENCY (base_currency in
+# settings.yaml), whatever pair is traded. All blank: forex paper trading, a forex Gate 1
+# promotion and forex backtests with --with-risk refuse until each is set. See guide/forex.md.
+forex:
+  sizing_capital: null          # money, base currency: the fixed capital forex limits are sized from
+  max_daily_loss: null          # money, base currency: halt new forex entries for the day once lost
+  max_leverage: null            # number, e.g. "2": all forex positions' value / sizing_capital
+  max_pair_notional: null       # money, base currency: one pair's position value, all strategies
+  max_currency_exposure: null   # money, base currency: net long or short in any one foreign currency
+  max_orders_per_minute: null   # count
+  price_band_pct: null          # fraction: block limit prices this far from the mid
+  max_quote_age_seconds: null   # seconds: block market orders when the latest quote is older
+  # One entry per promoted forex strategy, by its ID.
+  strategies: {}
+  #  my-fx-strategy-id:
+  #    max_notional: null       # money, base currency: the largest position value it may hold
+

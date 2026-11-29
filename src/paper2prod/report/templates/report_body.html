@@ -9,7 +9,7 @@
 <header class="r-head">
   <p class="r-kicker">Gate 1 report · <span class="mono">{{ v.id }}</span></p>
   <h1>{{ title }}{% if synthetic %} <span class="tag tag-synthetic">SYNTHETIC</span>{% endif %}</h1>
-  <p class="r-sub">{% if paper %}From <em>{{ paper.title }}</em> ({{ paper_label }}). {% elif paper_label %}Paper <span class="mono">{{ paper_label }}</span> (not in the library). {% endif %}Long-only version, after costs, <span class="mono">{{ start }} → {{ end }}</span>.</p>
+  <p class="r-sub">{% if paper %}From <em>{{ paper.title }}</em> ({{ paper_label }}). {% elif paper_label %}Paper <span class="mono">{{ paper_label }}</span> (not in the library). {% endif %}{{ side }} version, after costs{% if fx %}, measured in {{ currency }}{% endif %}, <span class="mono">{{ start }} → {{ end }}</span>.</p>
   <p class="r-meta mono">write_report · {{ generated }} · commit {{ commit }} · rules v{{ gates_version }}{% if gates_version_now and gates_version_now != gates_version %} (now v{{ gates_version_now }}){% endif %} · catalog snapshot {{ end }} <span class="faint">({{ snapshot_id }})</span></p>
 </header>
 
@@ -43,7 +43,7 @@
 
 <section class="r-section" aria-labelledby="h-growth">
   <h2 id="h-growth">Growth of $1, after costs</h2>
-  <p class="r-lede">The long-only strategy as it would trade.{% if series|length > 1 %} The other lines are for comparison only{% if benchmark_note %}; buy and hold is held {{ benchmark_note }} each session, before costs{% endif %}.{% endif %}</p>
+  <p class="r-lede">The {{ 'forex strategy, long and short,' if fx else 'long-only strategy' }} as it would trade.{% if series|length > 1 %} The other lines are for comparison only{% if benchmark_note %}; {{ 'the pair is held' if fx else 'buy and hold is held' }} {{ benchmark_note }} each {{ 'forex day' if fx else 'session' }}, before costs{% endif %}.{% endif %}</p>
   <ul class="legend">
     {% for s in series %}<li><span class="swatch {{ s.css }}{{ ' dashed' if s.dashed }}" aria-hidden="true"></span>{{ s.name }}</li>{% endfor %}
   </ul>

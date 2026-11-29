@@ -652,7 +652,9 @@ class ForexCosts(_Strict):
     written in; the commission itself is charged in the account's base currency."""
 
     currency: str | None = None
-    commission_rate: Rate | None = None  # fraction of trade value, e.g. 0.00005 for half a basis point
+    commission_rate: Rate | None = (
+        None  # fraction of trade value, e.g. 0.00005 for half a basis point
+    )
     min_per_order: Money | None = None  # in ``currency``
     odd_lot_below: Money | None = None  # trade value under which an order is an odd lot
     odd_lot_penalty_bps: Decimal | None = Field(default=None, ge=0, le=100)
@@ -739,12 +741,79 @@ class StrategyRisk(_Strict):
         return v
 
 
+class ForexStrategyRisk(_Strict):
+    max_notional: Money | None = None  # the largest position value it may hold, base currency
+
+    @field_validator("max_notional")
+    @classmethod
+    def _positive(cls, v: Decimal | None) -> Decimal | None:
+        if v is not None and v <= 0:
+            raise ValueError("must be more than 0")
+        return v
+
+
+class ForexRisk(_Strict):
+    """The forex limits in config/risk.yaml. Ships blank: every value is the user's to set.
+
+    **Every amount is in the account's base currency** (``base_currency`` in settings.yaml),
+    whatever pair is traded. These limits are separate from the stock limits above them and
+    change none of them.
+    """
+
+    sizing_capital: Money | None = None  # the fixed capital forex limits are sized from
+    max_daily_loss: Money | None = None  # halt new forex entries for the day once lost
+    max_leverage: Decimal | None = None  # all forex positions' value / sizing_capital
+    max_pair_notional: Money | None = None  # one pair's position value, across strategies
+    max_currency_exposure: Money | None = None  # net long or short in any one foreign currency
+    max_orders_per_minute: int | None = Field(default=None, ge=1)
+    price_band_pct: Rate | None = None  # block limit prices this far from the mid
+    max_quote_age_seconds: int | None = Field(default=None, ge=1, le=3600)
+    strategies: dict[str, ForexStrategyRisk] = Field(default_factory=dict)
+
+    @field_validator(
+        "sizing_capital",
+        "max_daily_loss",
+        "max_leverage",
+        "max_pair_notional",
+        "max_currency_exposure",
+        mode="before",
+    )
+    @classmethod
+    def _positive(cls, v):
+        d = _to_decimal(v)
+        if d is not None and d <= 0:
+            raise ValueError("must be more than 0")
+        return d
+
+    @field_validator("price_band_pct")
+    @classmethod
+    def _fraction(cls, v: Decimal | None) -> Decimal | None:
+        if v is not None and not (0 < v <= 1):
+            raise ValueError("a fraction more than 0 and at most 1, e.g. 0.01")
+        return v
+
+    def missing(self, strategy_ids: list[str] | tuple[str, ...] = ()) -> list[str]:
+        """Every value the forex risk layer needs that isn't set yet, as dotted keys."""
+        out = [
+            f"forex.{name}"
+            for name in type(self).model_fields
+            if name != "strategies" and getattr(self, name) is None
+        ]
+        for sid in strategy_ids:
+            s = self.strategies.get(sid)
+            if s is None or s.max_notional is None:
+                out.append(f"forex.strategies.{sid}.max_notional")
+        return out
+
+
 class RiskConfig(_Strict):
     """config/risk.yaml. Ships blank: every value is the user's to set."""
 
     account: RiskAccount = Field(default_factory=RiskAccount)
     limits: RiskLimits = Field(default_factory=RiskLimits)
     strategies: dict[str, StrategyRisk] = Field(default_factory=dict)
+    # Forex has its own limits; nothing in this section changes a stock limit above.
+    forex: ForexRisk = Field(default_factory=ForexRisk)
 
     @model_validator(mode="after")
     def _shares_fit(self) -> RiskConfig:

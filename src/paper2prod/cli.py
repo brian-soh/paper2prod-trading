@@ -1544,7 +1544,11 @@ def gateway_fx_order_test(
 
 
 @risk_app.command("show")
-def risk_show() -> None:
+def risk_show(
+    forex: Annotated[
+        bool, typer.Option("--forex", help="Show the forex limits instead of the stock ones.")
+    ] = False,
+) -> None:
     """Show your risk limits from config/risk.yaml (read-only) and what's still unset."""
     from paper2prod.config import load_risk
 
@@ -1562,6 +1566,26 @@ def risk_show() -> None:
 
     def show(v):
         return "not set" if v is None else str(v)
+
+    if forex:
+        fx = risk.forex
+        base = _settings_or_exit().base_currency
+        typer.echo(f"Forex limits (paper only). Every amount is in {base}, your base currency.")
+        typer.echo("They can only block or shrink, and change no stock limit.")
+        for name in type(fx).model_fields:
+            if name != "strategies":
+                typer.echo(f"  {name:<25} {show(getattr(fx, name))}")
+        typer.echo("Forex strategies")
+        if not fx.strategies:
+            typer.echo("  none yet")
+        for sid, s in sorted(fx.strategies.items()):
+            typer.echo(f"  {sid:<25} max_notional {show(s.max_notional)}")
+        unset = fx.missing(list(fx.strategies))
+        if unset:
+            typer.echo(f"Unset: {', '.join(unset)}. Forex paper trading won't start until set.")
+            raise typer.Exit(code=1)
+        typer.echo("All set.")
+        return
 
     typer.echo("Account")
     typer.echo(f"  sizing_capital            {show(risk.account.sizing_capital)}")

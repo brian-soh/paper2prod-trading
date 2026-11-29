@@ -267,6 +267,13 @@ _W: dict[str, Any] = {}
 
 def _worker_init(job: dict) -> None:
     """Load the data once per worker process, ready to shuffle."""
+    if job.get("asset_class") == "fx":  # forex shuffles quotes: paper2prod.fx.validation
+        from paper2prod.fx import validation as fx_validation
+
+        fx_validation.worker_init(job)
+        _W.clear()
+        _W["fx"] = fx_validation.worker_task
+        return
     from paper2prod.backtest.runner import _session_windows, load_market_data
     from paper2prod.backtest.strategies import Found, StrategyDef, load_classes
     from paper2prod.calendar import TradingCalendar
@@ -305,6 +312,8 @@ def _worker_task(seed: int) -> dict[str, Any]:
     from paper2prod.validation.shuffle import permute
 
     w = _W
+    if "fx" in w:
+        return w["fx"](seed)
     data = permute(w["prepared"], seed)
     strategy_cls, config_cls = w["classes"]
     cash = Decimal(w["starting_cash"])
@@ -680,6 +689,7 @@ def _permutation_phase(
     if not todo:
         return [done[s] for s in sorted(done)][:n_perm]
     cal = TradingCalendar.from_settings(settings)
+    fx = strat.definition.asset_class == "fx"
     job = {
         "exchange": cal.exchange,
         "flatten_minutes": cal.flatten_minutes,
@@ -693,6 +703,10 @@ def _permutation_phase(
         "windows": real["windows"],
         "starting_cash": real["starting_cash"],
     }
+    if fx:
+        from paper2prod.fx.validation import fx_job
+
+        job = fx_job(settings, strat, real, costs_path, variants)
     workers = req.workers if req.workers is not None else max(1, (os.cpu_count() or 2) - 1)
     say(
         f"Permutations: {len(todo)} of {n_perm} to go, {len(variants)} variant(s) each, "

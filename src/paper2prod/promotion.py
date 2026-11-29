@@ -73,6 +73,7 @@ class Review:
     setup: list[dict[str, Any]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     pin: dict[str, Any] = field(default_factory=dict)
+    strategy_def: Any = None  # the strategy's definition, when it was found
 
     @property
     def ok(self) -> bool:
@@ -314,6 +315,7 @@ def review(
     found, _ = discover(paths.strategy_roots)
     strat = found.get(strategy_id)
     d = strat.definition if strat else None
+    rv.strategy_def = d
     if strat is None:
         rv.refusals.append(f"strategy {strategy_id} isn't in research.strategies_path or examples/")
     if v.demo or (d is not None and d.demo):
@@ -429,6 +431,16 @@ def review(
         },
     ]
 
+    if d is not None and d.asset_class == "fx":
+        # Forex has its own limits and its own setup; the stock checks below don't apply to it.
+        _fx_setup(rv, strategy_id, d, run, risk, settings, r)
+        if gates is not None and not gates.gate2:
+            rv.warnings.append(
+                "Gate 2 rules aren't set in config/gates.yaml: set them before this strategy "
+                "can be judged at Gate 2."
+            )
+        return rv
+
     # Setup: risk values are required, and only ever yours.
     srisk = risk.strategies.get(strategy_id) if risk is not None else None
     capital = risk.account.sizing_capital if risk is not None else None
@@ -498,6 +510,65 @@ def review(
     return rv
 
 
+def _fx_setup(rv: Review, strategy_id: str, d, run, risk, settings, r) -> None:
+    """The setup a forex promotion needs: the forex limits in config/risk.yaml, every one set,
+    in the account's base currency. A forex promotion is to the paper account only."""
+    base = settings.base_currency
+    fx = risk.forex if risk is not None else None
+    if risk is None:
+        rv.refusals.append(
+            "config/risk.yaml doesn't exist: copy config/risk.example.yaml and set your own "
+            "forex values"
+        )
+    else:
+        for name in fx.missing([strategy_id]):
+            rv.refusals.append(f"{name} isn't set in config/risk.yaml")
+    missing = [m for m in settings.forex.missing() if m != "forex.pairs"]
+    if missing:
+        rv.refusals.append("not set in config/settings.yaml: " + ", ".join(missing))
+    if d.symbol not in settings.forex.pairs:
+        rv.refusals.append(f"{d.symbol} isn't in forex.pairs in config/settings.yaml")
+    capital = fx.sizing_capital if fx is not None else None
+    srisk = fx.strategies.get(strategy_id) if fx is not None else None
+    notional = srisk.max_notional if srisk is not None else None
+    pause = r["tests"]["trade_reshuffle"]["detail"].get("auto_pause")
+
+    def amount(v) -> str:
+        return f"{base} {v:,.2f}"
+
+    rv.setup = [
+        {
+            "k": "Account",
+            "v": "IBKR paper account only. Forex is not built for a live account.",
+            "ok": True,
+        },
+        {
+            "k": "Forex sizing capital (fixed setting)",
+            "v": amount(capital) if capital is not None else "Not set",
+            "ok": capital is not None,
+        },
+        {
+            "k": "Largest position value",
+            "v": amount(notional) if notional is not None else "Not set",
+            "ok": notional is not None,
+        },
+        {
+            "k": "Auto-pause drawdown",
+            "v": f"{pause * 100:.1f}% (the reshuffle band's 95th percentile)".replace("-", "\u2212")
+            if pause is not None
+            else "Not available: too few trades",
+            "ok": pause is not None,
+        },
+        {"k": "Pair", "v": d.symbol, "ok": True},
+        {
+            "k": "Trading window",
+            "v": f"{d.window.start} to {d.window.end}, {settings.forex.timezone}",
+            "ok": True,
+        },
+        {"k": "Orders", "v": "As the strategy places them (see its strategy.py)", "ok": True},
+    ]
+
+
 # --- promote and revoke --------------------------------------------------------------------------
 
 
@@ -554,8 +625,25 @@ def promote(
     v = rv.validation
     paths = Paths((base_dir or Path.cwd()).resolve(), settings)
     report_file, report_sha = _report_sha(paths, settings, v.id, library)
-    capital = risk.account.sizing_capital
-    share = risk.strategies[strategy_id].cash_share
+    auto_pause = v.result["tests"]["trade_reshuffle"]["detail"].get("auto_pause")
+    if rv.strategy_def is not None and rv.strategy_def.asset_class == "fx":
+        setup = {
+            "asset_class": "fx",
+            "pair": rv.strategy_def.symbol,
+            "window": [rv.strategy_def.window.start, rv.strategy_def.window.end],
+            "currency": settings.base_currency,
+            "sizing_capital": str(risk.forex.sizing_capital),
+            "max_notional": str(risk.forex.strategies[strategy_id].max_notional),
+            "auto_pause_drawdown": auto_pause,
+            "chosen_params": v.chosen_params,
+        }
+    else:
+        setup = {
+            "sizing_capital": str(risk.account.sizing_capital),
+            "cash_share": str(risk.strategies[strategy_id].cash_share),
+            "auto_pause_drawdown": auto_pause,
+            "chosen_params": v.chosen_params,
+        }
     record = {
         "id": "prom-" + datetime.now(UTC).strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(2),
         "at": _now(),
@@ -572,13 +660,10 @@ def promote(
         "of": v.result["of"],
         "acknowledged": [{"test": a.key, "state": a.state, "text": a.text} for a in rv.acks],
         "note": note,
-        "setup": {
-            "sizing_capital": str(capital),
-            "cash_share": str(share),
-            "auto_pause_drawdown": v.result["tests"]["trade_reshuffle"]["detail"].get("auto_pause"),
-            "chosen_params": v.chosen_params,
-        },
+        "setup": setup,
     }
+    if setup.get("asset_class") == "fx":
+        record["asset_class"] = "fx"  # stock records are written as they always were
     record = log_for(paths).append(record)
     if library is not None and v.paper_id:
         # The promotion stands either way; the library's status is a view of it.
