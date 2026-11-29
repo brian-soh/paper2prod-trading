@@ -43,6 +43,10 @@ class GatewayError(Exception):
     """The gateway can't do what was asked; the message says why."""
 
 
+class ClientIdInUse(GatewayError):
+    """Another connection already holds this IBKR client ID (IBKR error 326)."""
+
+
 class NotSubscribed(GatewayError):
     """IBKR refused because the account has no market data subscription for this."""
 
@@ -223,6 +227,23 @@ class Session(Protocol):
     def close(self) -> None: ...
 
 
+class KillSession(Protocol):
+    """What the kill script needs: cancel everything, see what is held, close it."""
+
+    def accounts(self) -> list[str]: ...
+    def global_cancel(self) -> None: ...
+    def open_orders(self) -> list[dict[str, Any]]: ...
+    def positions_detail(self) -> list[dict[str, Any]]: ...
+    def place_market(
+        self, con_id: int, action: str, shares: int, account: str, ref: str
+    ) -> int: ...
+    def cancel(self, order_id: int) -> None: ...
+    def order_progress(self, order_id: int) -> dict[str, Any]: ...
+    def wait_status(self, order_id: int, statuses: set[str], timeout: float) -> str | None: ...
+    def order_messages(self, order_id: int) -> list[str]: ...
+    def close(self) -> None: ...
+
+
 class NodeSession(Session, Protocol):
     """What the trading node's checks and reconciliation need on top of ``Session``."""
 
@@ -309,6 +330,8 @@ def ib_session(host: str, port: int, client_id: int, timeout: float = 15.0) -> S
             self.status: dict[int, str] = {}
             self.status_changed = threading.Condition()
             self.fees: dict[str, tuple[Decimal, str]] = {}  # execution ID -> commission, currency
+            self.position_details: list[dict[str, Any]] = []
+            self.progress: dict[int, dict[str, Any]] = {}  # order ID -> filled, remaining, price
 
         def _put(self, key: int, item) -> None:
             self.q.setdefault(key, queue.Queue()).put(item)
@@ -336,6 +359,16 @@ def ib_session(host: str, port: int, client_id: int, timeout: float = 15.0) -> S
 
         def position(self, account, contract, position, avgCost):
             self._put(-10, ("row", (account, contract.symbol, position, avgCost)))
+            self.position_details.append(
+                {
+                    "account": account,
+                    "symbol": contract.symbol,
+                    "sec_type": contract.secType,
+                    "currency": contract.currency,
+                    "con_id": contract.conId,
+                    "shares": Decimal(str(position)),
+                }
+            )
 
         def positionEnd(self):
             self._put(-10, ("end",))
@@ -438,8 +471,20 @@ def ib_session(host: str, port: int, client_id: int, timeout: float = 15.0) -> S
             self.fees[r.execId] = (Decimal(str(r.commissionAndFees)), r.currency)
 
         def orderStatus(self, orderId, status, *rest):
+            # rest: filled, remaining, avgFillPrice, permId, parentId, lastFillPrice, clientId…
+            # Order IDs are per client: a status for another client's order with the same
+            # number (IBKR sends them after reqAllOpenOrders) must not be taken for ours.
+            if len(rest) >= 7 and rest[6] != client_id:
+                return
             with self.status_changed:
                 self.status[orderId] = status
+                if len(rest) >= 3:  # filled, remaining, average fill price
+                    self.progress[orderId] = {
+                        "status": status,
+                        "filled": Decimal(str(rest[0])),
+                        "remaining": Decimal(str(rest[1])),
+                        "price": Decimal(str(rest[2])),
+                    }
                 self.status_changed.notify_all()
 
     class _Session:
@@ -449,8 +494,17 @@ def ib_session(host: str, port: int, client_id: int, timeout: float = 15.0) -> S
             self.ib.connect(host, port, client_id)
             self.thread = threading.Thread(target=self.ib.run, daemon=True)
             self.thread.start()
-            if not self.ib.ready.wait(timeout):
+            deadline = time.monotonic() + timeout
+            while not self.ib.ready.wait(0.1) and time.monotonic() < deadline:
+                if any(code == 326 for _rid, code, _text in self.ib.errors):
+                    break  # refused outright: no need to wait out the timeout
+            if not self.ib.ready.is_set():
                 self.close()
+                if any(code == 326 for _rid, code, _text in self.ib.errors):
+                    raise ClientIdInUse(
+                        f"IBKR client ID {client_id} is already connected: another p2p command "
+                        "(a check, a kill, or the node) is still holding it"
+                    )
                 hint = (
                     "is the gateway up and logged in? (`uv run p2p gateway status`)"
                     if not port_open(host, port)
@@ -481,7 +535,10 @@ def ib_session(host: str, port: int, client_id: int, timeout: float = 15.0) -> S
                 rows.append(item[1])
 
         def accounts(self) -> list[str]:
-            time.sleep(0.2)  # managedAccounts arrives right after the handshake
+            # managedAccounts arrives right after the handshake; give it a moment, not forever.
+            deadline = time.monotonic() + 3
+            while not self.ib.account_list and time.monotonic() < deadline:
+                time.sleep(0.1)
             return list(self.ib.account_list)
 
         def account_summary(self):
@@ -502,6 +559,45 @@ def ib_session(host: str, port: int, client_id: int, timeout: float = 15.0) -> S
         def open_orders(self):
             self.ib.reqAllOpenOrders()
             return self._collect(-11, "open orders")
+
+        def positions_detail(self) -> list[dict[str, Any]]:
+            """Positions with their security type and currency (``positions`` has neither)."""
+            self.ib.position_details = []
+            self.positions()
+            return list(self.ib.position_details)
+
+        def place_market(
+            self, con_id: int, action: str, shares: int, account: str, ref: str
+        ) -> int:
+            """A market order for a whole number of shares in one named account, for the exact
+            contract IBKR reported the position in (its contract ID), so it can never land in a
+            different listing of the same symbol. Used by the kill script to close a position,
+            and by nothing else."""
+            if action not in ("BUY", "SELL") or shares <= 0 or not account or not con_id:
+                raise GatewayError(
+                    "a closing order needs BUY or SELL, shares above 0, an account, a contract ID"
+                )
+            from ibapi.contract import Contract
+
+            contract = Contract()
+            contract.conId, contract.exchange = int(con_id), "SMART"
+            with self.ib.status_changed:
+                asked = self.ib.next_id
+            self.ib.reqIds(1)
+            time.sleep(0.3)
+            oid = max(self.ib.next_id or 0, asked or 0)
+            with self.ib.status_changed:  # nothing stale may be read as this order's status
+                self.ib.status.pop(oid, None)
+                self.ib.progress.pop(oid, None)
+            order = Order()
+            order.action, order.orderType, order.totalQuantity = action, "MKT", shares
+            order.tif, order.transmit, order.orderRef, order.account = "DAY", True, ref, account
+            self.ib.placeOrder(oid, contract, order)
+            self.ib.next_id = oid + 1
+            return oid
+
+        def order_progress(self, order_id: int) -> dict[str, Any]:
+            return dict(self.ib.progress.get(order_id) or {"status": self.ib.status.get(order_id)})
 
         def contract(self, symbol: str) -> dict[str, Any]:
             rid = self._rid()

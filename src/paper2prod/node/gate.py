@@ -69,6 +69,8 @@ class OrderGate:
         account: str,
         held: Callable[[str], int],
         on_verdict: Callable[[Verdict], None] | None = None,
+        stop_buys: Callable[[], str | None] | None = None,
+        stop_all: Callable[[], str | None] | None = None,
     ) -> None:
         if mode not in ("shadow", "orders"):
             raise ValueError(f"unknown mode {mode!r}")
@@ -76,6 +78,11 @@ class OrderGate:
         self.account = account
         self.held = held
         self.on_verdict = on_verdict
+        # Asked on every buy: a reason to drop all buys (the kill script fired), or None.
+        self.stop_buys = stop_buys
+        # Asked on every order: a reason to drop everything, sells included (the kill script
+        # is closing the positions itself, and a second sell could take the account short).
+        self.stop_all = stop_all
         self.verdicts: list[Verdict] = []
         self._approved: dict[str, Approval] = {}
         self._sells: dict[str, tuple[str, int]] = {}  # working sells: symbol, shares left
@@ -183,7 +190,13 @@ class OrderGate:
             return "only single, plain orders are sent (no lists, brackets or attached orders)"
         if not ref:
             return "the order carries no client order ID"
+        everything = self.stop_all() if self.stop_all is not None else None
+        if everything:
+            return everything
         if side == "BUY":
+            stopped = self.stop_buys() if self.stop_buys is not None else None
+            if stopped:
+                return stopped
             ok = self._approved.get(ref)
             if ok is None:
                 return "the risk layer didn't approve this order"

@@ -69,6 +69,17 @@ The trading node, paper account only. See [node.md](node.md).
 The node refuses to start while any of the last three is unset. A `node.live` or top-level
 `live` section is rejected.
 
+### alerts (settings.yaml)
+
+Phone alerts through ntfy. See [alerts.md](alerts.md). The server and topic are secrets in
+`.env` (`NTFY_SERVER`, `NTFY_TOPIC`, optional `NTFY_TOKEN`), not settings.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `alerts.heartbeat_critical_seconds` | none | Seconds of silence from the node, during an open session, before "heartbeat lost". Yours to set. |
+| `alerts.critical_repeat_seconds` | none | Seconds between repeats of a critical alert until it is acknowledged. Yours to set. |
+| `alerts.max_messages_per_day` | none | Optional. Your ntfy server's daily message limit; near it only critical alerts are sent. |
+
 ## costs.yaml
 
 Backtests apply this file at cost levels `1x` and `2x` (level `none` doesn't need it). Write money and rates as **quoted strings** (`"0.005"`): YAML reads bare decimals as floats, and the loader refuses floats so money is never rounded. Take every value from IBKR's commission page for your account; the code has no defaults, and a run names any value it still needs.

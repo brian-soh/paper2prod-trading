@@ -279,6 +279,40 @@ class NodeSettings(_Strict):
         return [f"node.{n}" for n in names if getattr(self, n) is None]
 
 
+class AlertSettings(_Strict):
+    """Phone alerts through ntfy. The server and topic are secrets in ``.env``; these two
+    timings are yours to choose, and the alerter refuses to start while either is unset."""
+
+    heartbeat_critical_seconds: int | None = Field(
+        default=None,
+        ge=5,
+        le=3600,
+        description=(
+            "During an open session, how long the node's heartbeat may be silent before a "
+            "critical 'heartbeat lost' alert."
+        ),
+    )
+    critical_repeat_seconds: int | None = Field(
+        default=None,
+        ge=10,
+        le=3600,
+        description="How often a critical alert repeats until you acknowledge it.",
+    )
+    max_messages_per_day: int | None = Field(
+        default=None,
+        ge=10,
+        le=100000,
+        description=(
+            "Optional. Your ntfy server's daily message limit. Near it, info and warning "
+            "alerts stop so that critical ones still get through."
+        ),
+    )
+
+    def missing(self) -> list[str]:
+        names = ("heartbeat_critical_seconds", "critical_repeat_seconds")
+        return [f"alerts.{n}" for n in names if getattr(self, n) is None]
+
+
 class Settings(_Strict):
     display_timezone: str = Field(
         description="IANA timezone for showing times, e.g. America/Vancouver."
@@ -291,6 +325,7 @@ class Settings(_Strict):
     research: ResearchSettings = Field(default_factory=ResearchSettings)
     backtest: BacktestSettings = Field(default_factory=BacktestSettings)
     node: NodeSettings = Field(default_factory=NodeSettings)
+    alerts: AlertSettings = Field(default_factory=AlertSettings)
 
     @model_validator(mode="before")
     @classmethod

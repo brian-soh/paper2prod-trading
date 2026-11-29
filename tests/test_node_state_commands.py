@@ -181,6 +181,7 @@ def test_heartbeat_age_and_node_running(dirs):
         "session": "2024-05-21",
         "mode": "shadow",
         "seq": 7,
+        "phase": "running",
     }
     assert heartbeat_age(dirs.heartbeat, NOW) == 0
     assert heartbeat_age(dirs.heartbeat, NOW + timedelta(seconds=3, milliseconds=500)) == 3.5

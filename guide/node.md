@@ -93,8 +93,8 @@ Two limits of this, so you know where the boundary is:
 1. **Pre-open checks** (`p2p node check` runs them on their own; they read only):
    gateway logged in to your paper account, today is a session, market data type, positions
    match our records and none is in a traded symbol, settled cash loads, clock in sync, no
-   uncleared reconciliation mismatch. One failure and nothing starts. The kill-script self-test
-   is listed but not built until M11.
+   uncleared reconciliation mismatch, and the kill script's self-test (see [kill.md](kill.md)).
+   One failure and nothing starts.
 2. **Trading.** The heartbeat (`data/node/paper/heartbeat.json`) is written every second by the
    node's own event loop, so a hung node stops beating.
 3. **Flatten.** Strategies flatten at flatten time. `flatten_grace_seconds` later, anything

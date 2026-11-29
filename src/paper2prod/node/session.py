@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from paper2prod import gateway as gw
+from paper2prod import kill
 from paper2prod.backtest.runner import Paths
 from paper2prod.calendar import TradingCalendar
 from paper2prod.config import ConfigError, RiskConfig, Settings, load_costs, load_risk
@@ -172,6 +173,17 @@ def run_session(
         out.problem = "no promoted strategy can run"
         return out
 
+    # The kill script's self-test first, on its own client ID: it must work before a node may.
+    try:
+        kill_session = open_session(paper.client_ids.kill)
+    except gw.GatewayError as exc:
+        kill_test = (False, str(exc))
+    else:
+        try:
+            kill_test = kill.self_test(kill_session, paper.account_id)
+        finally:
+            kill_session.close()
+
     # Pre-open checks, read-only, on the check client ID.
     try:
         session_obj = open_session(paper.client_ids.check)
@@ -189,6 +201,7 @@ def run_session(
                 symbols=symbols,
                 sizing_capital=risk.account.sizing_capital,
                 want_orders=want_orders,
+                kill_test=kill_test,
                 now=now,
             )
         finally:
@@ -205,6 +218,10 @@ def run_session(
         log.append("refused", {"reasons": list(refusal.reasons)}, strategy=refusal.strategy)
     for c in result.checks:
         log.append("check", {"name": c.name, "ok": c.ok, "detail": c.detail, "blocks": c.blocking})
+    # Tell the kill script exactly which contracts are the node's to close.
+    kill.remember_symbols(
+        dirs.root, {s: (result.contracts.get(s) or {}).get("con_id") for s in symbols}
+    )
     if not result.ok:
         failed = "; ".join(f"{c.name}: {c.detail}" for c in result.failed())
         log.append("alert", {"level": "critical", "what": "pre-open checks failed", "why": failed})
@@ -388,6 +405,7 @@ def run_live_node(core: NodeCore, *, settings, risk, venues, contracts, now) -> 
                     core.flatten_backstop()
                 except Exception as exc:
                     alarm("node error in the flatten backstop", exc)
+        core.closing()
         await node.stop_async()
 
     task = kernel.loop.create_task(lifecycle())  # keep a reference: the loop holds tasks weakly

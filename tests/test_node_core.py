@@ -418,3 +418,87 @@ def test_commands_change_nothing_but_halts_and_pauses(tmp_path, catalog):  # noq
         core.handle_command(cmd["id"], cmd)
         assert snapshot() == before
     assert core.risk.halted and SID in core.risk.paused  # and it only ever stopped things
+
+
+# --- the kill script's marker ---------------------------------------------------------------------
+
+
+def fire_kill(core, closes=True):
+    from paper2prod import kill
+
+    kill.write_marker(core.dirs.root, core.now(), closes=closes)
+
+
+def test_after_a_closing_kill_the_node_sends_nothing_at_all(tmp_path, catalog):  # noqa: F811
+    """The kill script sells the positions itself, and the node doesn't see those fills: a sell
+    of its own could sell the same shares twice and leave the account short."""
+    s = start(tmp_path, catalog, mode="orders")
+    core, gate = s.core, s.core.gate
+    gate.approve("O-1", SID, "SPY", 5)
+    gate.held = lambda symbol: 5
+    assert gate.check("engine", "O-1", "SPY", "BUY", 5).passed
+    assert gate.check("engine", "S-0", "SPY", "SELL", 1).passed
+    fire_kill(core)
+    # Read from the marker on every order: no tick has run, and both are already dropped.
+    for level in ("engine", "wire"):
+        for ref, side in (("O-1", "BUY"), ("S-1", "SELL")):
+            verdict = gate.check(level, ref, "SPY", side, 5, account=h.ACCOUNT)
+            assert not verdict.passed and "sends nothing more today" in verdict.reason
+    core.tick()
+    assert "kill script fired" in core.risk.halted
+    assert load_state(core.dirs.state).halt["by"] == "kill script"
+    # The flatten backstop stands down too, and says so once.
+    assert core.flatten_backstop() is False and core.flatten_backstop() is False
+    assert [e["payload"]["why"] for e in events(s, "flatten")] == [
+        "left to the kill script, which fired today"
+    ]
+    assert not core.clean
+
+
+def test_after_a_cancel_only_kill_buys_stop_and_the_node_still_flattens(tmp_path, catalog):  # noqa: F811
+    s = start(tmp_path, catalog, mode="orders")
+    core, gate = s.core, s.core.gate
+    gate.approve("O-1", SID, "SPY", 5)
+    gate.held = lambda symbol: 5
+    fire_kill(core, closes=False)
+    assert "kill script fired" in gate.check("engine", "O-1", "SPY", "BUY", 5).reason
+    assert gate.check("engine", "S-1", "SPY", "SELL", 5).passed
+    assert core.kill_closing() is None
+
+
+def test_a_closing_kill_mid_session_leaves_the_position_to_the_kill_script(tmp_path, catalog):  # noqa: F811
+    """The strategy holds shares when the kill fires: neither its own exit nor the platform's
+    flatten sells them again."""
+    s = h.run(start(tmp_path, catalog, at=[(10, fire_kill)]))
+    assert s.filled("BUY") > 0 and s.filled("SELL") == 0
+    denied = [e["payload"] for e in events(s, "gate_denied")]
+    assert denied and all(d["side"] == "SELL" for d in denied)
+
+
+def test_a_kill_mid_session_stops_the_strategys_entry(tmp_path, catalog):  # noqa: F811
+    s = h.run(start(tmp_path, catalog, at=[(0, fire_kill)]))
+    assert s.orders() == [] and s.filled() == 0
+    assert [e["payload"]["action"] for e in events(s, "risk")] == ["block"]
+
+
+def test_a_node_started_after_a_kill_the_same_day_comes_up_halted(tmp_path, catalog):  # noqa: F811
+    from paper2prod import kill
+    from paper2prod.node.state import NodeDirs
+
+    # The kill ran before any node did today (the node was dead): only the marker exists.
+    root = NodeDirs.under(tmp_path / "data").root
+    opened = h.TradingCalendar().open_close(h.SESSION)[0]
+    kill.write_marker(root, opened - timedelta(minutes=30))
+    node = h.run(start(tmp_path, catalog))
+    assert node.core.risk.halted == "the kill script fired today"
+    assert node.orders() == [] and load_state(node.core.dirs.state).halt["by"] == "kill script"
+    # A kill on an earlier day doesn't halt the next session.
+    later = start(tmp_path, catalog, session=h.SESSION.replace(day=22))
+    assert later.core.killed() is None
+
+
+def test_the_node_tells_the_kill_script_which_symbols_are_its_own(tmp_path, catalog):  # noqa: F811
+    from paper2prod import kill
+
+    s = start(tmp_path, catalog)
+    assert kill.read_symbols(s.core.dirs.root) == {"SPY": []}

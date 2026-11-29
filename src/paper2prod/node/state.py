@@ -139,9 +139,20 @@ def clean_shadow_sessions(state: NodeState, strategy: str, code_hash: str) -> in
 # --- heartbeat --------------------------------------------------------------------------------
 
 
-def write_heartbeat(path: Path, *, session: date, mode: str, seq: int, now: datetime) -> None:
+def write_heartbeat(
+    path: Path, *, session: date, mode: str, seq: int, now: datetime, phase: str = "running"
+) -> None:
+    """``phase`` is starting, running or closing: while the node builds or shuts down nothing
+    ticks, and a watcher should not take those pauses for a dead node."""
     write_json(
-        path, {"ts": now.isoformat(), "session": session.isoformat(), "mode": mode, "seq": seq}
+        path,
+        {
+            "ts": now.isoformat(),
+            "session": session.isoformat(),
+            "mode": mode,
+            "seq": seq,
+            "phase": phase,
+        },
     )
 
 

@@ -16,6 +16,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
+from paper2prod import kill
 from paper2prod.calendar import TradingCalendar
 from paper2prod.config import RiskConfig
 from paper2prod.node import autopause, commands
@@ -76,11 +77,21 @@ class NodeCore:
         self._backstop_last: dict[str, int] = {}  # strategy -> the call that last acted on it
         self._dirty = False
         self._failing: set[str] = set()
+        self._kill_seen = False
+        self.phase = "starting"  # running from the first tick; closing once the loop ends
+        self._kill_backstop_said = False
 
         capital = risk_config.account.sizing_capital
         self.ledger, self.ledger_from = load_ledger(dirs.ledger(mode), calendar, seed=capital)
         self.ledger.roll(session)
-        self.gate = OrderGate(mode=mode, account=account, held=self.held, on_verdict=self._verdict)
+        self.gate = OrderGate(
+            mode=mode,
+            account=account,
+            held=self.held,
+            on_verdict=self._verdict,
+            stop_buys=self.killed,
+            stop_all=self.kill_closing,
+        )
         self.risk = RiskLayer(
             risk_config,
             on_event=self._risk_event,
@@ -108,8 +119,18 @@ class NodeCore:
                 "at": now().isoformat(),
                 "by": "node",
             }
+        if not halted and self.killed():
+            halted = self.killed()
+            self.state.halt = {
+                "session": session.isoformat(),
+                "reason": halted,
+                "at": now().isoformat(),
+                "by": "kill script",
+            }
         if halted:
             self.risk.halt_entries(halted)
+        # Tell the kill script which symbols are the node's to close.
+        kill.remember_symbols(dirs.root, [r.symbol for r in runnables])
         for sid in self.state.blocked_entries():
             self.risk.pause(sid)
 
@@ -164,6 +185,41 @@ class NodeCore:
         self._cache = cache
         self.gate.guard_engine(msgbus, exec_engine, cache, clock)
         msgbus.subscribe(topic="events.order.*", handler=self.on_order_event)
+
+    def _kill_today(self) -> tuple[bool, bool]:
+        """(the kill script fired during this session, it is closing positions itself). Read
+        from the marker file on every order, so it holds even if the tick has stopped."""
+        marker = kill.read_marker(self.dirs.root)
+        if marker is None or self.calendar.to_exchange(marker[0]).date() != self.session:
+            return False, False
+        return True, marker[1]
+
+    def killed(self) -> str | None:
+        """Why no buy may go out, if the kill script fired during this session; else None."""
+        return "the kill script fired today" if self._kill_today()[0] else None
+
+    def kill_closing(self) -> str | None:
+        """Why no order at all may go out: the kill script is closing the positions itself, and
+        the node doesn't see those fills, so a sell of its own could take the account short."""
+        fired, closes = self._kill_today()
+        if fired and closes:
+            return "the kill script is closing positions: the node sends nothing more today"
+        return None
+
+    def _obey_kill(self) -> None:
+        reason = self.killed()
+        if reason and not self._kill_seen:
+            self._kill_seen = True
+            if not self.risk.halted:
+                self.risk.halt_entries(reason)
+            self.state.halt = self.state.halt or {
+                "session": self.session.isoformat(),
+                "reason": reason,
+                "at": self.now().isoformat(),
+                "by": "kill script",
+            }
+            self._dirty = True
+            self.record("node", {"event": "kill script fired: entries halted"})
 
     @staticmethod
     def _position(strategy) -> int:
@@ -277,9 +333,12 @@ class NodeCore:
     def tick(self) -> None:
         """Heartbeat, new signals, commands, saved state. Called about once a second by the
         engine's own loop: if that loop hangs, the heartbeat stops."""
+        if self.phase == "starting":
+            self.phase = "running"
         # Each part is on its own: one that keeps failing must not stop the others, and above
         # all must not stop commands (halt, flatten) from being read.
         self._safely("heartbeat", self._beat)
+        self._safely("kill marker", self._obey_kill)
         self._safely("commands", self._read_commands)
         self._safely("signals", self._log_signals)
         self._safely("auto-pause", self._check_autopause)
@@ -307,6 +366,7 @@ class NodeCore:
             mode=self.mode,
             seq=self.log.seq,
             now=self.now(),
+            phase=self.phase,
         )
 
     def _log_signals(self) -> None:
@@ -440,6 +500,13 @@ class NodeCore:
         Returns whether it acted on this call."""
         self._backstop_calls += 1
         acted = False
+        if self.kill_closing():
+            # The kill script took over the closing. A sell from here could sell twice.
+            if not self._kill_backstop_said:
+                self._kill_backstop_said = True
+                self.clean = False
+                self.record("flatten", {"why": "left to the kill script, which fired today"})
+            return False
         for sid, strategy in self.strategies.items():
             if strategy.portfolio is None:
                 continue
@@ -495,6 +562,7 @@ class NodeCore:
         """Save everything and write the session's summary. Call once, after the close."""
         if self.closed:
             return self.state.sessions[self.session.isoformat()]
+        self.closing()
         self._check_autopause()
         positions: dict[str, int] = {}
         ran: dict[str, Any] = {}
@@ -547,6 +615,11 @@ class NodeCore:
         self.closed = True
         self.persist()
         return summary
+
+    def closing(self) -> None:
+        """The loop is over and the engine is shutting down: say so in the heartbeat."""
+        self.phase = "closing"
+        self._safely("heartbeat", self._beat)
 
     def mark_reconciled(self, ok: bool) -> None:
         """A session only counts as clean if it also reconciled."""

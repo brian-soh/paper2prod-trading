@@ -54,6 +54,11 @@ node_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(node_app, name="node")
+alerts_app = typer.Typer(
+    help="Phone alerts through ntfy: a separate process that watches the node from outside.",
+    no_args_is_help=True,
+)
+app.add_typer(alerts_app, name="alerts")
 validate_app = typer.Typer(
     help="Gate 1: the eight tests that separate a real edge from luck and overfitting.",
     no_args_is_help=True,
@@ -1477,7 +1482,7 @@ def _node_command(action: str, *, strategy=None, note: str = "", confirm=None) -
         if ack is None:
             typer.echo(
                 f"{PAPER}  ERROR  the node didn't answer within 10s. The command is still queued; "
-                "if the node is hung, use IBKR Mobile (the kill script arrives in M11).",
+                "if the node is hung, run the kill script: uv run p2p kill",
                 err=True,
             )
             raise typer.Exit(code=1)
@@ -1640,6 +1645,211 @@ def node_reconcile(
         typer.echo(f"{PAPER}    {line}")
     if rec.blocking:
         raise typer.Exit(code=1)
+
+
+# --- kill (IBKR paper) --------------------------------------------------------------------------
+
+
+def _print_kill(rep) -> None:
+    for step in rep.steps:
+        typer.echo(f"{PAPER}  {'ok  ' if step.ok else 'FAIL'}  {step.step}: {step.detail}")
+    for order in rep.still_open:
+        typer.echo(
+            f"{PAPER}    still open: {order.get('action')} {order.get('qty')} "
+            f"{order.get('symbol')} ({order.get('status')})"
+        )
+    for c in rep.closed:
+        result = c.problem or f"filled {c.filled} at {c.price}"
+        typer.echo(f"{PAPER}    {c.action} {c.shares} {c.symbol}: {result}")
+    for item in rep.left:
+        typer.echo(f"{PAPER}    LEFT {item.get('symbol')} {item.get('shares', '')}: {item['why']}")
+
+
+@app.command("kill")
+def kill_command(
+    cancel_only: Annotated[
+        bool, typer.Option("--cancel-only", help="Cancel every order; close no position.")
+    ] = False,
+    close_all: Annotated[
+        bool,
+        typer.Option("--all", help="Close every stock position, not only the node's symbols."),
+    ] = False,
+    yes: Annotated[bool, typer.Option("--yes", help="Don't ask for confirmation.")] = False,
+    self_test: Annotated[
+        bool, typer.Option("--self-test", help="Only check that the kill script can connect.")
+    ] = False,
+    last: Annotated[bool, typer.Option("--last", help="Show the last kill's report.")] = False,
+) -> None:
+    """Out-of-band kill on the paper account: cancel every order, then close the node's
+    positions. Its own process and IBKR client ID; it doesn't need the trading node."""
+    import json
+
+    from paper2prod import gateway as gw
+    from paper2prod import kill
+
+    settings = _settings_or_exit()
+    paper = settings.ibkr.paper
+    root = kill.node_root(settings, Path.cwd())
+    if last:
+        files = sorted((root / "kills").glob("*.json")) if (root / "kills").exists() else []
+        if not files:
+            typer.echo(f"{PAPER}  the kill script hasn't run yet")
+            return
+        typer.echo(json.dumps(json.loads(files[-1].read_text()), indent=1, ensure_ascii=False))
+        return
+    if self_test:
+        session = _gw(gw.ib_session, paper.host, paper.port, paper.client_ids.kill)
+        try:
+            ok, detail = kill.self_test(session, paper.account_id)
+        finally:
+            session.close()
+        typer.echo(f"{PAPER}  {'ok  ' if ok else 'FAIL'}  kill-script self-test: {detail}")
+        if not ok:
+            raise typer.Exit(code=1)
+        return
+    if cancel_only and close_all:
+        typer.echo(f"{PAPER}  ERROR  --cancel-only and --all can't be used together", err=True)
+        raise typer.Exit(code=1)
+    scope = (
+        "close no position"
+        if cancel_only
+        else "close EVERY stock position in the paper account"
+        if close_all
+        else "close the positions in the node's symbols"
+    )
+    if not yes:
+        typer.confirm(
+            f"{PAPER}  Cancel every open order in the paper account and {scope}?", abort=True
+        )
+
+    try:
+        rep = kill.kill(settings, Path.cwd(), close_all=close_all, cancel_only=cancel_only)
+    except gw.GatewayError as exc:
+        typer.echo(f"{PAPER}  ERROR  {exc}", err=True)
+        manual = settings.ibkr.manual_username
+        typer.echo(
+            f"{PAPER}  The kill script can't reach IBKR. Use IBKR Mobile with your second "
+            f"username{f' ({manual})' if manual else ''}; the bot's username would disconnect "
+            "the gateway.",
+            err=True,
+        )
+        raise typer.Exit(code=1) from exc
+    _print_kill(rep)
+    marker_ok = rep.steps[0].ok
+    node_seen = (root / "state.json").exists()
+    typer.echo(f"{PAPER}  Kill {'complete' if rep.ok else 'INCOMPLETE: check IBKR'}.")
+    if not node_seen:
+        typer.echo(
+            f"{PAPER}  WARNING  no node files under {root}. If a node is running from another "
+            "folder, it has NOT been told to stop: run the kill from the project folder."
+        )
+    elif marker_ok:
+        stops = "only stops buying, and still flattens" if cancel_only else "sends no more orders"
+        typer.echo(f"{PAPER}  A node using {root} {stops} today.")
+    # The report is on screen first; the phone alert is best effort and can't delay it.
+    try:
+        from paper2prod.alerts import rules
+        from paper2prod.alerts.ntfy import Ntfy
+
+        a = rules.kill_fired(rep.at)
+        # Not the account step: nothing of the account ID leaves the machine.
+        summary = "; ".join(f"{s.step}: {s.detail}" for s in rep.steps if s.step != "account")
+        Ntfy.from_env().publish(a.level, a.title, summary, alert_id=a.id)
+    except Exception:
+        typer.echo(f"{PAPER}  (no phone alert was sent from here)")
+    if not rep.ok:
+        raise typer.Exit(code=1)
+
+
+# --- alerts -------------------------------------------------------------------------------------
+
+
+def _alerter():
+    from paper2prod import gateway as gw
+    from paper2prod import kill
+    from paper2prod.alerts.ntfy import Ntfy, NtfyError
+    from paper2prod.alerts.runner import Alerter, AlertError
+
+    settings = _settings_or_exit()
+    try:
+        return Alerter(
+            kill.node_root(settings, Path.cwd()),
+            settings,
+            Ntfy.from_env(),
+            port_open=gw.port_open,
+        )
+    except (AlertError, NtfyError) as exc:
+        typer.echo(f"ERROR  {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+
+@alerts_app.command("run")
+def alerts_run() -> None:
+    """Watch the node and send alerts until stopped (Ctrl-C). Run it beside the node."""
+    import time
+
+    alerter = _alerter()
+    typer.echo("Alerts running: watching the paper node. Ctrl-C to stop.")
+    try:
+        while True:
+            alerter.step()
+            time.sleep(1)
+    except KeyboardInterrupt:
+        typer.echo("Alerts stopped.")
+
+
+@alerts_app.command("test")
+def alerts_test() -> None:
+    """Send one test alert of each level, so you can check sound, priority and the button."""
+    from paper2prod.alerts.ntfy import NtfyError
+
+    alerter = _alerter()
+    try:
+        for level in ("info", "warning", "critical"):
+            alerter.ntfy.publish(
+                level,
+                f"PAPER test alert ({level})",
+                "A test from `p2p alerts test`. Nothing happened to the node.",
+                alert_id=f"test-{level}",
+            )
+            typer.echo(f"sent: {level}")
+    except NtfyError as exc:
+        typer.echo(f"ERROR  {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+
+@alerts_app.command("ack")
+def alerts_ack(
+    alert_id: Annotated[str, typer.Argument(help="An alert ID, or 'all'.")] = "all",
+) -> None:
+    """Acknowledge a critical alert so it stops repeating (the running alerter picks this up)."""
+    from paper2prod import kill
+    from paper2prod.alerts.runner import request_ack
+
+    request_ack(kill.node_root(_settings_or_exit(), Path.cwd()), alert_id)
+    typer.echo(f"Acknowledged: {alert_id}")
+
+
+@alerts_app.command("status")
+def alerts_status() -> None:
+    """When the alerter last ran, and which critical alerts are still unacknowledged."""
+    from paper2prod import kill
+    from paper2prod.alerts.runner import status
+
+    state = status(kill.node_root(_settings_or_exit(), Path.cwd()))
+    if not state:
+        typer.echo("The alerter hasn't run yet.")
+        raise typer.Exit(code=1)
+    typer.echo(f"last pass {state.get('last_pass')}")
+    for alert_id, item in (state.get("open") or {}).items():
+        typer.echo(
+            f"UNACKNOWLEDGED  {alert_id}  {item['title']}  (sent {item['count']}x, "
+            f"first {item['first']})"
+        )
+    for item in state.get("pending") or []:
+        typer.echo(f"NOT YET DELIVERED  {item['id']}  {item['title']}")
+    if not state.get("open") and not state.get("pending"):
+        typer.echo("Nothing unacknowledged.")
 
 
 if __name__ == "__main__":

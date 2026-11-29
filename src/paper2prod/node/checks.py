@@ -1,8 +1,8 @@
 """Pre-open checks. Trading turns on only when every blocking check passes.
 
-They run over a plain IBKR session on the ``check`` client ID and read only: no order is placed
-or cancelled here. ``p2p node check`` runs them on their own; ``p2p node run`` runs them before
-it builds anything.
+They run over a plain IBKR session on the ``check`` client ID (the kill script's self-test on
+its own) and read only: no order is placed or cancelled here. ``p2p node check`` runs them on
+their own; ``p2p node run`` runs them before it builds anything.
 """
 
 from __future__ import annotations
@@ -67,6 +67,7 @@ def run_checks(
     symbols: list[str],
     sizing_capital: Decimal,
     want_orders: bool,
+    kill_test: tuple[bool, str] | None = None,
     now=lambda: datetime.now(UTC),
 ) -> CheckResult:
     """Run every check. A failing check never stops the later ones from being reported.
@@ -177,8 +178,12 @@ def run_checks(
 
     attempt("Clock in sync", clock)
 
-    # 7. Kill script: built in M11. Reported so the list matches the Ops screen; never blocks yet.
-    add("Kill-script self-test", True, "not built yet (M11)", blocking=False)
+    # 7. Kill script: its own connection, on its own client ID, run by the caller before this
+    # (it needs a second session). A node that can't be killed doesn't start.
+    if kill_test is None:
+        add("Kill-script self-test", False, "the self-test wasn't run")
+    else:
+        add("Kill-script self-test", *kill_test)
 
     # 8. Reconciliation.
     waiting = reconcile.blocking(dirs)

@@ -69,6 +69,8 @@ class FakeGateway:
         self.data = "real-time"
         self.held: list[tuple] = []
         self.execs: list[dict] = []
+        self.working: list[dict] = []
+        self.global_cancels = 0
         self.fail_on_open: set[int] = set()
         self.opened: list[int] = []
         self.clock = None
@@ -84,7 +86,7 @@ class FakeGateway:
         return list(self.accounts_list)
 
     def contract(self, symbol):
-        return {"symbol": symbol, "primary_exchange": "ARCA"}
+        return {"symbol": symbol, "primary_exchange": "ARCA", "con_id": 756733}
 
     def market_data(self, symbol):
         return self.data, 500.0
@@ -100,6 +102,20 @@ class FakeGateway:
 
     def executions(self):
         return list(self.execs)
+
+    # What the kill script's self-test reads. The fake records a global cancel; it has no
+    # method that could place an order.
+    def open_orders(self):
+        return list(self.working)
+
+    def positions_detail(self):
+        return [
+            {"account": a, "symbol": s, "sec_type": "STK", "currency": "USD", "shares": n}
+            for a, s, n, _avg in self.held
+        ]
+
+    def global_cancel(self):
+        self.global_cancels += 1
 
     def close(self):
         pass
@@ -160,6 +176,14 @@ def test_a_promoted_strategy_runs_in_shadow_by_default(env):
     assert state.sessions[DAY1.isoformat()]["mode"] == "shadow"
     kinds = [e["kind"] for e in log(env)]
     assert kinds.count("check") == 8 and "reconcile" in kinds
+
+
+def test_the_session_records_the_contract_it_trades_for_the_kill_script(env):
+    from paper2prod import kill
+
+    out, started = session(env, FakeGateway())
+    assert out.ok
+    assert kill.read_symbols(started[0].dirs.root) == {"SPY": [756733]}
 
 
 def test_orders_need_the_config_switch_and_finished_shadow_sessions(env):

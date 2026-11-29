@@ -118,6 +118,7 @@ def check(dirs, session=None, **kw) -> CheckResult:
         "symbols": ["SPY"],
         "sizing_capital": CAPITAL,
         "want_orders": False,
+        "kill_test": (True, "connected on its own client ID; global cancel on an empty book"),
         "now": lambda: NOW,
     } | kw
     return run_checks(session if session is not None else FakeNodeSession(), **args)
@@ -460,10 +461,14 @@ def test_a_reconciliation_that_could_not_run_blocks(dirs):
 # --- the kill script ----------------------------------------------------------------------------
 
 
-def test_the_kill_script_check_is_reported_and_never_blocks(dirs):
-    kill = by_name(check(dirs))[KILL]
-    assert kill.blocking is False and "M11" in kill.detail
-    assert [c.name for c in check(dirs).checks if not c.blocking] == [KILL]
+def test_the_kill_script_self_test_blocks_the_start_when_it_fails_or_was_not_run(dirs):
+    passed = by_name(check(dirs))[KILL]
+    assert passed.ok and passed.blocking and "own client ID" in passed.detail
+    failed = check(dirs, kill_test=(False, "nothing answers on 127.0.0.1:4002"))
+    assert failed_names(failed) == [KILL] and "nothing answers" in by_name(failed)[KILL].detail
+    not_run = check(dirs, kill_test=None)
+    assert failed_names(not_run) == [KILL] and "wasn't run" in by_name(not_run)[KILL].detail
+    assert all(c.blocking for c in check(dirs).checks)  # every check blocks now
 
 
 def test_a_non_blocking_check_never_makes_the_result_fail():
@@ -541,7 +546,7 @@ def test_save_writes_the_result(dirs):
         "blocking": True,
         "at": NOW.isoformat(),
     }
-    assert saved[KILL]["blocking"] is False
+    assert saved[KILL]["blocking"] is True and saved[KILL]["ok"] is True
     # a second run on the same day replaces the file
     checks.save(dirs, check(dirs))
     assert read_json(path)["data"] == "real-time"
@@ -558,6 +563,7 @@ def test_now_defaults_to_the_machine_clock(dirs):
         today=SATURDAY,
         symbols=["SPY"],
         sizing_capital=CAPITAL,
+        kill_test=(True, "ok"),
         want_orders=False,
     )
     assert failed_names(result) == [SESSION]  # a Saturday; everything else passes

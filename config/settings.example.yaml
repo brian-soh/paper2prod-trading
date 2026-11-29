@@ -75,3 +75,16 @@ node:
   # Seconds after flatten time before the node itself cancels and sells whatever a strategy
   # still holds.
   flatten_grace_seconds: null
+
+alerts:
+  # Phone alerts through ntfy (`uv run p2p alerts run`). The server and topic live in .env
+  # (NTFY_SERVER, NTFY_TOPIC), never here: anyone who knows the topic can read the alerts.
+  # Both values below are yours to choose; the alerter refuses to start while either is null.
+  # During an open session, seconds of silence from the node before "heartbeat lost".
+  heartbeat_critical_seconds: null
+  # Seconds between repeats of a critical alert, until you acknowledge it. On the public
+  # ntfy.sh server every repeat counts toward its daily message limit.
+  critical_repeat_seconds: null
+  # Optional: your ntfy server's daily message limit (the public ntfy.sh allows 250). Near it,
+  # info and warning alerts stop so that critical ones still get through.
+  max_messages_per_day: null
