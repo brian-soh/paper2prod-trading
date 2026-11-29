@@ -101,3 +101,24 @@ monitor:
   # Seconds without a heartbeat from the node before the numbers are greyed out as stale.
   # Yours to choose; the monitor refuses to start while it is null.
   heartbeat_stale_seconds: null
+
+forex:
+  # Spot forex, on the PAPER account only. See guide/forex.md. Every value marked "yours" is
+  # null here; forex commands refuse to run until you set them. Take the hours from your
+  # broker's own contract page (`uv run p2p gateway fx-check --pair EUR/USD` prints IBKR's).
+  # All times are on the market's clock below, which follows daylight saving.
+  pairs: []                    # yours, e.g. [EUR/USD, USD/CAD]
+  timezone: America/New_York
+  week_open: null              # yours: weekday and time the week opens, e.g. "Sun 17:15"
+  week_close: null             # yours: weekday and time the week closes, e.g. "Fri 17:00"
+  daily_break_start: null      # yours: HH:MM the daily break starts
+  daily_break_end: null        # yours: HH:MM the daily break ends
+  roll_time: null              # yours: HH:MM one forex day rolls into the next
+  holidays: []                 # dates (YYYY-MM-DD) whose forex day does not trade
+  # Yours: minutes before the day's close by which every forex position must be flat. Liquidity
+  # thins and spreads widen well before the close, so be generous: this is not a last-minute
+  # exit.
+  flatten_lead_minutes: null
+  catalog_path: data/catalog-fx
+  synthetic_catalog_path: data/catalog-fx-synthetic
+

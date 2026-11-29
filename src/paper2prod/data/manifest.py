@@ -35,7 +35,7 @@ class GeneratorInfo(_Model):
 
 
 class Entry(_Model):
-    source: Literal["synthetic", "databento"]
+    source: Literal["synthetic", "databento", "ibkr"]
     dataset: str
     schema_: str = Field(alias="schema")
     symbols: list[str]

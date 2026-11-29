@@ -1262,6 +1262,129 @@ def gateway_order_test(
     typer.echo(f"{PAPER}  OK: orders reach IBKR and cancel cleanly.")
 
 
+# --- data, forex --------------------------------------------------------------------------------
+
+
+def _fx_calendar(settings):
+    from paper2prod.fx.calendar import FxCalendar
+
+    try:
+        return FxCalendar.from_settings(settings)
+    except ConfigError as exc:
+        typer.echo(f"ERROR  {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+
+def _fx_pairs_or_exit(settings, chosen: list[str] | None):
+    """The pairs to act on: those named, which must be in forex.pairs, or all of forex.pairs."""
+    allowed = settings.forex.pairs
+    if not allowed:
+        typer.echo("ERROR  set forex.pairs in config/settings.yaml first", err=True)
+        raise typer.Exit(code=1)
+    pairs = _pairs(chosen) if chosen else _pairs(allowed)
+    unknown = [p.symbol for p in pairs if p.symbol not in allowed]
+    if unknown:
+        typer.echo(f"ERROR  {', '.join(unknown)} isn't in forex.pairs in settings", err=True)
+        raise typer.Exit(code=1)
+    return pairs
+
+
+@data_app.command("fx-synth")
+def data_fx_synth(
+    start: Annotated[str, typer.Option(help="First day, YYYY-MM-DD.")],
+    end: Annotated[str, typer.Option(help="Last day, YYYY-MM-DD.")],
+    seed: Annotated[int, typer.Option(help="Random seed. The same seed gives the same data.")] = 42,
+    effect: Annotated[
+        str, typer.Option(help="Planted momentum for the demo, e.g. 0.5. 0 means no edge.")
+    ] = "0",
+    pair: Annotated[
+        list[str] | None, typer.Option("--pair", help="A pair from forex.pairs. Default: all.")
+    ] = None,
+) -> None:
+    """Generate seeded synthetic forex quotes into the synthetic forex catalog. Free, no keys.
+    Not market data: every report built on it says SYNTHETIC."""
+    from decimal import InvalidOperation
+
+    from paper2prod.fx.data import FxSynthConfig, build_fx_catalog
+
+    settings = _settings_or_exit()
+    cal = _fx_calendar(settings)
+    pairs = _fx_pairs_or_exit(settings, pair)
+    try:
+        eff = Decimal(effect)
+    except InvalidOperation as exc:
+        raise typer.BadParameter(f"{effect!r} is not a number", param_hint="--effect") from exc
+    if not Decimal(-5) <= eff <= Decimal(5):
+        raise typer.BadParameter("keep --effect between -5 and 5", param_hint="--effect")
+    configs = [
+        FxSynthConfig(
+            p,
+            seed=seed + n,
+            start=_date(start, "--start"),
+            end=_date(end, "--end"),
+            effect=eff,
+            # A plausible level for the walk to start from; synthetic, not a market price.
+            start_price=Decimal("150.000") if p.quote == "JPY" else Decimal("1.10000"),
+            tick=Decimal("0.005") if p.quote == "JPY" else Decimal("0.00005"),
+        )
+        for n, p in enumerate(pairs)
+    ]
+    path = settings.forex.synthetic_catalog_path
+    typer.echo(
+        f"Generating synthetic forex quotes for {', '.join(p.symbol for p in pairs)} "
+        f"{start} -> {end} (seed {seed}, effect {eff})"
+    )
+    manifest = build_fx_catalog(configs, cal, path)
+    for e in manifest.entries:
+        typer.echo(f"  {e.symbols[0]}: {e.records:,} quotes, {e.start} -> {e.end}")
+    typer.echo(f"SYNTHETIC forex catalog at {path} (snapshot {manifest.snapshot_id})")
+
+
+@data_app.command("fx-fetch")
+def data_fx_fetch(
+    pair: Annotated[str, typer.Option(help="A pair from forex.pairs, e.g. EUR/USD.")],
+    start: Annotated[str, typer.Option(help="First day, YYYY-MM-DD.")],
+    end: Annotated[str, typer.Option(help="Last day, YYYY-MM-DD.")],
+    yes: Annotated[bool, typer.Option("--yes", help="Don't ask for confirmation.")] = False,
+) -> None:
+    """Download 1-minute bid and ask history for a pair from IBKR's paper gateway into the real
+    forex catalog. Shows how many requests and how long first, and asks. Read-only at IBKR."""
+    from paper2prod.fx.data import FxDataError, fetch_fx_history, plan_fetch
+
+    settings = _settings_or_exit()
+    cal = _fx_calendar(settings)
+    (p,) = _fx_pairs_or_exit(settings, [pair])
+    plan = plan_fetch(p, _date(start, "--start"), _date(end, "--end"), cal)
+    if not plan.days:
+        typer.echo("ERROR  no forex days in that range", err=True)
+        raise typer.Exit(code=1)
+    typer.echo(f"{PAPER}  {plan.describe()}")
+    if not yes:
+        typer.confirm(f"{PAPER}  Download it now?", abort=True)
+    session = _session(settings)
+    try:
+        manifest = fetch_fx_history(
+            session,
+            p,
+            plan,
+            cal,
+            settings.forex.catalog_path,
+            progress=lambda day, n: typer.echo(f"{PAPER}    {day}: {n:,} quotes"),
+        )
+    except (FxDataError, _gateway_error()) as exc:
+        typer.echo(f"{PAPER}  ERROR  {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    finally:
+        session.close()
+    typer.echo(f"{PAPER}  forex catalog at {settings.forex.catalog_path} ({manifest.snapshot_id})")
+
+
+def _gateway_error():
+    from paper2prod.gateway import GatewayError
+
+    return GatewayError
+
+
 # --- gateway, forex -----------------------------------------------------------------------------
 
 

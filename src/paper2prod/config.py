@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -313,6 +314,117 @@ class AlertSettings(_Strict):
         return [f"alerts.{n}" for n in names if getattr(self, n) is None]
 
 
+_WEEK_TIME = re.compile(r"^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) ([01]\d|2[0-3]):[0-5]\d$")
+
+
+class ForexSettings(_Strict):
+    """Spot forex (paper account only). The market's week is yours to describe: it comes from
+    your broker's published hours, not from code. Forex commands refuse to run while any of
+    the values marked "yours to set" is null. Every time here is on the market's clock
+    (``timezone``, New York by convention), which handles daylight saving."""
+
+    pairs: list[str] = Field(
+        default_factory=list, description="Pairs the platform may use, e.g. [EUR/USD, USD/CAD]."
+    )
+    timezone: str = Field(
+        default="America/New_York",
+        description="The clock every forex time below is written in.",
+    )
+    week_open: str | None = Field(
+        default=None, description='When the trading week opens, e.g. "Sun 17:15". Yours to set.'
+    )
+    week_close: str | None = Field(
+        default=None, description='When the trading week closes, e.g. "Fri 17:00". Yours to set.'
+    )
+    daily_break_start: str | None = Field(
+        default=None, description='Start of the daily break, HH:MM, e.g. "17:00". Yours to set.'
+    )
+    daily_break_end: str | None = Field(
+        default=None, description='End of the daily break, HH:MM, e.g. "17:15". Yours to set.'
+    )
+    roll_time: str | None = Field(
+        default=None,
+        description=(
+            "When one forex day rolls into the next (positions held past it are carried a "
+            'day), HH:MM, e.g. "17:00". Yours to set.'
+        ),
+    )
+    holidays: list[date] = Field(
+        default_factory=list,
+        description="Dates (on the market's clock) whose forex day does not trade.",
+    )
+    flatten_lead_minutes: int | None = Field(
+        default=None,
+        ge=1,
+        le=720,
+        description=(
+            "Minutes before the day's close by which every forex position must be flat. "
+            "Yours to set; be generous (see guide/forex.md)."
+        ),
+    )
+    catalog_path: Path = Field(default=Path("data/catalog-fx"))
+    synthetic_catalog_path: Path = Field(default=Path("data/catalog-fx-synthetic"))
+
+    @field_validator("pairs")
+    @classmethod
+    def _pairs(cls, v: list[str]) -> list[str]:
+        out = []
+        for text in v:
+            m = re.fullmatch(r"([A-Z]{3})[/.]([A-Z]{3})", str(text).strip().upper())
+            if not m or m.group(1) == m.group(2):
+                raise ValueError(f"{text!r} isn't a currency pair: write it like EUR/USD")
+            out.append(f"{m.group(1)}/{m.group(2)}")
+        if len(set(out)) != len(out):
+            raise ValueError("each pair once")
+        return out
+
+    @field_validator("timezone")
+    @classmethod
+    def _tz(cls, v: str) -> str:
+        try:
+            ZoneInfo(v)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"{v!r} is not an IANA timezone name") from exc
+        return v
+
+    @field_validator("week_open", "week_close")
+    @classmethod
+    def _week_time(cls, v: str | None) -> str | None:
+        if v is not None and not _WEEK_TIME.fullmatch(v):
+            raise ValueError('write a weekday and a 24-hour time, e.g. "Sun 17:15"')
+        return v
+
+    @field_validator("daily_break_start", "daily_break_end", "roll_time")
+    @classmethod
+    def _hhmm(cls, v: str | None) -> str | None:
+        if v is not None and not _HHMM.fullmatch(v):
+            raise ValueError("use 24-hour HH:MM, e.g. 17:00")
+        return v
+
+    @model_validator(mode="after")
+    def _roll_in_the_break(self) -> ForexSettings:
+        a, b, r = self.daily_break_start, self.daily_break_end, self.roll_time
+        if a and b and a >= b:
+            raise ValueError("daily_break_start must be before daily_break_end")
+        if a and b and r and not (a <= r <= b):
+            raise ValueError("roll_time must fall inside the daily break")
+        return self
+
+    def missing(self) -> list[str]:
+        names = (
+            "week_open",
+            "week_close",
+            "daily_break_start",
+            "daily_break_end",
+            "roll_time",
+            "flatten_lead_minutes",
+        )
+        out = [f"forex.{n}" for n in names if getattr(self, n) is None]
+        if not self.pairs:
+            out.insert(0, "forex.pairs")
+        return out
+
+
 class MonitorSettings(_Strict):
     """The monitor web app (`p2p monitor`). It listens on 127.0.0.1 only; `tailscale serve`
     publishes it inside your own tailnet."""
@@ -405,6 +517,7 @@ class Settings(_Strict):
     node: NodeSettings = Field(default_factory=NodeSettings)
     alerts: AlertSettings = Field(default_factory=AlertSettings)
     monitor: MonitorSettings = Field(default_factory=MonitorSettings)
+    forex: ForexSettings = Field(default_factory=ForexSettings)
 
     @model_validator(mode="before")
     @classmethod
