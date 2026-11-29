@@ -36,15 +36,24 @@ assert set(TEST_NAMES) == set(TESTS)
 
 @dataclass
 class Card:
+    """One strategy (or paper, in Spec) on the board.
+
+    Every card shows a status (``flag``, with an icon picked by ``tone``), and at most one figure:
+    the number that matters for its stage (``fig``, with ``fig_label`` saying what it is).
+    """
+
     key: str
     name: str
     paper: str
-    metric: str
     variants: str
     when: str
     sort_at: datetime
     flag: str = ""
-    tone: str = ""  # ready | running | muted | warn
+    tone: str = "idle"  # ready | running | paper | idle | muted | warn
+    fig: str = ""
+    fig_label: str = ""
+    detail: str = ""
+    detail_warn: bool = False
     href: str = ""
     strategy_id: str = ""
 
@@ -55,6 +64,7 @@ class Column:
     empty: str
     cards: list[Card] = field(default_factory=list)
     gate_before: str = ""
+    env: str = ""  # PAPER | LIVE: which IBKR account the stage trades in
 
 
 @dataclass
@@ -118,6 +128,11 @@ def _plural(n: int, word: str) -> str:
     return f"{n} {word}" + ("" if n == 1 else "s")
 
 
+def _num(value: float | None) -> str:
+    """Two decimals, with a real minus sign; a dash when there's no value."""
+    return "—" if value is None else f"{value:.2f}".replace("-", "\u2212")
+
+
 def build(
     *,
     papers: list,
@@ -165,7 +180,6 @@ def build(
             key=sid,
             name=d.description.removesuffix(".") if d.description else sid,
             paper=paper_label(paper) or (d.paper_id or "No paper"),
-            metric="",
             variants="",
             when=when_label(last, now, tz),
             sort_at=last,
@@ -185,9 +199,9 @@ def build(
             card.href = f"/validations/{running.id}"
         elif sid in promotions:
             prom = promotions[sid]
-            card.flag, card.tone = "Awaiting the paper node (phase 2)", "running"
+            card.flag, card.tone = "Awaiting the paper node (phase 2)", "paper"
             card.href = f"/reports/{prom.get('validation_id')}"
-            card.metric = (
+            card.detail = (
                 f"Promoted {prom['at'][:10]} · Gate 1 · commit {(prom.get('git_commit') or '')[:7]}"
             )
             card.when = when_label(datetime.fromisoformat(prom["at"]), now, tz)
@@ -214,11 +228,12 @@ def build(
 
         if not ok:
             failed = sum(1 for r in rs if r.status == "failed")
-            card.metric = (
-                "No runs yet"
-                if not failed
-                else f"No completed run · {_plural(failed, 'failed run')}"
-            )
+            if not card.flag:
+                card.flag, card.tone = (
+                    ("Not run yet", "idle") if not failed else ("Runs failed", "warn")
+                )
+            card.fig, card.fig_label = "0", "completed runs"
+            card.detail = "No runs yet" if not failed else _plural(failed, "failed run")
             card.variants = "0 variants"
             code.append(card)
             continue
@@ -227,9 +242,10 @@ def build(
         if basis is None:
             ones = [r for r in ok if r.cost_level == "1x"] or ok
             basis = max(ones, key=lambda r: r.created_at)
-        sharpe = (basis.metrics or {}).get("sharpe")
-        shown = "—" if sharpe is None else f"{sharpe:.2f}"
-        card.metric = f"Long-only Sharpe {shown} after costs" + (
+        if not card.flag:
+            card.flag = "Backtested"
+        card.fig = _num((basis.metrics or {}).get("sharpe"))
+        card.fig_label = "Sharpe, long-only, after costs" + (
             " (synthetic)" if basis.synthetic else ""
         )
         backtest.append(card)
@@ -238,23 +254,26 @@ def build(
         if p.status not in ("reading", "spec_written") or p.id in with_strategy:
             continue
         filled, check = spec_status(p.id)
-        state = (
-            ""
-            if check is None
-            else (" · spec check ✓" if check.ok else f" · {_plural(len(check.errors), 'error')}")
-        )
         spec.append(
             Card(
                 key=p.id,
                 name=p.title,
                 paper=paper_label(p),
-                metric=f"Spec {filled} of 5 fields{state}",
+                fig=f"{filled}/5",
+                fig_label="spec fields",
+                detail=(
+                    ""
+                    if check is None
+                    else "Spec check passes"
+                    if check.ok
+                    else f"Spec check: {_plural(len(check.errors), 'error')}"
+                ),
+                detail_warn=check is not None and not check.ok,
                 variants="No runs yet",
                 when=when_label(p.updated_at, now, tz),
                 sort_at=p.updated_at,
                 href=f"/papers/{p.id}",
-                flag="Spec written" if p.status == "spec_written" else "",
-                tone="muted" if p.status == "spec_written" else "",
+                flag="Spec written" if p.status == "spec_written" else "Reading",
             )
         )
 
@@ -278,14 +297,19 @@ def build(
             "Opens after you pass a strategy through Gate 1. Real-time data, IBKR paper account.",
             paper_trading,
             gate_before="GATE 1",
+            env="PAPER",
         ),
         Column(
             "Small live",
             "Opens after a strategy passes Gate 2. Smallest size; fills compared with paper.",
             gate_before="GATE 2",
+            env="LIVE",
         ),
         Column(
-            "Scale up", "Size grows only while live costs match the backtest.", gate_before="GATE 3"
+            "Scale up",
+            "Size grows only while live costs match the backtest.",
+            gate_before="GATE 3",
+            env="LIVE",
         ),
     ]
 

@@ -11,7 +11,7 @@ import yaml
 from paper2prod.backtest.runs import Run
 from paper2prod.research.store import PaperMeta
 from paper2prod.validation.store import Validation, ValidationStore
-from paper2prod.web.pipeline import paper_label, when_label
+from paper2prod.web.pipeline import _num, paper_label, when_label
 
 from .test_web_research import make_client
 
@@ -131,6 +131,19 @@ def validation(client, vid, *, status="ok", eligible=True, done=10, chosen="r1")
         vs.finish(vid, status="ok", result=result, run_ids=[chosen], chosen_params={"shares": 10})
 
 
+def sharpe_fig(value: str) -> str:
+    """The Sharpe figure on a Backtest card."""
+    return (
+        f'<span class="mono">{value}</span>'
+        '<span class="pcard-fig-label">Sharpe, long-only, after costs</span>'
+    )
+
+
+def stat(label: str, n: int) -> str:
+    """One number in the page head's stats."""
+    return f'<dt>{label}</dt><dd class="mono">{n}</dd>'
+
+
 # --- helpers ---------------------------------------------------------------------------------
 
 
@@ -144,6 +157,7 @@ def test_paper_label_and_when_label():
     assert when_label(T0 - timedelta(hours=2), T0, tz) == "2h ago"
     assert when_label(T0 - timedelta(days=2), T0, tz) == "Nov 25"
     assert when_label(T0 - timedelta(days=400), T0, tz) == "Oct 23, 2025"
+    assert (_num(0.5), _num(-0.123), _num(None)) == ("0.50", "\u22120.12", "—")
 
 
 # --- the page --------------------------------------------------------------------------------
@@ -153,9 +167,10 @@ def test_home_is_the_pipeline_with_every_stage_and_gate(client):
     page = client.get("/").text
     assert 'aria-current="page">Pipeline' in page
     for title in ("Spec", "Code", "Backtest", "Paper trading", "Small live", "Scale up"):
-        assert f">{title} <" in page
+        assert f">{title}</h2>" in page
     for gate in ("GATE 1", "GATE 2", "GATE 3"):
         assert gate in page
+    assert 'env-tag-paper">PAPER' in page and page.count('env-tag-live">LIVE') == 2
     assert "Opens after a strategy passes Gate 2" in page and "v0.4" in page
 
 
@@ -165,17 +180,19 @@ def test_cards_land_in_spec_code_and_backtest(client):
     )
     add_paper(client, "Not started", ["Nobody"], "2020")  # To read: not on the pipeline
     page = client.get("/").text
-    assert "A paper I&#39;m reading" in page and "Spec 0 of 5 fields · 6 errors" in page
+    assert "A paper I&#39;m reading" in page and "Reading" in page
+    assert '<span class="mono">0/5</span>' in page and "Spec check: 6 errors" in page
     assert "Not started" not in page
-    assert "Hold through the session" in page and "No runs yet" in page  # Code column
+    assert "Hold through the session" in page and "Not run yet" in page  # Code column
     assert f'href="/papers/{reading}"' in page
 
     run(client, "r1", params={"shares": 10}, sharpe=1.23)
     run(client, "r2", params={"shares": 20}, sharpe=0.5, at=T0 + timedelta(minutes=1))
     run(client, "r3", params={"shares": 20}, status="failed")
     page = client.get("/").text
-    assert "Long-only Sharpe 0.50 after costs" in page and "2 variants" in page
-    assert "3 runs logged" in page and "1 strategy from 1 paper" in page
+    assert sharpe_fig("0.50") in page and "2 variants" in page
+    assert stat("Runs logged", 3) in page and "Runs failed" not in page
+    assert stat("Strategies", 1) in page and stat("Papers", 1) in page
 
 
 def test_validation_flags_and_the_gate_banner(client):
@@ -188,9 +205,12 @@ def test_validation_flags_and_the_gate_banner(client):
     ValidationStore(client.app.state.runs).finish("v-run", status="failed")
     page = client.get("/").text
     assert "Ready for Gate 1" in page and "Gate 1 review waiting" in page
-    assert "met 6 of 7 pass rules" in page and "Replication: Not compared: no target" in page
+    assert (
+        'met <span class="mono">6</span> of' in page
+        and "Replication: Not compared: no target" in page
+    )
     assert 'href="/reports/v-ok"' in page
-    assert "Long-only Sharpe 1.23 after costs" in page  # from the validation's chosen run
+    assert sharpe_fig("1.23") in page  # from the validation's chosen run
 
 
 def test_synthetic_only_and_demo_flags(client, tmp_path):
@@ -217,7 +237,7 @@ def test_rejected_papers_take_their_strategies_with_them(client):
     page = client.get("/").text
     assert "Rejected" in page and "Failed post-publication after costs" in page
     assert 'strategies <span class="mono">hold-session</span>' in page
-    assert "0 strategies from 0 papers" in page
+    assert stat("Strategies", 0) in page and stat("Papers", 0) in page
 
 
 # --- the validation page --------------------------------------------------------------------------

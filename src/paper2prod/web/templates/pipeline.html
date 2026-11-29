@@ -1,50 +1,70 @@
 {% extends "base.html" %}
 {% set nav = 'pipeline' %}
 {% block title %}Pipeline{% endblock %}
+{% macro status_icon(tone) -%}
+{%- if tone == 'ready' -%}
+<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="2" y="2" width="6" height="6" transform="rotate(45 5 5)" fill="currentColor"/></svg>
+{%- elif tone in ('running', 'paper') -%}
+<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="3.5" fill="currentColor"/></svg>
+{%- elif tone == 'warn' -%}
+<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M5 1l4.2 7.6H.8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+{%- else -%}
+<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="3.2" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
+{%- endif -%}
+{%- endmacro %}
 {% block main %}
-<div class="page-head">
+<div class="page-head pipeline-head">
   <div class="grow">
     <h1>Pipeline</h1>
-    <p>{{ n_strategies }} {{ 'strategy' if n_strategies == 1 else 'strategies' }} from {{ n_papers }} {{ 'paper' if n_papers == 1 else 'papers' }} · {{ n_runs }} {{ 'run' if n_runs == 1 else 'runs' }} logged · every move past a gate is yours to make</p>
+    <p>Every move past a gate is yours to make.</p>
   </div>
-  <div class="pipeline-meta small">
-    <span class="faint">Gate rules</span>
-    {% if gates_version %}<span class="mono">v{{ gates_version }}</span> <span class="faint">(proposed)</span>{% else %}<span class="note-warn">config/gates.yaml not found</span>{% endif %}
-  </div>
-  <a class="btn" href="/papers?status=spec_written">New strategy from a paper</a>
+  <dl class="stats">
+    <div><dt>Strategies</dt><dd class="mono">{{ n_strategies }}</dd></div>
+    <div><dt>Papers</dt><dd class="mono">{{ n_papers }}</dd></div>
+    <div><dt>Runs logged</dt><dd class="mono">{{ n_runs }}</dd></div>
+    <div><dt>Gate rules</dt><dd class="mono">{% if gates_version %}v{{ gates_version }} <span class="note">proposed</span>{% else %}<span class="note-warn">config/gates.yaml not found</span>{% endif %}</dd></div>
+  </dl>
+  <a class="btn btn-primary" href="/papers?status=spec_written"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5v9M1.5 6h9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>New strategy from a paper</a>
 </div>
 
 {% for w in waiting %}
-<div class="banner banner-gate" role="status"><span class="gate-mark" aria-hidden="true"></span>
-  <div class="grow"><strong>Gate 1 review waiting.</strong> {{ w.name }} met {{ w.passed }} of {{ w.of }} pass rules.
-    {% if w.reasons %}<ul class="gate-reasons">{% for r in w.reasons %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}</div>
-  <a class="btn btn-small" href="{{ w.href }}">Review →</a>
+<div class="attention" role="status"><span class="gate-mark" aria-hidden="true"></span>
+  <div class="attention-text"><strong>Gate 1 review waiting</strong><span class="sub"> · {{ w.name }} met <span class="mono">{{ w.passed }}</span> of <span class="mono">{{ w.of }}</span> pass rules.{% for r in w.reasons %} {{ r }}{% if not r.endswith('.') %}.{% endif %}{% endfor %}</span></div>
+  <a class="btn btn-accent" href="{{ w.href }}">Review →</a>
 </div>
 {% endfor %}
 {% for p in problems %}
 <div class="banner banner-warn" role="status"><span class="icon" aria-hidden="true">!</span><div class="mono small">{{ p }}</div></div>
 {% endfor %}
 
-<div class="pipeline" role="list" aria-label="Stages">
+<div class="board-wrap">
+<div class="board" role="list" aria-label="Stages">
   {% for col in columns %}
   {% if col.gate_before %}
-  <div class="gate-divider" role="presentation"><span class="gate-mark" aria-hidden="true"></span><span class="gate-label">{{ col.gate_before }}</span></div>
+  <div class="gate-rail" role="presentation"><span class="gate-mark" aria-hidden="true"></span><span class="gate-label">{{ col.gate_before }}</span></div>
   {% endif %}
-  <section class="stage" role="listitem" aria-labelledby="stage-{{ loop.index }}">
-    <h2 class="stage-head" id="stage-{{ loop.index }}">{{ col.title }} <span class="mono faint">{{ col.cards|length }}</span></h2>
+  <section class="lane{% if not loop.first and not col.gate_before %} lane-sep{% endif %}" role="listitem" aria-labelledby="stage-{{ loop.index }}">
+    <div class="lane-head">
+      <span class="lane-num mono" aria-hidden="true">{{ '%02d' % loop.index }}</span>
+      <h2 class="lane-title" id="stage-{{ loop.index }}">{{ col.title }}</h2>
+      {% if col.env %}<span class="env-tag env-tag-{{ col.env|lower }}">{{ col.env }}</span>{% endif %}
+      <span class="lane-count mono">{{ col.cards|length }}</span>
+    </div>
     {% for c in col.cards %}
-    <a class="pcard {% if c.tone %}pcard-{{ c.tone }}{% endif %}" href="{{ c.href }}">
+    <a class="pcard pcard-{{ 'paper-env' if c.tone == 'paper' else c.tone }}" href="{{ c.href }}">
+      <span class="pcard-status">{{ status_icon(c.tone) }}{{ c.flag }}</span>
       <span class="pcard-name">{{ c.name }}</span>
       <span class="pcard-paper">{{ c.paper }}{% if c.strategy_id %} · <span class="mono">{{ c.strategy_id }}</span>{% endif %}</span>
-      <span class="pcard-metric mono">{{ c.metric }}</span>
-      <span class="pcard-foot"><span>{{ c.variants }}</span><span>{{ c.when }}</span></span>
-      {% if c.flag %}<span class="pcard-flag">{{ c.flag }}</span>{% endif %}
+      {% if c.fig %}<span class="pcard-fig"><span class="mono">{{ c.fig }}</span><span class="pcard-fig-label">{{ c.fig_label }}</span></span>{% endif %}
+      {% if c.detail %}<span class="pcard-detail{% if c.detail_warn %} note-warn{% endif %}">{{ c.detail }}</span>{% endif %}
+      <span class="pcard-foot mono"><span>{{ c.variants }}</span><span>{{ c.when }}</span></span>
     </a>
     {% else %}
-    <p class="stage-empty">{{ col.empty }}</p>
+    <p class="lane-empty">{{ col.empty }}</p>
     {% endfor %}
   </section>
   {% endfor %}
+</div>
 </div>
 
 {% if rejected %}
@@ -52,8 +72,10 @@
   <h2 class="h3" id="rejected-h">Rejected <span class="mono faint">{{ rejected|length }}</span></h2>
   <ul>
     {% for r in rejected %}
-    <li><span class="pcard-name">{{ r.name }}</span> <span class="faint">{{ r.paper }}</span>
-      <div class="small">{{ r.reason or 'No reason recorded' }}{% if r.when %} · rejected {{ r.when }}{% endif %}{% if r.strategies %} · strategies <span class="mono">{{ r.strategies|join(', ') }}</span>{% endif %}</div></li>
+    <li><span class="rej-status"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>Rejected</span>
+      <span class="rej-name">{{ r.name }}</span> <span class="muted">{{ r.paper }}</span>
+      <span class="rej-reason">{{ r.reason or 'No reason recorded' }}{% if r.strategies %} · strategies <span class="mono">{{ r.strategies|join(', ') }}</span>{% endif %}</span>
+      {% if r.when %}<span class="rej-when mono">{{ r.when }}</span>{% endif %}</li>
     {% endfor %}
   </ul>
 </section>

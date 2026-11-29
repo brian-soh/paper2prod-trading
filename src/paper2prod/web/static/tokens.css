@@ -1,31 +1,36 @@
 /*
  * Paper2Prod design tokens: one file shared by the static report, the research app and the monitor.
- * Base tokens follow the UI spec (section 4). Tokens marked "from mockups" are colours the mockups
- * use for chips, hover and tinted text that the spec's list didn't name.
- * Dark theme only for now.
+ * The "Ledger" look (design A, Nov 2026): near-black surfaces split by hairlines, Inter for UI,
+ * JetBrains Mono for every number. Tokens marked "from mockups" are colours the mockups use for
+ * chips, hover and tinted text that the spec's list didn't name.
+ * Dark theme only for now. The text tokens (--text to --text-faint) are at least 4.5:1 on --bg,
+ * --surface, --surface-2 and --raised.
  */
 :root {
   /* surfaces */
-  --bg: #0e1013;
-  --surface: #121418;
+  --bg: #0b0c0e;
+  --surface: #111317;
   --surface-2: #15181d;
-  --raised: #1f242c;
-  --border: #262b33;
-  --border-strong: #333a44;
-  --border-control: #4a5260;   /* from mockups: secondary button borders */
-  --divider: #1e2229;
+  --raised: #181b21;
+  --border: #1d2026;
+  --border-strong: #2a2e36;
+  --border-control: #3f4550;   /* from mockups: secondary button borders */
+  --divider: #1a1d22;
+  --board: #0f1114;            /* the Pipeline board: one surface, lanes split by hairlines */
+  --gate-line: #2b3a5c;        /* gate rails and the gate-review strip's border */
+  --attention-bg: #10151f;     /* the gate-review strip */
 
   /* text */
-  --text: #e6e8eb;
-  --text-2: #b7c0cc;
-  --text-muted: #9aa3ad;
-  --text-faint: #7c8591;
+  --text: #ececee;
+  --text-2: #b4b8c0;
+  --text-muted: #8e939c;
+  --text-faint: #838891;
 
   /* interactive */
-  --accent: #8ab4ff;
-  --accent-hover: #b5cfff;     /* from mockups: link hover */
-  --primary-bg: #e6e8eb;
-  --primary-fg: #0e1013;
+  --accent: #7aa2ff;
+  --accent-hover: #a9c2ff;     /* from mockups: link hover */
+  --primary-bg: #ececee;
+  --primary-fg: #0b0c0e;
 
   /* environment bands: PAPER and LIVE must never be confused */
   --env-paper: #a78bfa;
@@ -55,21 +60,22 @@
   /* chart series, fixed order */
   --series-1: #338ced;         /* our strategy (long-only, after costs) */
   --series-2: #e76624;         /* paper's version / comparison */
-  --reference: #7c8591;        /* benchmark, dashed */
+  --reference: #838891;        /* benchmark, dashed */
 
   /* type */
-  --font-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
   --fs-meta: 12px;
   --fs-dense: 13px;
   --fs-body: 14px;
   --fs-section: 16px;
-  --fs-title: 24px;
+  --fs-title: 26px;
   --fs-hero: 34px;
 
   /* shape and spacing (4px grid) */
-  --radius-control: 6px;
-  --radius-card: 8px;
+  --radius-control: 7px;
+  --radius-tile: 8px;           /* cards inside a board or list */
+  --radius-card: 10px;
   --radius-dialog: 12px;
   --space-1: 4px;
   --space-2: 8px;

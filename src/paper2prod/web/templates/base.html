@@ -12,14 +12,14 @@
 </head>
 <body>
 <header class="app-header">
-  <a class="brand" href="/">Paper2Prod <span>Research</span></a>
+  <a class="brand" href="/"><svg class="brand-mark" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="3.5" y="3.5" width="11" height="11" transform="rotate(45 9 9)" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="7" y="7" width="4" height="4" transform="rotate(45 9 9)" fill="currentColor"/></svg>Paper2Prod <span>Research</span></a>
   <nav class="nav" aria-label="Main">
     <a href="/" {% if nav == 'pipeline' %}aria-current="page"{% endif %}>Pipeline</a>
     <a href="/papers" {% if nav == 'library' %}aria-current="page"{% endif %}>Library</a>
     <a href="/reports" {% if nav == 'reports' %}aria-current="page"{% endif %}>Reports</a>
     <a href="/runs" {% if nav == 'runs' %}aria-current="page"{% endif %}>Runs</a>
   </nav>
-  <div class="header-meta">Library <span class="mono">{{ library_display }}/</span> · Data catalog {% if coverage %}<span class="mono">{{ coverage[0] }} → {{ coverage[1] }}</span>{% else %}not built yet{% endif %}</div>
+  <div class="header-meta"><span class="mono">{{ library_display }}/</span>&nbsp;· catalog&nbsp;{% if coverage %}<span class="mono">{{ coverage[0] }} → {{ coverage[1] }}</span>{% else %}not built yet{% endif %}</div>
 </header>
 <main>
 {% block main %}{% endblock %}
