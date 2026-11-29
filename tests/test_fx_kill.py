@@ -13,7 +13,7 @@ from paper2prod.fx import kill as fx_kill
 
 from .test_kill import ACCOUNT, NOW, FakeIb, settings
 
-EURUSD, USDCAD = 12087792, 15016062
+EURUSD, USDCAD, EURGBP = 12087792, 15016062, 12087797
 SCOPE = {"EUR/USD": [EURUSD], "USD/CAD": [USDCAD]}
 
 
@@ -22,7 +22,7 @@ class FakeFxIb(FakeIb):
 
     def __init__(self, fx=None, positions=None, **over):
         super().__init__(positions, **over)
-        ids = {"EUR/USD": EURUSD, "USD/CAD": USDCAD, "GBP/USD": 12345}
+        ids = {"EUR/USD": EURUSD, "USD/CAD": USDCAD, "GBP/USD": 12345, "EUR/GBP": EURGBP}
         for pair, units in (fx or {}).items():
             base, quote = pair.split("/")
             self.rows[ids[pair]] = {
@@ -33,6 +33,7 @@ class FakeFxIb(FakeIb):
                 "shares": units,
             }
         self.fx_placed: list[tuple] = []
+        self.echo_own_orders = False
 
     def place_fx_market(self, con_id, action, units, account, ref):
         self._maybe_fail(f"fxplace:{con_id}")
@@ -41,6 +42,12 @@ class FakeFxIb(FakeIb):
         oid = 100 + len(self.placed)
         self.placed.append((con_id, action, units, account, ref))
         self.fx_placed.append((con_id, action, units))
+        if self.echo_own_orders:
+            # As IBKR does: the placing client is sent its own order back as an open order.
+            row = self.rows[con_id]
+            self.orders.append(
+                {"id": oid, "symbol": row["symbol"], "con_id": con_id, "status": "Submitted"}
+            )
         if self.fills:
             row = self.rows[con_id]
             row["shares"] = Decimal(str(row["shares"])) + (units if action == "BUY" else -units)
@@ -209,8 +216,12 @@ def test_stocks_and_forex_are_each_closed_by_their_own_rule(tmp_path):
     assert ib.units(12345) == 5_000  # a pair the forex node doesn't trade is not its to close
     assert [s.step for s in rep.steps if s.step.endswith("positions")] == [
         "positions",
+        "other forex positions",
         "forex positions",
     ]
+    assert "GBP/USD 5000" in step(rep, "other forex positions").detail  # said, never touched
+    # The forex node didn't see the kill's fill: the report says how to set its book flat.
+    assert "p2p node --asset fx reconcile --clear" in step(rep, "forex book").detail
 
 
 def test_the_stock_rule_never_sees_a_forex_row_even_with_all(tmp_path):
@@ -254,3 +265,47 @@ def test_whatever_the_book_and_ibkr_say_the_kill_only_ever_reduces(tmp_path, see
     if rep.ok:
         assert flat or not agreed
         assert flat  # a report that says ok means IBKR shows nothing left in the node's pairs
+
+
+# --- found by the review --------------------------------------------------------------------------
+
+
+def test_two_pairs_with_the_same_first_currency_are_both_closed(tmp_path):
+    """The kill's own closing order for EUR/USD comes back from IBKR as an open order in "EUR".
+    It must not be taken for somebody else's order in EUR/GBP."""
+    scope = SCOPE | {"EUR/GBP": [EURGBP]}
+    s = project(tmp_path, book={"EUR/USD": 100_000, "EUR/GBP": 50_000}, scope=scope)
+    ib = FakeFxIb({"EUR/USD": 100_000, "EUR/GBP": 50_000})
+    ib.echo_own_orders = True
+    rep = run(tmp_path, ib, settings=s)
+    assert sorted(ib.fx_placed) == [(EURUSD, "SELL", 100_000), (EURGBP, "SELL", 50_000)]
+    assert ib.units(EURUSD) == 0 and ib.units(EURGBP) == 0 and rep.ok
+
+
+def test_a_forex_position_outside_the_nodes_contracts_is_always_said(tmp_path):
+    s = project(tmp_path, book={})
+    rep = run(tmp_path, FakeFxIb({"GBP/USD": 5_000}), settings=s)
+    assert rep.ok and "GBP/USD 5000" in step(rep, "other forex positions").detail
+    # With --all it is something the kill was asked to deal with and didn't: not ok.
+    ib = FakeFxIb({"GBP/USD": 5_000})
+    rep = run(tmp_path, ib, settings=s, close_all=True)
+    assert not rep.ok and ib.fx_placed == [] and rep.left[0]["symbol"] == "GBP/USD"
+    # A forex folder with no contracts file and no book, and IBKR holding a pair: said too.
+    bare = project(tmp_path / "bare", scope=None)
+    ib = FakeFxIb({"EUR/USD": 100_000})
+    rep = run(tmp_path / "bare", ib, settings=bare)
+    assert ib.fx_placed == [] and "EUR/USD 100000" in step(rep, "other forex positions").detail
+
+
+def test_files_that_do_not_make_sense_close_nothing(tmp_path):
+    twice = {"EUR/USD": [EURUSD], "USD/CAD": [EURUSD]}  # one contract under two pairs
+    s = project(tmp_path, book={"EUR/USD": 100_000, "USD/CAD": 100_000}, scope=twice)
+    ib = FakeFxIb({"EUR/USD": 100_000})
+    rep = run(tmp_path, ib, settings=s)
+    assert ib.fx_placed == [] and not rep.ok
+    assert "one contract under two pairs" in step(rep, "forex positions").detail
+    for bad in (True, "100000", 1.5):
+        s = project(tmp_path / str(bad), book={"EUR/USD": bad})
+        ib = FakeFxIb({"EUR/USD": 100_000})
+        rep = run(tmp_path / str(bad), ib, settings=s)
+        assert ib.fx_placed == [] and not rep.ok, bad

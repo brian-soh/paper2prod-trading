@@ -136,15 +136,15 @@ class Actions:
         runs_it = strategy in (snap.get("strategies") or {}) if isinstance(snap, dict) else False
         return [self.fx_dirs] if runs_it else [self.dirs]
 
-    def _command(self, who: str, action: str, *, after: int = 0, **kw: Any) -> str:
-        """Queue one command for each node it is meant for, and return the first one's ID.
+    def _command(self, who: str, action: str, *, after: int = 0, **kw: Any) -> tuple[str, ...]:
+        """Queue one command for each node it is meant for, and return every one's ID, so each
+        node's answer is followed: one node accepting must not hide another refusing.
         ``after`` orders commands sent together: a node reads them by ID, and the ID starts
         with the time to the microsecond."""
-        ids = [
+        return tuple(
             self._command_to(dirs, who, action, after=after + n * 10, **kw)
             for n, dirs in enumerate(self._dirs_for(kw.get("strategy")) or [self.dirs])
-        ]
-        return ids[0]
+        )
 
     def _command_to(
         self, dirs: NodeDirs, who: str, action: str, *, after: int = 0, **kw: Any
@@ -173,27 +173,27 @@ class Actions:
 
     def halt(self, who: str, note: str = "") -> Sent:
         self._node_answers()
-        return Sent("halt entries", (self._command(who, "halt_entries", note=note),))
+        return Sent("halt entries", self._command(who, "halt_entries", note=note))
 
     def pause(self, who: str, strategy: str, note: str = "") -> Sent:
         if not strategy:
             raise ActionError("name the strategy to pause")
         self._node_answers()
-        cid = self._command(who, "pause", strategy=strategy, note=note)
-        return Sent(f"pause {strategy}", (cid,))
+        ids = self._command(who, "pause", strategy=strategy, note=note)
+        return Sent(f"pause {strategy}", ids)
 
     def halt_and_cancel(self, who: str) -> Sent:
         self._node_answers()
         ids = (
-            self._command(who, "halt_entries", note="kill switch: halt and cancel"),
-            self._command(who, "cancel_all", after=1),
+            *self._command(who, "halt_entries", note="kill switch: halt and cancel"),
+            *self._command(who, "cancel_all", after=1),
         )
         return Sent("halt and cancel orders", ids)
 
     def flatten_all(self, who: str) -> Sent:
         self._node_answers()
-        cid = self._command(who, "flatten_all", note="kill switch: halt, cancel and close all")
-        return Sent("halt, cancel and close all", (cid,))
+        ids = self._command(who, "flatten_all", note="kill switch: halt, cancel and close all")
+        return Sent("halt, cancel and close all", ids)
 
     def kill_started(self) -> datetime | None:
         """When the monitor last started the kill script (kept on disk, for both ports)."""
@@ -249,7 +249,7 @@ class Actions:
         cid = self._command(
             who, "resume_autopaused", strategy=strategy, confirm=confirm, note=note.strip()
         )
-        return Sent(f"resume {strategy}", (cid,))
+        return Sent(f"resume {strategy}", cid)
 
     def clear_reconciliation(self, who: str, session: str, note: str) -> Sent:
         """Clear the mismatch the page showed, and only that one."""

@@ -243,6 +243,39 @@ def test_halt_and_flatten_from_the_monitor_reach_both_nodes_and_only_reduce(rig)
     }
 
 
+def test_each_nodes_answer_is_followed_so_one_ack_cannot_hide_a_reject(rig):
+    from urllib.parse import parse_qs, urlsplit
+
+    rig.session()
+    fx = fx_node(rig)
+    response = rig.post("/paper/halt", client=rig.phone)
+    ids = parse_qs(urlsplit(response.headers["location"]).query)["cmd"][0].split(",")
+    assert len(ids) == 2  # one per node, both on the page
+    stock_id = rig.commands_sent()[0]["id"]
+    fx_id = next(i for i in ids if i != stock_id)
+    now = rig.now
+    commands.write_ack(rig.dirs, stock_id, commands.Outcome(True, "halted"), now)
+    commands.write_ack(fx, fx_id, commands.Outcome(False, "not in this forex day"), now)
+    assert rig.actions.command_status(stock_id)["state"] == "ack"
+    status = rig.actions.command_status(fx_id)
+    assert status["state"] == "reject" and "forex day" in status["reason"]
+
+
+def test_the_forex_heartbeat_is_watched_even_before_its_first_snapshot(tmp_path):
+    rig = FxRig(tmp_path / "node" / "paper")
+    rig.step()
+    rig.fx_session(beat_ago=600)
+    (rig.fx / "snapshot.json").unlink()  # the node died before it ever wrote one
+    rig.step(2)
+    assert len([t for t in titles(rig) if t.startswith("FOREX node:")]) == 1
+    # A session left unclosed long ago, with no snapshot, is not an outage now.
+    old = FxRig(tmp_path / "old" / "paper")
+    old.step()
+    (old.fx / "state.json").write_text(json.dumps({"session": "2024-01-02", "closed": False}))
+    old.step(2)
+    assert old.ntfy.sent == []
+
+
 def test_with_only_the_forex_node_up_a_halt_goes_to_it_alone(rig):
     fx = fx_node(rig)  # no stock session at all
     assert rig.post("/paper/halt", client=rig.phone).status_code == 303

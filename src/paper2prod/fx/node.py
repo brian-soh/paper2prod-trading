@@ -329,12 +329,15 @@ class FxNodeCore(NodeCore):
         """(the kill script fired during this forex day, it is closing positions itself). The
         kill is for the whole account, so a marker in the stock node's folder counts as well."""
         fired = closing = False
+        _open, close = self.calendar.open_close(self.session)
+        # Any kill since the last forex day ended counts for this one: a node started before
+        # the open must not begin trading at the open because the kill came a little earlier.
+        since = self.calendar.open_close(self.calendar.previous_session(self.session))[1]
         for root in (self.dirs.root, self.dirs.root.parent / "paper"):
             marker = kill.read_marker(root)
             if marker is None:
                 continue
-            open_, close = self.calendar.open_close(self.session)
-            if open_ <= marker[0] <= close:
+            if since < marker[0] <= close:
                 fired, closing = True, closing or marker[1]
         return fired, closing
 
@@ -532,6 +535,7 @@ class FxNodeCore(NodeCore):
             return self.state.sessions[self.session.isoformat()]
         self.closing()
         self._check_autopause()
+        self._safely("book check", self._check_book)  # once more: nothing ticks after this
         positions: dict[str, int] = {}
         ran: dict[str, Any] = {}
         for sid, strategy in self.strategies.items():

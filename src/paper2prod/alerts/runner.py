@@ -223,10 +223,16 @@ class Alerter:
         state = _read(self.fx_root / "state.json") or {}
         session = state.get("session")
         snap = _read(self.fx_root / "snapshot.json") or {}
-        over = True
-        if snap.get("session") == session:
+        try:
+            if snap.get("session") != session:
+                raise ValueError("no snapshot for this session")
+            over = now > datetime.fromisoformat(str(snap.get("close")))
+        except (TypeError, ValueError):
+            # No snapshot to say when the forex day ends (it may never have been written): the
+            # session is still watched, for the two days around the date it is named by.
             try:
-                over = now > datetime.fromisoformat(str(snap.get("close")))
+                named = datetime.fromisoformat(str(session)).date()
+                over = abs((now.date() - named).days) > 1
             except (TypeError, ValueError):
                 over = True
         if not isinstance(session, str) or state.get("closed") is not False or over:

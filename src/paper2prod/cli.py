@@ -1946,6 +1946,52 @@ def node_unpause(
     typer.echo(f"{PAPER}  {strategy} is no longer paused by hand (from the next start).")
 
 
+def _clear_forex(dirs, note: str, now) -> None:
+    """Clear what blocks the forex node's next session: an uncleared reconciliation mismatch,
+    a book that still records a position, or both. It needs a note, and it is kept.
+
+    The forex book is the node's record of what it holds. It can be left showing a position
+    the account no longer has: the kill script closed it, or you closed it in IBKR. Clearing
+    says you have looked and the account holds no forex position of the node's, so each pair's
+    tally starts again from zero. The balances are kept as they are.
+    """
+    import json
+
+    from paper2prod.fx.node import book_path
+    from paper2prod.node import reconcile
+    from paper2prod.node.state import load_state, read_json, save_state, write_json
+
+    if not note.strip():
+        typer.echo(f"{PAPER}  ERROR  clearing needs a --note saying what you found", err=True)
+        raise typer.Exit(code=1)
+    did = False
+    if reconcile.blocking(dirs) is not None:
+        rec = reconcile.clear(dirs, note, now)
+        typer.echo(f"{PAPER}  cleared the {rec.session} mismatch: {rec.cleared['note']}")
+        did = True
+    for mode in ("orders", "shadow"):
+        path = book_path(dirs, mode)
+        data = read_json(path)
+        if not data or not data.get("positions"):
+            continue
+        record = {"at": now.isoformat(), "book": mode, "was": data["positions"], "note": note}
+        with (dirs.root / "book-cleared.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps(record) + "\n")
+        typer.echo(f"{PAPER}  forex book ({mode}): {data['positions']} set to flat")
+        data["positions"] = {}
+        write_json(path, data)
+        did = True
+    if not did:
+        typer.echo(
+            f"{PAPER}  ERROR  nothing to clear: no mismatch is waiting and the forex book is flat",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    state = load_state(dirs.state)
+    state.positions = {}
+    save_state(dirs.state, state)
+
+
 @node_app.command("reconcile")
 def node_reconcile(
     clear: Annotated[bool, typer.Option("--clear", help="Clear the blocking mismatch.")] = False,
@@ -1959,6 +2005,9 @@ def node_reconcile(
     from paper2prod.node.state import load_state, save_state
 
     dirs = _node_dirs(_settings_or_exit())
+    if clear and fx:
+        _clear_forex(dirs, note, datetime.now(UTC))
+        return
     if clear:
         try:
             rec = reconcile.clear(dirs, note, datetime.now(UTC))
@@ -1971,20 +2020,6 @@ def node_reconcile(
         state.positions = {}
         save_state(dirs.state, state)
         typer.echo(f"{PAPER}  cleared the {rec.session} mismatch: {rec.cleared['note']}")
-        if fx:
-            # Our forex book is the record of what the node holds. Clearing says you have
-            # looked and the account holds no forex position of the node's: the pair tallies
-            # start again from zero. The balances are kept as they are.
-            from paper2prod.fx.node import book_path
-            from paper2prod.node.state import read_json, write_json
-
-            for mode in ("orders", "shadow"):
-                path = book_path(dirs, mode)
-                data = read_json(path)
-                if data and data.get("positions"):
-                    typer.echo(f"{PAPER}  forex book ({mode}): {data['positions']} set to flat")
-                    data["positions"] = {}
-                    write_json(path, data)
         return
     rec = reconcile.blocking(dirs) or reconcile.latest(dirs)
     if rec is None:

@@ -52,7 +52,13 @@ def read_book_positions(root: Path) -> dict[str, int] | None:
         return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return {str(p): int(u) for p, u in (data.get("positions") or {}).items() if int(u)}
+        out = {}
+        for pair, units in (data.get("positions") or {}).items():
+            if isinstance(units, bool) or not isinstance(units, int):
+                return None  # not a book this script wrote: don't guess what it means
+            if units:
+                out[str(pair)] = units
+        return out
     except (OSError, ValueError, TypeError, AttributeError):
         return None
 
@@ -64,6 +70,7 @@ def close_fx(
     account: str,
     scope: dict[str, list[int]] | None,
     book: dict[str, int] | None,
+    close_all: bool = False,
     fill_wait: float = 20.0,
     sleep: Callable[[float], None] = time.sleep,
 ) -> None:
@@ -100,6 +107,17 @@ def close_fx(
         )
         return
     by_id = {cid: pair for pair, ids in scope.items() for cid in ids}
+    if sum(len(ids) for ids in scope.values()) != len(by_id):
+        # One contract under two pairs: each would be closed against the same position.
+        rep.steps.append(
+            Step(
+                "forex positions",
+                False,
+                "the forex node's contracts file lists one contract under two pairs, so "
+                "nothing was closed: check the account in IBKR",
+            )
+        )
+        return
     try:
         rows = cash_rows()
     except Exception as exc:
@@ -107,8 +125,29 @@ def close_fx(
         return
     ibkr = {p.get("con_id"): Decimal(str(p["shares"])) for p in rows if p.get("con_id") in by_id}
 
+    # A forex position IBKR shows in a contract the forex node doesn't trade is not the
+    # node's, and this rule never closes it. It is always said; under --all it is "left".
+    others = [p for p in rows if p.get("con_id") not in by_id and Decimal(str(p["shares"])) != 0]
+    for p in others:
+        if close_all:
+            left(
+                _name(p),
+                p["shares"],
+                "not closed: it is not in a contract the forex node trades. Close it in IBKR",
+            )
+    if others:
+        shown = ", ".join(f"{_name(p)} {p['shares']}" for p in others)
+        rep.steps.append(
+            Step(
+                "other forex positions",
+                not close_all,
+                f"IBKR also shows {shown}, in contracts the forex node doesn't trade: not touched",
+            )
+        )
+
     targets: dict[int, tuple[str, Decimal]] = {}
     closing: list[tuple[Closed, int]] = []
+    placed: set[int] = set()  # this kill's own closing orders, which IBKR reports back as open
     for pair in sorted(set(book) | {by_id[c] for c, v in ibkr.items() if v != 0}):
         ids = scope.get(pair) or []
         ours = Decimal(book.get(pair, 0))
@@ -138,9 +177,9 @@ def close_fx(
         if why is None:
             try:
                 if any(
-                    o.get("con_id") == con_id or o.get("symbol") == pair.split("/")[0]
+                    o.get("con_id") == con_id
                     for o in session.open_orders()
-                    if o.get("status") not in GONE
+                    if o.get("status") not in GONE and o.get("id") not in placed
                 ):
                     why = "not closed: an order in it is still open, and a second could overshoot"
                 else:
@@ -164,6 +203,7 @@ def close_fx(
         targets[con_id] = (pair, theirs)
         try:
             order.order_id = session.place_fx_market(con_id, action, units, account, FX_REF)
+            placed.add(order.order_id)
             closing.append((order, con_id))
         except Exception as exc:
             order.problem = f"order not placed: {exc}"
@@ -214,6 +254,18 @@ def close_fx(
             left(order.symbol, order.shares, order.problem)
     mine = [c for c in rep.closed if "/" in c.symbol]
     filled = [c for c in mine if c.status == "Filled"]
+    if filled:
+        # The forex node didn't see these fills, so its book still shows the positions.
+        rep.steps.append(
+            Step(
+                "forex book",
+                True,
+                "the forex node's book still records what was just closed ("
+                + ", ".join(c.symbol for c in filled)
+                + "). Check the account in IBKR, then set the book flat with: "
+                'uv run p2p node --asset fx reconcile --clear --note "closed by the kill script"',
+            )
+        )
     still = [item for item in rep.left if "/" in str(item.get("symbol"))]
     rep.steps.append(
         Step(

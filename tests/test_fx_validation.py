@@ -630,6 +630,18 @@ def test_a_book_that_is_not_flat_blocks_the_next_session_until_cleared(env, monk
     # node's without it.
     monkeypatch.setattr("paper2prod.cli._settings_or_exit", lambda: settings)
     monkeypatch.chdir(env)
+    # After the kill script (or you, in IBKR) closed what the book still records, the book is
+    # set flat by a typed command with a note, and the next session can start.
+    path.write_text(json.dumps(book | {"positions": {"EUR/USD": 5000}}))
+    clear = ["node", "--asset", "fx", "reconcile", "--clear"]
+    assert CliRunner().invoke(cli_app, clear).exit_code == 1  # no note
+    done = CliRunner().invoke(cli_app, [*clear, "--note", "closed by the kill script"])
+    assert done.exit_code == 0 and "set to flat" in done.output
+    saved = json.loads(path.read_text())
+    assert saved["positions"] == {} and saved["balances"] == book["balances"]  # balances kept
+    kept = json.loads((dirs.root / "book-cleared.jsonl").read_text().splitlines()[0])
+    assert kept["was"] == {"EUR/USD": 5000} and kept["note"] == "closed by the kill script"
+    assert CliRunner().invoke(cli_app, [*clear, "--note", "again"]).exit_code == 1  # nothing left
     fx_session(env)  # a session on record
     status = CliRunner().invoke(cli_app, ["node", "--asset", "fx", "status"])
     assert status.exit_code == 0 and DAY.isoformat() in status.output

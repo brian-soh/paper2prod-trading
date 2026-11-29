@@ -17,6 +17,7 @@ from paper2prod.node import commands
 from paper2prod.node.events import read_events, verify
 from paper2prod.settlement import SettledCash
 
+from . import fx_helpers as fx
 from . import fx_node_harness as h
 from .fx_helpers import USDCAD
 
@@ -346,6 +347,24 @@ def test_the_kill_marker_stops_entries_and_a_closing_kill_stops_everything(tmp_p
     closing = session(tmp_path / "c", plan, at=[(IN + 10, fire(True))])
     assert closing.fills() == [("buy", 60_000)]  # the node sends nothing more: the kill closes
     assert closing.core.close()["clean"] is False
+
+
+def test_a_kill_fired_before_the_forex_day_opens_still_stops_it(tmp_path):
+    """The node is started ahead of the open. A kill in that gap must stop the day that is
+    about to begin, not only one fired after the open."""
+    r = h.runnable(tmp_path, params={"plan": [[IN, "buy", 60_000]]})
+    open_ = fx.fx_calendar().open_close(h.SESSION)[0]
+    stock = tmp_path / "data" / "node" / "paper"
+    # In the daily break: after the previous forex day closed, before this one opens.
+    kill.write_marker(stock, open_ - timedelta(minutes=5), closes=False)
+    s = h.run(h.start(tmp_path, [r], h.risk_config(SID)))
+    assert s.fills() == [] and "kill script" in s.core.risk.halted
+    # One from before the previous forex day ended is history, and stops nothing.
+    old = tmp_path / "old"
+    r = h.runnable(old, params={"plan": [[IN, "buy", 60_000]]})
+    kill.write_marker(old / "data" / "node" / "paper", open_ - timedelta(days=2), closes=True)
+    s = h.run(h.start(old, [r], h.risk_config(SID)))
+    assert s.fills()[0] == ("buy", 60_000)
 
 
 def test_the_backstop_closes_what_a_stuck_strategy_leaves(tmp_path, monkeypatch):

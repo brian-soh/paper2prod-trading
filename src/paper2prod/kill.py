@@ -498,7 +498,9 @@ class _StocksOnly:
         return [p for p in self._session.positions_detail() if p.get("sec_type") != "CASH"]
 
 
-def _close_forex(session, rep: KillReport, root: Path, account: str | None, cancel_only) -> None:
+def _close_forex(
+    session, rep: KillReport, root: Path, account: str | None, cancel_only, close_all=False
+) -> None:
     """Run the forex rule set after the stock one, once the cancel is out and the account is
     confirmed. A failure here is a reported step, never an exception."""
     confirmed = rep.cancel_sent and any(s.step == "account" and s.ok for s in rep.steps)
@@ -514,6 +516,7 @@ def _close_forex(session, rep: KillReport, root: Path, account: str | None, canc
             account=gw.require_paper_account(session.accounts(), account),
             scope=scope,
             book=book,
+            close_all=close_all,
         )
     except Exception as exc:
         rep.steps.append(Step("forex positions", False, f"the forex rule failed: {exc!r}"))
@@ -568,7 +571,7 @@ def kill(
             cancel_only=cancel_only,
             now=lambda: at,
         )
-        _close_forex(session, rep, root, paper.account_id, cancel_only)
+        _close_forex(session, rep, root, paper.account_id, cancel_only, close_all)
     finally:
         with contextlib.suppress(Exception):
             session.close()

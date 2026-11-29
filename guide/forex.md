@@ -229,6 +229,20 @@ Closing a pair does not bring the account back to your base currency: the trades
 as a balance in the pair's quote currency. The report lists the account's cash balances and
 converts nothing.
 
+**After a kill closes a forex pair**, the forex node's book still records the position: the
+node never saw that fill. The next forex session will not start on a book that isn't flat, and
+the kill report says so. Check the account in IBKR, then set the book flat with a typed note:
+
+```sh
+uv run p2p node --asset fx reconcile --clear --note "closed by the kill script"
+```
+
+That sets each pair's tally to zero, keeps the balances as they are, and keeps the note. Use the
+same command after closing a forex position yourself in IBKR.
+
+A forex position IBKR shows in a contract the forex node doesn't trade is never touched. The
+report always lists it, and with `--all` it counts as left.
+
 The stock rule is unchanged and never sees a forex position.
 
 ## Alerts and the monitor

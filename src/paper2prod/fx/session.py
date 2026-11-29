@@ -1,6 +1,6 @@
 """One forex paper session, start to finish: checks, trade, flatten, close.
 
-``p2p node run --asset fx`` handles one forex day and exits. It is a separate process from the
+``p2p node --asset fx run`` handles one forex day and exits. It is a separate process from the
 stock node, with its own IBKR client ID and its own folder (``data/node/paper-fx/``). The steps
 mirror the stock node's (``paper2prod.node.session``):
 
@@ -65,17 +65,21 @@ def require_fx_config(settings: Settings, risk: RiskConfig | None) -> ForexRisk:
         raise NodeError(
             "config/risk.yaml doesn't exist: copy config/risk.example.yaml and set your own values"
         )
-    unset = risk.forex.missing() + settings.forex.missing() + settings.node.missing()
-    for name in ("margin_rate",):
-        if getattr(settings.forex, name) is None:
-            unset.append(f"forex.{name}")
+    in_settings = settings.forex.missing() + settings.node.missing()
+    if settings.forex.margin_rate is None:
+        in_settings.append("forex.margin_rate")
     if not paper.account_id:
-        unset.append("ibkr.paper.account_id")
+        in_settings.append("ibkr.paper.account_id")
     if paper.restart_time is None:
         # Without it the node can't tell whether a session would run through the restart.
-        unset.append("ibkr.paper.restart_time")
+        in_settings.append("ibkr.paper.restart_time")
+    unset = []  # both files have a forex section, so say which file each value belongs in
+    if risk.forex.missing():
+        unset.append("in config/risk.yaml: " + ", ".join(risk.forex.missing()))
+    if in_settings:
+        unset.append("in config/settings.yaml: " + ", ".join(in_settings))
     if unset:
-        raise NodeError("set these before the forex node can start: " + ", ".join(unset))
+        raise NodeError("set these before the forex node can start: " + "; ".join(unset))
     if settings.node.flatten_grace_seconds >= settings.forex.flatten_lead_minutes * 60:
         raise NodeError(
             "node.flatten_grace_seconds must be shorter than forex.flatten_lead_minutes, or the "
@@ -215,6 +219,8 @@ def run_fx_checks(
             ok, detail = fn()
         except gw.GatewayError as exc:
             ok, detail = False, str(exc)
+        except Exception as exc:  # anything unexpected is a failed check, not a crash
+            ok, detail = False, f"the check itself failed ({exc!r})"
         add(name, ok, detail, blocking=blocking)
 
     # 1. Gateway and account.
@@ -299,7 +305,9 @@ def run_fx_checks(
             book.flat,
             "every pair's position is zero"
             if book.flat
-            else f"our records show {open_pairs}: close it and reconcile before trading",
+            else f"our records show {open_pairs}. Check the account in IBKR; once it holds no "
+            "forex position of the node's, set the book flat with "
+            '`p2p node --asset fx reconcile --clear --note "..."`',
         )
         residue = book.residue()
         if residue:
@@ -397,7 +405,7 @@ def run_fx_checks(
             "No uncleared reconciliation mismatch",
             False,
             f"{waiting.session} didn't reconcile: review it, then "
-            '`p2p node reconcile --asset fx --clear --note "..."`',
+            '`p2p node --asset fx reconcile --clear --note "..."`',
         )
     return out
 
