@@ -367,7 +367,12 @@ def ib_session(host: str, port: int, client_id: int, timeout: float = 15.0) -> S
             self._put(reqId, ("end",))
 
         def position(self, account, contract, position, avgCost):
-            self._put(-10, ("row", (account, contract.symbol, position, avgCost)))
+            # ``positions()`` is what the stock node's checks and reconciliation read, by
+            # symbol. IBKR reports a forex pair as a position named by its first currency
+            # ("EUR"): not a stock, and the forex node's business, so it is left out of those
+            # rows. ``positions_detail()`` below still carries every row, forex included.
+            if contract.secType != "CASH":
+                self._put(-10, ("row", (account, contract.symbol, position, avgCost)))
             self.position_details.append(
                 {
                     "account": account,
@@ -390,6 +395,9 @@ def ib_session(host: str, port: int, client_id: int, timeout: float = 15.0) -> S
                     {
                         "id": orderId,
                         "symbol": contract.symbol,
+                        "sec_type": contract.secType,
+                        "currency": contract.currency,
+                        "con_id": contract.conId,
                         "action": order.action,
                         "qty": order.totalQuantity,
                         "type": order.orderType,
@@ -616,6 +624,35 @@ def ib_session(host: str, port: int, client_id: int, timeout: float = 15.0) -> S
                 self.ib.progress.pop(oid, None)
             order = Order()
             order.action, order.orderType, order.totalQuantity = action, "MKT", shares
+            order.tif, order.transmit, order.orderRef, order.account = "DAY", True, ref, account
+            self.ib.placeOrder(oid, contract, order)
+            self.ib.next_id = oid + 1
+            return oid
+
+        def place_fx_market(
+            self, con_id: int, action: str, units: int, account: str, ref: str
+        ) -> int:
+            """A market order for a whole number of units of a spot forex pair, in the exact
+            contract IBKR reported the position in, on its forex venue. Used by the kill
+            script's forex rule to close a position, and by nothing else."""
+            if action not in ("BUY", "SELL") or units <= 0 or not account or not con_id:
+                raise GatewayError(
+                    "a closing order needs BUY or SELL, units above 0, an account, a contract ID"
+                )
+            from ibapi.contract import Contract
+
+            contract = Contract()
+            contract.conId, contract.exchange = int(con_id), "IDEALPRO"
+            with self.ib.status_changed:
+                asked = self.ib.next_id
+            self.ib.reqIds(1)
+            time.sleep(0.3)
+            oid = max(self.ib.next_id or 0, asked or 0)
+            with self.ib.status_changed:  # nothing stale may be read as this order's status
+                self.ib.status.pop(oid, None)
+                self.ib.progress.pop(oid, None)
+            order = Order()
+            order.action, order.orderType, order.totalQuantity = action, "MKT", units
             order.tif, order.transmit, order.orderRef, order.account = "DAY", True, ref, account
             self.ib.placeOrder(oid, contract, order)
             self.ib.next_id = oid + 1

@@ -160,6 +160,29 @@ day, and the node does not trade through it. So:
 - a session that would still be running at the restart does not start: start the forex node
   after it.
 
+If a position is still open when a restart is a minute away, the node stops and raises a
+critical alert rather than run through it.
+
+### Before a session starts
+
+`p2p node --asset fx check` runs these, read-only. One blocking failure and nothing starts.
+
+- The gateway is up, on the paper account, and the clock agrees with IBKR's.
+- The forex day has a window left, and no gateway restart falls inside the session.
+- Quotes arrive for each traded pair and each pair that converts it (real-time for paper
+  orders; delayed is shadow only).
+- **The forex book is flat.**
+- **IBKR has no forex order left open in a traded pair** (one left by an earlier run would
+  fill with nothing watching it: cancel it with `uv run p2p kill --cancel-only`).
+- **IBKR's pair position agrees with the book.** In shadow mode a difference is a note. With
+  paper orders on it blocks: the trading engine takes IBKR's figure as its starting position
+  when it connects, and the node will not start from a figure its own book doesn't record.
+- The kill script's self-test passes, and no earlier reconciliation mismatch is uncleared.
+
+While a session runs, the node sells only what its own book records. A position that only IBKR
+reports is never treated as the node's to close; the disagreement halts entries and raises a
+critical alert.
+
 ### The order gate
 
 Every order passes the forex order gate before it can leave the process:
@@ -183,6 +206,41 @@ record.** IBKR's pair-style forex position is shown beside them as a cross-check
 bookmark kept apart from the cash balances, it depends on an account setting, and it can be
 edited by hand. IBKR's cash balances are shown but not compared, because the account is shared
 with the stock node.
+
+## The kill script and forex
+
+`uv run p2p kill` is for the whole paper account. Its global cancel removes every open order,
+forex included, and either node stops when it sees the kill's marker.
+
+Closing forex positions follows its own rule, beside the stock one. The kill script may be
+running because the node is dead, so it has two figures for each pair and trusts neither alone:
+
+- the forex node's **book** (built from the fills the node saw, but possibly missing its last
+  one), and
+- IBKR's **pair position** (a bookmark that depends on an account setting and can be edited by
+  hand).
+
+A pair is closed only where **both agree on the direction**, for the **smaller** of the two
+sizes, in the very contract IBKR reported. That can only reduce what is held. Where they
+disagree, or only one shows a position, nothing is sent and the report lists the pair as left
+for you to close in IBKR.
+
+Closing a pair does not bring the account back to your base currency: the trades' result stays
+as a balance in the pair's quote currency. The report lists the account's cash balances and
+converts nothing.
+
+The stock rule is unchanged and never sees a forex position.
+
+## Alerts and the monitor
+
+- **Alerts.** `p2p alerts run` also reads the forex node's event log and watches its heartbeat
+  while its session is open. Every forex alert says FOREX, and its amounts are in your base
+  currency. A forex day that ends with a position still on the book is a critical alert.
+- **Monitor.** `/paper` shows the forex node under the same PAPER band: whether it is live, its
+  result, equity and leverage, each currency's balance and exposure, what is left in other
+  currencies, its strategies, positions and orders. **Halt** and the kill sheet's **cancel** and
+  **flatten** go to both nodes when both are up; a pause goes to the node that runs the
+  strategy. The out-of-band kill covers the account.
 
 ## Data
 

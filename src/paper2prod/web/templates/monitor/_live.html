@@ -235,6 +235,78 @@
   </section>
 </div>
 {% endif %}
+
+{% if v.forex %}
+{% set f = v.forex %}
+{# The forex node: a second process, under the same PAPER band. Read-only. #}
+<section class="card forex" aria-labelledby="forex-h">
+  <h2 id="forex-h"><span class="shape shape-{% if f.status == 'live' %}good{% elif f.status == 'stale' %}critical{% else %}muted{% endif %}" aria-hidden="true"></span>Forex node · PAPER{% if f.mode %} ({{ f.mode }}){% endif %}</h2>
+  {% if f.status == 'stale' %}
+  <div class="banner banner-critical" role="alert">
+    <div class="banner-title"><span class="shape shape-critical" aria-hidden="true"></span>The forex node is not live</div>
+    <div class="banner-text">{{ (f.why or 'it has stopped reporting')|capitalize }}. Last heartbeat <span class="mono">{{ f.heartbeat }}</span>. Its numbers below are old and may be wrong. The out-of-band kill covers forex too.</div>
+  </div>
+  {% endif %}
+  {% if f.unclosed %}
+  <div class="banner banner-critical" role="alert">
+    <div class="banner-title"><span class="shape shape-critical" aria-hidden="true"></span>The forex session <span class="mono">{{ f.unclosed }}</span> never closed</div>
+    <div class="banner-text">The forex node stopped before it flattened and reconciled. Check the account's forex positions and cash balances in IBKR.</div>
+  </div>
+  {% endif %}
+  {% if f.halted %}
+  <div class="banner banner-serious" role="status">
+    <div class="banner-title"><span class="shape shape-serious" aria-hidden="true"></span>Forex entries are halted</div>
+    <div class="banner-text">{{ f.halted }}</div>
+  </div>
+  {% endif %}
+  {% if f.status == 'none' %}
+  <p class="none">The forex node has not run yet.</p>
+  {% elif not f.has_data %}
+  <p class="none">No forex session is open.{% if f.last_session %} Last session <span class="mono">{{ f.last_session.date }}</span>: {{ 'clean' if f.last_session.clean else 'not clean' }}, {{ 'reconciled' if f.last_session.reconciled else 'not reconciled' }}, {{ 'flat' if f.last_session.flat else 'NOT FLAT' }}.{% endif %}</p>
+  {% else %}
+  <p class="as-of">Forex day <span class="mono">{{ f.session }}</span> · {% if f.status == 'live' %}numbers as of{% else %}not live, last known as of{% endif %} <span class="mono">{{ f.as_of }}</span> · data <span class="mono">{{ f.data }}</span> · flatten <span class="mono">{{ f.flatten }}</span> · every amount in <span class="mono">{{ f.currency }}</span></p>
+  <div class="tiles data">
+    {% for t in f.tiles %}
+    <div class="tile card"><div class="tile-label">{{ t.label }}</div><div class="tile-value mono tone-{{ t.tone }}">{{ t.value }}</div></div>
+    {% endfor %}
+  </div>
+  <ul class="status-list">
+    <li>{% if f.flat %}<span class="shape shape-good" aria-hidden="true"></span><span class="tone-good">Flat: no pair position</span>{% else %}<span class="shape shape-serious" aria-hidden="true"></span><span>Holding a position</span>{% endif %}</li>
+    {% for b in f.balances %}<li><span class="label">Balance</span> <span class="mono">{{ b.currency }} {{ b.amount }}</span></li>{% endfor %}
+    {% for r in f.residue %}<li><span class="label">Left in {{ r.currency }}, not converted</span> <span class="mono">{{ r.amount }}</span></li>{% endfor %}
+    {% for e in f.exposure %}<li><span class="label">Exposure to {{ e.currency }}</span> <span class="mono">{{ e.value }}</span></li>{% endfor %}
+  </ul>
+  {% if f.strategies %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Forex strategy</th><th>Pair</th><th>State</th><th class="num">Today</th><th class="num">Units</th><th class="num">Fills</th><th class="num">Blocked</th></tr></thead>
+      <tbody class="mono">
+        {% for r in f.strategies %}
+        <tr><td>{{ r.id }}</td><td>{{ r.pair }}</td><td>{{ r.state }}</td><td class="num tone-{{ r.tone }}">{{ r.today }}</td><td class="num">{{ r.position }}</td><td class="num">{{ r.fills }}</td><td class="num">{{ r.blocked }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+  {% if f.positions %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Pair</th><th class="num">Units</th><th class="num">Last</th><th class="num">Value</th></tr></thead>
+      <tbody class="mono">{% for p in f.positions %}<tr><td>{{ p.pair }}</td><td class="num">{{ p.units }}</td><td class="num">{{ p.last }}</td><td class="num">{{ p.value }}</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+  {% endif %}
+  {% if f.orders %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Pair</th><th>Side</th><th class="num">Units</th><th class="num">Filled</th><th>Type</th><th>Status</th></tr></thead>
+      <tbody class="mono">{% for o in f.orders %}<tr><td>{{ o.pair }}</td><td>{{ o.side }}</td><td class="num">{{ o.units }}</td><td class="num">{{ o.filled }}</td><td>{{ o.type }}</td><td>{{ o.status }}</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+  {% endif %}
+  {% endif %}
+</section>
+{% endif %}
 </div>
 {% if nav is not defined %}
 {# Only in the polled response: refresh the header's health items too, so they never go stale. #}

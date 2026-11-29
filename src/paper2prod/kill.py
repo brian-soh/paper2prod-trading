@@ -13,6 +13,8 @@ What it does, in this order:
    cancel** at once: every open order, whichever client placed it. Only then check that the
    configured account is among them; if it isn't, stop there.
 3. Wait for the open orders to clear.
+   Forex positions are closed by the forex rule set afterwards (``paper2prod.fx.kill``): a
+   pair is closed only where the forex node's book and IBKR's own figure agree.
 4. Close each stock position the account holds **in a contract the node trades**, in whatever
    currency: a market order opposite to the position, for exactly its size, in the very
    contract IBKR reported it in. The same symbol in another listing is not the node's and is
@@ -482,6 +484,41 @@ def fallback_client_id(ids) -> int:
     return candidate
 
 
+class _StocksOnly:
+    """The kill session as the stock rule sees it: everything, less the account's forex
+    (CASH) position rows, which belong to the forex rule set."""
+
+    def __init__(self, session) -> None:
+        self._session = session
+
+    def __getattr__(self, name: str):
+        return getattr(self._session, name)
+
+    def positions_detail(self) -> list[dict[str, Any]]:
+        return [p for p in self._session.positions_detail() if p.get("sec_type") != "CASH"]
+
+
+def _close_forex(session, rep: KillReport, root: Path, account: str | None, cancel_only) -> None:
+    """Run the forex rule set after the stock one, once the cancel is out and the account is
+    confirmed. A failure here is a reported step, never an exception."""
+    confirmed = rep.cancel_sent and any(s.step == "account" and s.ok for s in rep.steps)
+    if cancel_only or not confirmed:
+        return
+    try:
+        from paper2prod.fx import kill as fx_kill
+
+        scope, book = fx_kill.forex_scope(root)
+        fx_kill.close_fx(
+            session,
+            rep,
+            account=gw.require_paper_account(session.accounts(), account),
+            scope=scope,
+            book=book,
+        )
+    except Exception as exc:
+        rep.steps.append(Step("forex positions", False, f"the forex rule failed: {exc!r}"))
+
+
 def kill(
     settings: Settings,
     base: Path,
@@ -521,14 +558,17 @@ def kill(
             save_report(root, failed)
         raise
     try:
+        # The stock rule is handed the account without its forex rows: it closes stocks, by
+        # contract ID, exactly as before. Forex has its own rule set (paper2prod.fx.kill).
         rep = run_kill(
-            session,
+            _StocksOnly(session),
             account=paper.account_id,
             symbols=read_symbols(root),
             close_all=close_all,
             cancel_only=cancel_only,
             now=lambda: at,
         )
+        _close_forex(session, rep, root, paper.account_id, cancel_only)
     finally:
         with contextlib.suppress(Exception):
             session.close()

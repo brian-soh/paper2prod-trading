@@ -118,6 +118,8 @@ class Reader:
         self.settings = settings
         self.root = kill.node_root(settings, base)
         self.dirs = NodeDirs(self.root)
+        # The forex node is a second process with its own folder beside the stock node's.
+        self.fx_dirs = NodeDirs(self.root.parent / "paper-fx")
         self.calendar = TradingCalendar.from_settings(settings)
         self.risk = risk
         self.now = now
@@ -253,6 +255,179 @@ class Reader:
         except Exception:
             return False
 
+    # --- the forex node ---------------------------------------------------------------------------
+
+    def _fx_status(self, now: datetime) -> dict[str, Any]:
+        """Whether the forex node is reporting: the same test as the stock node's, on its own
+        files. A forex day is named by the date it closes on, so "open now" is read from the
+        node's own state and the close time in its snapshot, not from today's date."""
+        snap = _read(self.fx_dirs.snapshot)
+        state = _read(self.fx_dirs.state) or {}
+        beat = _read(self.fx_dirs.heartbeat) or {}
+        session = state.get("session") if isinstance(state.get("session"), str) else None
+        if snap is not None and snap.get("session") != session:
+            snap = None
+        limit = self.settings.monitor.heartbeat_stale_seconds
+        beat_age = self._age(beat.get("ts"), now) if beat.get("session") == session else None
+        phase = beat.get("phase") if beat.get("phase") in ("starting", "closing") else "running"
+        allowed = max(limit, PHASE_ALLOWANCE_SECONDS) if phase != "running" else limit
+        snap_age = self._age(snap.get("as_of"), now) if snap else None
+        over = None
+        if snap is not None:
+            try:
+                over = now > datetime.fromisoformat(str(snap.get("close")))
+            except (TypeError, ValueError):
+                over = None
+        open_now = bool(session) and state.get("closed") is False and over is not True
+        why = None
+        if not session:
+            status = "none"
+        elif not open_now:
+            status = "closed"
+        elif beat_age is None or beat_age > allowed or beat_age < -CLOCK_SLACK_SECONDS:
+            status, why = "stale", "the forex node has stopped reporting"
+        elif snap is not None and (snap_age is None or snap_age > allowed):
+            status, why = "stale", "the forex node's figures have stopped updating"
+        else:
+            status = "live"
+        return {
+            "status": status,
+            "why": why,
+            "snap": snap,
+            "state": state,
+            "session": session,
+            "beat_age": beat_age,
+            "unclosed": session if state.get("closed") is False and over is True else None,
+        }
+
+    def forex_is_live(self) -> bool:
+        try:
+            return self._fx_status(self.now())["status"] == "live"
+        except Exception:
+            return False
+
+    def forex(self) -> dict[str, Any] | None:
+        """The forex node's panel on /paper, or None when no forex node has ever run here.
+        Read-only. Every amount is in the account's base currency, as the node wrote it."""
+        if not self.fx_dirs.root.exists():
+            return None
+        try:
+            return self._forex(self.now())
+        except Exception as exc:
+            return {
+                "status": "stale",
+                "why": f"its files can't be read ({type(exc).__name__})",
+                "has_data": False,
+            }
+
+    def _forex(self, now: datetime) -> dict[str, Any]:
+        st = self._fx_status(now)
+        snap, state = st["snap"], st["state"]
+        view: dict[str, Any] = {
+            "status": st["status"],
+            "why": st["why"],
+            "session": st["session"],
+            "unclosed": st["unclosed"],
+            "heartbeat": ago(st["beat_age"]) if st["beat_age"] is not None else "none",
+            "has_data": snap is not None,
+        }
+        last = None
+        sessions = state.get("sessions") if isinstance(state.get("sessions"), dict) else {}
+        if sessions:
+            day = sorted(sessions)[-1]
+            s = sessions[day] if isinstance(sessions[day], dict) else {}
+            last = {
+                "date": day,
+                "mode": s.get("mode"),
+                "clean": s.get("clean") is True,
+                "reconciled": s.get("reconciled") is True,
+                "flat": s.get("flat") is True,
+                "residue": s.get("residue") if isinstance(s.get("residue"), dict) else {},
+            }
+        view["last_session"] = last
+        if snap is None:
+            return view
+        cur = str(snap.get("currency") or "")
+
+        def money(value: Any, *, signed: bool = False) -> str:
+            d = _dec(value)
+            if d is None:
+                return "—"
+            sign = "+" if signed and d > 0 else ("\u2212" if d < 0 else "")
+            return f"{sign}{cur} {abs(d):,.2f}"
+
+        def table(name: str) -> list[dict[str, Any]]:
+            rows = snap.get(name)
+            return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+
+        def mapping(name: str) -> dict[str, Any]:
+            return snap.get(name) if isinstance(snap.get(name), dict) else {}
+
+        view |= {
+            "mode": snap.get("mode"),
+            "data": snap.get("data"),
+            "currency": cur,
+            "as_of": self.clock(snap.get("as_of"), "%b %-d %H:%M:%S"),
+            "flatten": self.clock(snap.get("flatten"), "%a %H:%M"),
+            "close": self.clock(snap.get("close"), "%a %H:%M"),
+            "halted": snap.get("halted"),
+            "flat": snap.get("flat") is True,
+            "tiles": [
+                {
+                    "label": "Forex today, after costs",
+                    "value": money(snap.get("day_result"), signed=True),
+                    "tone": tone_of(snap.get("day_result")),
+                },
+                {"label": "Forex equity", "value": money(snap.get("equity")), "tone": "muted"},
+                {
+                    "label": "Leverage",
+                    "value": f"{snap.get('leverage') or '—'} of {snap.get('max_leverage') or '—'}",
+                    "tone": "muted",
+                },
+            ],
+            "balances": [{"currency": c, "amount": str(v)} for c, v in mapping("balances").items()],
+            "residue": [{"currency": c, "amount": str(v)} for c, v in mapping("residue").items()],
+            "exposure": [
+                {"currency": c, "value": money(v, signed=True)}
+                for c, v in mapping("exposure").items()
+            ],
+            "strategies": [
+                {
+                    "id": str(sid),
+                    "state": str(s.get("state")),
+                    "pair": str(s.get("symbol")),
+                    "today": money(s.get("today"), signed=True),
+                    "tone": tone_of(s.get("today")),
+                    "position": s.get("position"),
+                    "fills": s.get("fills"),
+                    "blocked": s.get("blocked"),
+                }
+                for sid, s in mapping("strategies").items()
+                if isinstance(s, dict)
+            ],
+            "positions": [
+                {
+                    "pair": str(p.get("symbol")),
+                    "units": p.get("units"),
+                    "last": p.get("last") or "—",
+                    "value": money(p.get("value")),
+                }
+                for p in table("positions")
+            ],
+            "orders": [
+                {
+                    "pair": str(o.get("symbol")),
+                    "side": str(o.get("side")),
+                    "units": o.get("units"),
+                    "filled": o.get("filled"),
+                    "type": str(o.get("type")),
+                    "status": str(o.get("status")),
+                }
+                for o in table("orders")
+            ],
+        }
+        return view
+
     def paper(self) -> dict[str, Any]:
         """The monitor page's view. If anything in the node's files can't be made sense of,
         the page still comes up, marked as not live, with the kill switch in reach."""
@@ -293,6 +468,7 @@ class Reader:
             "last_session": None,
             "kill": self.kill_layers("stale", None),
             "has_data": False,
+            "forex": self.forex(),
         }
 
     def _paper(self) -> dict[str, Any]:
@@ -339,6 +515,7 @@ class Reader:
             "last_session": self._last_session(state),
             "kill": self.kill_layers(status, beat_age),
             "has_data": snap is not None,
+            "forex": self.forex(),
         }
         if status == "stale":
             silent = beat_age if beat_age is not None and beat_age > limit else st["snap_age"]

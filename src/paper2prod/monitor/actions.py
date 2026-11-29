@@ -81,6 +81,7 @@ class Actions:
         self.base = Path(base).resolve()
         self.root = kill.node_root(settings, self.base)
         self.dirs = NodeDirs(self.root)
+        self.fx_dirs = NodeDirs(self.root.parent / "paper-fx")  # the forex node's own folder
         self.folder = self.root.parents[1] / "monitor"
         self.now = now
         self.reader = reader
@@ -103,21 +104,51 @@ class Actions:
         """A command only means something to a node that is there to read it. If it isn't,
         say so now and point at the kill script, instead of leaving a command in the inbox
         for a node that might come back hours later and carry it out."""
-        if self.reader is not None and not self.reader.node_is_live():
+        if self.reader is not None and not self._targets():
             raise ActionError(
                 "The trading node isn't answering, so it can't do this. Use the out-of-band "
                 "kill; it doesn't need the node."
             )
-        waiting = len(commands.pending(self.dirs))
+        waiting = max(len(commands.pending(d)) for d in (self._targets() or [self.dirs]))
         if waiting >= MAX_UNANSWERED:
             raise ActionError(
                 f"The node hasn't answered {waiting} commands yet, so no more are queued. "
                 "If it is stuck, use the out-of-band kill."
             )
 
+    def _targets(self) -> list[NodeDirs]:
+        """The nodes a command goes to: each one that is answering now. The stock node and the
+        forex node are separate processes; a halt, a cancel or a flatten is meant for the whole
+        paper account, so it goes to both when both are up. Each only ever reduces risk."""
+        if self.reader is None:
+            return [self.dirs]
+        out = [self.dirs] if self.reader.node_is_live() else []
+        if getattr(self.reader, "forex_is_live", lambda: False)():
+            out.append(self.fx_dirs)
+        return out
+
+    def _dirs_for(self, strategy: str | None) -> list[NodeDirs]:
+        """A command about one strategy goes to the node that runs it."""
+        targets = self._targets()
+        if strategy is None or len(targets) < 2:
+            return targets
+        snap = read_json(self.fx_dirs.snapshot) or {}
+        runs_it = strategy in (snap.get("strategies") or {}) if isinstance(snap, dict) else False
+        return [self.fx_dirs] if runs_it else [self.dirs]
+
     def _command(self, who: str, action: str, *, after: int = 0, **kw: Any) -> str:
-        """Queue one command. ``after`` orders commands sent together: the node reads them by
-        ID, and the ID starts with the time to the microsecond."""
+        """Queue one command for each node it is meant for, and return the first one's ID.
+        ``after`` orders commands sent together: a node reads them by ID, and the ID starts
+        with the time to the microsecond."""
+        ids = [
+            self._command_to(dirs, who, action, after=after + n * 10, **kw)
+            for n, dirs in enumerate(self._dirs_for(kw.get("strategy")) or [self.dirs])
+        ]
+        return ids[0]
+
+    def _command_to(
+        self, dirs: NodeDirs, who: str, action: str, *, after: int = 0, **kw: Any
+    ) -> str:
         if kw.get("strategy") is not None and not STRATEGY_ID.fullmatch(kw["strategy"]):
             raise ActionError("that isn't a strategy ID")
         if len(kw.get("note") or "") > MAX_NOTE:
@@ -127,9 +158,10 @@ class Actions:
             cmd = commands.new_command(action, user=who, now=when, **kw)
         except commands.CommandError as exc:
             raise ActionError(str(exc)) from exc
-        self._audit(who, action, command=cmd["id"], **{k: v for k, v in kw.items() if v})
+        node = "forex" if dirs is self.fx_dirs else "stock"
+        self._audit(who, action, command=cmd["id"], node=node, **{k: v for k, v in kw.items() if v})
         try:
-            commands.send(self.dirs, cmd)
+            commands.send(dirs, cmd)
         except OSError as exc:
             raise ActionError(
                 f"The command could not be written ({exc}). Use the out-of-band kill if you "
@@ -248,11 +280,15 @@ class Actions:
         if not commands._ID.fullmatch(command_id or ""):
             return {"id": "", "state": "unknown", "reason": "not a command ID"}
         try:
-            ack = commands.read_ack(self.dirs, command_id)
+            ack = commands.read_ack(self.dirs, command_id) or commands.read_ack(
+                self.fx_dirs, command_id
+            )
         except (OSError, ValueError):
             return {"id": command_id, "state": "unknown", "reason": "its answer can't be read"}
         if not isinstance(ack, dict):
-            sent = (self.dirs.commands / f"{command_id}.json").exists()
+            sent = any(
+                (d.commands / f"{command_id}.json").exists() for d in (self.dirs, self.fx_dirs)
+            )
             return {"id": command_id, "state": "waiting" if sent else "unknown", "reason": ""}
         state = ack.get("result") if ack.get("result") in ("ack", "reject") else "unknown"
         return {"id": command_id, "state": state, "reason": str(ack.get("reason", ""))[:300]}

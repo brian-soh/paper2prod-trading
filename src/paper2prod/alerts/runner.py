@@ -69,6 +69,7 @@ class Alerter:
     ntfy: Ntfy
     now: Callable[[], datetime] = lambda: datetime.now(UTC)
     port_open: Callable[[str, int], bool] | None = None
+    fx_root: Path | None = None  # the forex node's folder, data/node/paper-fx, when watched
 
     def __post_init__(self) -> None:
         missing = self.settings.alerts.missing()
@@ -105,9 +106,11 @@ class Alerter:
     def step(self) -> None:
         """One pass. A part that fails is skipped this time and never stops the others."""
         now = self.now()
-        for part in (self._read_events, self._watch_kill):
+        # The forex log first: the stock read is what ends the first run's "don't replay".
+        for part in (self._read_fx_events, self._read_events, self._watch_kill):
             self._safely(part)
         self._safely(self._watch_session, now)
+        self._safely(self._watch_fx_session, now)
         self._safely(self._take_acks, now)
         self._safely(self._deliver, now)
         self._safely(self._save, now)
@@ -130,22 +133,31 @@ class Alerter:
             self.seen = [*self.seen[-200:], alert.id]
             self._raise(alert)
 
+    def _read_fx_events(self) -> None:
+        """The forex node's event log, read the same way as the stock node's."""
+        if self.fx_root is not None:
+            self._read_log(self.fx_root / "events", "fx/", rules.from_fx_event)
+
     def _read_events(self) -> None:
-        folder = self.root / "events"
+        self._read_log(self.root / "events", "", rules.from_event)
+        self._first_run = False
+
+    def _read_log(self, folder: Path, prefix: str, to_alert) -> None:
         files = sorted(folder.glob("*.jsonl")) if folder.exists() else []
-        for path in files:
+        for file in files:
+            path, name = file, prefix + file.name
             try:
                 size = path.stat().st_size
-                if self._sizes.get(path.name) == size and path.name in self.cursor:
+                if self._sizes.get(name) == size and name in self.cursor:
                     continue  # nothing was appended since the last pass
                 text = path.read_bytes().decode("utf-8", "replace")
-                self._sizes[path.name] = size
+                self._sizes[name] = size
             except OSError:
                 continue
             # Only lines the node has finished writing: one seen half-written would be
             # counted as handled and its alert never sent.
             lines = text.split("\n")[:-1]
-            done = self.cursor.get(path.name)
+            done = self.cursor.get(name)
             if done is None:
                 # First sight of this file. On the alerter's very first run, history is not
                 # replayed to the phone; after that, a new session's file is read from its start.
@@ -154,16 +166,17 @@ class Alerter:
                 done = 0  # the file is shorter than before: it was replaced, so read it again
             for line in lines[done:]:
                 try:
-                    alert = rules.from_event(json.loads(line))
+                    alert = to_alert(json.loads(line))
                 except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
                     alert = None
                 if alert is not None:
                     self._raise(alert)
-            self.cursor[path.name] = len(lines)
-        self._first_run = False
-        # Old sessions' files are never appended to again: forget cursors of files that are gone.
-        names = {f.name for f in files}
-        self.cursor = {k: v for k, v in self.cursor.items() if k in names}
+            self.cursor[name] = len(lines)
+        # Old sessions' files are never appended to again: forget cursors of files that are
+        # gone (this log's only: the other node's cursors carry its own prefix).
+        names = {prefix + f.name for f in files}
+        mine = (lambda k: k.startswith(prefix)) if prefix else (lambda k: "/" not in k)
+        self.cursor = {k: v for k, v in self.cursor.items() if not mine(k) or k in names}
 
     def _watch_session(self, now: datetime) -> None:
         """While today's session is open: the node's heartbeat, and the gateway's port."""
@@ -173,7 +186,8 @@ class Alerter:
         if not isinstance(session, str) or state.get("closed") is not False or session != today:
             # No session open today (a session left unclosed on an earlier day is the node's
             # restart to deal with, not an outage now): whatever was down is no longer watched.
-            for what in list(self.outage):
+            # (The stock node's own outages only: the forex node's are watched separately.)
+            for what in [w for w in self.outage if not w.startswith("fx-")]:
                 self._recovered(what, None)
             return
         beat = _read(self.root / "heartbeat.json") or {}
@@ -199,6 +213,40 @@ class Alerter:
                 self._down("gateway", rules.gateway_down(session, where, now.isoformat()))
             else:
                 self._recovered("gateway", rules.gateway_back(session, now.isoformat()))
+
+    def _watch_fx_session(self, now: datetime) -> None:
+        """While the forex node's session is open: its heartbeat. A forex day is named by the
+        date it closes on, so "open" is read from the node's own files: its state says the
+        session hasn't closed, and its snapshot says when the forex day ends."""
+        if self.fx_root is None:
+            return
+        state = _read(self.fx_root / "state.json") or {}
+        session = state.get("session")
+        snap = _read(self.fx_root / "snapshot.json") or {}
+        over = True
+        if snap.get("session") == session:
+            try:
+                over = now > datetime.fromisoformat(str(snap.get("close")))
+            except (TypeError, ValueError):
+                over = True
+        if not isinstance(session, str) or state.get("closed") is not False or over:
+            self._recovered("fx-heartbeat", None)
+            return
+        beat = _read(self.fx_root / "heartbeat.json") or {}
+        since, silent = "none", None
+        if beat.get("session") == session:
+            try:
+                silent = (now - datetime.fromisoformat(beat["ts"])).total_seconds()
+                since = str(beat["ts"])
+            except (KeyError, ValueError, TypeError):
+                silent = None
+        limit = self.settings.alerts.heartbeat_critical_seconds
+        if beat.get("phase") in ("starting", "closing"):
+            limit = max(limit, STARTING_ALLOWANCE_SECONDS)
+        if silent is None or silent > limit:
+            self._down("fx-heartbeat", rules.fx_heartbeat_lost(session, since, silent))
+        else:
+            self._recovered("fx-heartbeat", rules.fx_heartbeat_back(session, since))
 
     def _down(self, what: str, alert: Alert) -> None:
         """Raise one alert for this outage; later passes of the same outage raise nothing."""

@@ -81,6 +81,55 @@ def from_event(event: dict[str, Any]) -> Alert | None:
     return None
 
 
+def from_fx_event(event: dict[str, Any]) -> Alert | None:
+    """The alert for one line of the FOREX node's event log. Every one says "FOREX", and
+    amounts carry the currency the node wrote (the account's base currency)."""
+    kind, p = event.get("kind"), event.get("payload") or {}
+    alert_id = f"fx-{event.get('session')}-{event.get('seq')}"
+    mode = "shadow" if event.get("mode") == "shadow" else "paper"
+    tag = f"PAPER FOREX ({mode})"
+    if kind == "risk" and p.get("action") == "block":
+        text = (
+            f"{_who(event)}{str(p.get('side', '')).upper()} {p.get('requested')} units of "
+            f"{p.get('symbol')} blocked ({p.get('rule')})"
+        )
+        return Alert(alert_id, "warning", f"{tag} risk block", f"{text}: {p.get('reason')}")
+    if kind == "fill":
+        sim = " (simulated)" if p.get("simulated") else ""
+        text = (
+            f"{_who(event)}{str(p.get('side', '')).upper()} {p.get('shares')} units of "
+            f"{p.get('symbol')} at {p.get('price')}{sim}"
+        )
+        return Alert(alert_id, "info", f"{tag} fill", text)
+    if kind == "node" and p.get("event") == "closed":
+        cur = p.get("currency") or ""
+        lines = [
+            f"{sid}: {cur} {s.get('result')} · {s.get('fills')} fills · "
+            f"{'flat' if s.get('flat') else 'NOT FLAT'}"
+            for sid, s in (p.get("strategies") or {}).items()
+        ]
+        for currency, amount in (p.get("residue") or {}).items():
+            lines.append(f"left in {currency}: {amount} (not converted)")
+        lines.append("clean" if p.get("clean") else "not clean")
+        level = "info" if p.get("flat", True) else "critical"
+        return Alert(alert_id, level, f"{tag} daily result", "\n".join(lines))
+    plain = from_event(event)  # node alerts and delayed data read the same for both nodes
+    if plain is None:
+        return None
+    title = plain.title.replace("PAPER (", "PAPER FOREX (", 1)
+    return Alert(alert_id, plain.level, title, plain.text)
+
+
+def fx_heartbeat_lost(session: str, since: str, seconds: float | None) -> Alert:
+    lost = heartbeat_lost(session, since, seconds)
+    return Alert(f"fx-{lost.id}", lost.level, f"FOREX node: {lost.title}", lost.text)
+
+
+def fx_heartbeat_back(session: str, at: str) -> Alert:
+    back = heartbeat_back(session, at)
+    return Alert(f"fx-{back.id}", back.level, f"FOREX node: {back.title}", back.text)
+
+
 def heartbeat_lost(session: str, since: str, seconds: float | None) -> Alert:
     """One alert per outage: the ID carries the last heartbeat, so an acknowledgement of an
     earlier outage can never silence a later one."""

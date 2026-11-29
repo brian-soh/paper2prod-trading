@@ -2135,6 +2135,8 @@ def _alerter():
             settings,
             Ntfy.from_env(),
             port_open=gw.port_open,
+            # The forex node's folder, beside the stock node's: its events and heartbeat too.
+            fx_root=kill.node_root(settings, Path.cwd()).parent / "paper-fx",
         )
     except (AlertError, NtfyError) as exc:
         typer.echo(f"ERROR  {exc}", err=True)
