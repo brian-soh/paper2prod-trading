@@ -15,8 +15,8 @@ in the account's base currency. Every number is yours to fill; none is a default
 
 - ``none``: no commission, no odd-lot penalty, and market orders fill at the midpoint.
 - ``1x``: commission with its minimum, the odd-lot penalty, and the spread from the quotes.
-- ``2x``: double commission, double the penalty, another half spread on market orders, plus a
-  one-tick slip (set in the fill model).
+- ``2x``: double commission, double the penalty, another half spread on every fill (limit
+  orders included), plus a one-tick slip on market orders (set in the fill model).
 """
 
 from __future__ import annotations

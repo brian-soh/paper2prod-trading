@@ -26,8 +26,8 @@ section; every value is yours and none has a default:
 - **Daily loss**: once the account's equity has fallen ``max_daily_loss`` below where the
   forex day opened, new entries are halted for the rest of the day.
 - **Price band**: a limit price more than ``price_band_pct`` from the mid is blocked.
-- **Stale quote**: a market entry is blocked when the pair's latest quote is older than
-  ``max_quote_age_seconds``.
+- **Stale quote**: an entry is blocked when the latest quote of the pair, or of any pair used to
+  convert it to the base currency, is older than ``max_quote_age_seconds``.
 - **No rate, no entry**: when a currency can't be converted to the base currency (no quote yet
   for the pair that links them), nothing can be measured, so the entry is blocked.
 - **Manual halt / pause**: the monitor's halt-entries and pause-strategy flags.
@@ -123,7 +123,11 @@ class FxRiskLayer:
     # --- facts the strategies report -------------------------------------------------------------
 
     def on_session_open(self, session: date) -> None:
-        """A new forex day: the daily result and any daily-loss halt start over."""
+        """A new forex day: the daily result and any daily-loss halt start over. Every
+        strategy reports the open, and a strategy can start part-way through a day: a second
+        report of the same day changes nothing, so it can't lift a halt."""
+        if session == self._day.session:
+            return
         self._day = _Day(session=session)
         self._opening_equity()
 
@@ -338,6 +342,14 @@ class FxRiskLayer:
                 "order rate",
                 f"{recent} orders in the last minute (max {cfg.max_orders_per_minute})",
             )
+        # Every figure below rests on the pair's quote and on the quotes of the pairs that
+        # convert it to the base currency: none of them may be old, for any kind of entry.
+        for needed in self._pairs_behind(pair):
+            seen = self._quote_at.get(needed.symbol)
+            age = (at - seen).total_seconds() if seen else None
+            if age is None or age > cfg.max_quote_age_seconds:
+                shown = "no quote yet" if age is None else f"quote {age:.0f}s old"
+                return block("stale quote", f"{needed}: {shown} (max {cfg.max_quote_age_seconds}s)")
         mid = self.rates.mid(pair)
         if limit is not None:
             if abs(limit - mid) / mid > cfg.price_band_pct:
@@ -345,14 +357,6 @@ class FxRiskLayer:
                     "price band", f"limit {limit} is more than {cfg.price_band_pct:.2%} from {mid}"
                 )
             price = limit
-        else:
-            seen = self._quote_at.get(pair.symbol)
-            age = (at - seen).total_seconds() if seen else None
-            if age is None or age > cfg.max_quote_age_seconds:
-                shown = "no quote yet" if age is None else f"quote {age:.0f}s old"
-                return block(
-                    "stale quote", f"{shown} (max {cfg.max_quote_age_seconds}s) for a market order"
-                )
 
         # Shrinks. Everything is in the base currency; ``value`` is one unit's worth of it.
         value = self._unit_value(pair, price)
@@ -410,6 +414,17 @@ class FxRiskLayer:
                 r = (abs(before) + cap) / abs(step)
             room = r if room is None else min(room, r)
         return Decimal("Infinity") if room is None else room
+
+    def _pairs_behind(self, pair: Pair) -> list[Pair]:
+        """The pair itself and every pair used to convert its two currencies to the base."""
+        from paper2prod.fx.rates import route
+
+        out = [pair]
+        for ccy in pair.currencies:
+            for step, _ in route(ccy, self.base, self.rates.pairs) or []:
+                if step not in out:
+                    out.append(step)
+        return out
 
     def check_exit(self, strategy: str, pair: Pair, units: int, *, at: datetime) -> FxDecision:
         """An order that reduces a position: always allowed."""

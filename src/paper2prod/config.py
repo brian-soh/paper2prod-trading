@@ -424,6 +424,8 @@ class ForexSettings(_Strict):
             raise ValueError("daily_break_start must be before daily_break_end")
         if a and b and r and not (a <= r <= b):
             raise ValueError("roll_time must fall inside the daily break")
+        if self.week_close and r and self.week_close.split(" ")[1] > r:
+            raise ValueError("week_close can't be later in the day than roll_time")
         return self
 
     def missing(self) -> list[str]:

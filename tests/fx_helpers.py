@@ -104,12 +104,19 @@ from paper2prod.fx.strategy import Paper2ProdFxConfig, Paper2ProdFxStrategy
 class ScriptedConfig(Paper2ProdFxConfig, frozen=True):
     plan: list = []
     every_day: bool = True
+    on_cancel: list = []  # an action to take each time one of its orders is cancelled
 
 
 class Scripted(Paper2ProdFxStrategy):
     def on_session_open(self, session):
         self.done = set()
         self.first = getattr(self, "first", session)
+
+    def on_order_canceled(self, event):
+        if self.config.on_cancel:
+            action, units, *rest = self.config.on_cancel
+            limit = Decimal(str(rest[0])) if rest else None
+            getattr(self, action)(int(units), limit=limit)
 
     def on_minute(self, bid, ask):
         if not self.config.every_day and self.session != self.first:

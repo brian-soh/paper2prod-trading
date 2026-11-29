@@ -391,3 +391,50 @@ def test_the_run_page_and_its_chart_show_a_forex_run_in_its_own_currency(world):
     # A Saturday is not a forex day.
     assert "not a forex session" in client.get(f"/runs/{run_.id}/chart/2024-05-25").text
     assert len(fills) == 20
+
+
+# --- found by the order-path review ---------------------------------------------------------------
+
+
+def test_nothing_the_strategy_does_during_a_flatten_can_hold_it_back(world):
+    """Long, with an entry and an exit resting far from the market. At flatten time both are
+    cancelled, and on each cancel the strategy tries to rest a new exit. If that were allowed,
+    the close-out would wait for it for ever and the position would be carried past the close."""
+    plan = [[IN, "buy", 100_000], [IN + 1, "buy", 10_000, 0.5], [IN + 2, "sell", 50_000, 2.0]]
+    run_, fills, daily = run(world, plan, every_day=False, on_cancel=["sell", 50_000, 2.0])
+    # First cancel: refused, a flatten is in progress. Second cancel: the close-out has just
+    # gone out for the whole position, so there is nothing left for an exit to close.
+    assert run_.metrics["blocked_orders"] == {
+        "flatten in progress": 1,
+        "exit larger than the position": 1,
+    }
+    assert positions(fills) == [100_000, 0] and fills[-1]["tag"] == "forced_flatten"
+    assert daily[0]["position"] == 0 and run_.metrics["not_flat_sessions"] == 0
+
+
+def test_an_entry_right_after_a_flatten_waits_for_the_flatten(world):
+    # A resting entry, then flatten and a new entry in the same minute: the new entry is refused
+    # until the cancel is confirmed and the position is closed.
+    plan = [[IN, "buy", 50_000], [IN + 1, "buy", 30_000, 0.5], [IN + 2, "flatten"]]
+    plan += [[IN + 2, "buy", 45_000]]
+    run_, fills, _ = run(world, plan, every_day=False)
+    assert run_.metrics["blocked_orders"] == {"flatten in progress": 1}
+    assert positions(fills) == [50_000, 0]
+
+
+def test_a_limit_order_pays_the_extra_spread_at_2x_like_a_market_order(world):
+    market = [[IN, "buy", 100_000], [LATER, "sell", 100_000]]
+    limits = [[IN, "buy", 100_000, 2.0], [LATER, "sell", 100_000, 0.5]]  # both take liquidity
+    a, fa, _ = run(world, market, costs="2x", every_day=False)
+    b, fb, _ = run(world, limits, costs="2x", every_day=False)
+    assert all(D(f["spread"]) > 0 for f in fa + fb)
+    assert D(b.metrics["spread_adjustment"]) == D(a.metrics["spread_adjustment"])
+
+
+def test_a_window_that_never_opens_and_a_week_that_closes_after_the_roll_are_refused(world):
+    tmp, settings = world
+    fx.scripted(tmp, id="fx-never", start="16:30", end="16:45")  # after flatten time (16:00)
+    with pytest.raises(BacktestError, match="never opens"):
+        run_backtest(RunRequest("fx-never", data="synthetic", costs="none"), settings, base_dir=tmp)
+    with pytest.raises(ValueError, match="roll_time"):
+        fx.forex(week_close="Fri 17:10", daily_break_end="17:15")

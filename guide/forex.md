@@ -109,7 +109,7 @@ each value is set. `uv run p2p risk show --forex` prints it.
 | `max_currency_exposure` | The account's net balance in any one foreign currency, long or short |
 | `max_orders_per_minute` | Entries are blocked once this many orders went out in a minute |
 | `price_band_pct` | A limit price further than this from the mid is blocked |
-| `max_quote_age_seconds` | A market entry is blocked when the pair's quote is older |
+| `max_quote_age_seconds` | An entry is blocked when the pair's quote, or the quote of a pair that converts it, is older |
 | `strategies.<id>.max_notional` | The largest position value that strategy may hold |
 
 The layer can only **block** an entry or **shrink** it. It never blocks an exit, so a limit can
@@ -149,8 +149,8 @@ uv run p2p backtest run fx-momentum-demo --data synthetic --costs 1x
 
 The three cost levels mean the same as for stocks. At `1x` every order pays the commission with
 its minimum, and an order under `odd_lot_below` also pays the odd-lot penalty. A paper account's
-simulated fills do not show the odd-lot effect, so the model charges it. `2x` doubles both and
-adds another half spread and a one-step slip.
+simulated fills do not show the odd-lot effect, so the model charges it. `2x` doubles both,
+adds another half spread on every fill and slips market orders one price step.
 
 ## Known limits
 

@@ -100,8 +100,11 @@ class FxFeeModel(FeeModel):
                 self._round(in_fee_ccy.odd_lot * to_base),
             )
         spread = ZERO
+        # The midpoint credit at ``none`` is for market orders only. The extra half spread at
+        # ``2x`` is charged on every fill: a limit order that takes liquidity fills like a
+        # market order, and a stress test shouldn't be softer for strategies that use them.
         crosses = order.order_type in (OrderType.MARKET, OrderType.STOP_MARKET)
-        if crosses and self.level != "1x":
+        if self.level == "2x" or (crosses and self.level == "none"):
             quote = self.rates._lookup(pair)
             if quote is not None:
                 half = (quote[1] - quote[0]) / 2

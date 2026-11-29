@@ -118,7 +118,13 @@ def session_windows(
                 f"window {window[0]}-{window[1]} doesn't fit in one forex day: on {s} it "
                 "would start after it ends"
             )
-        out[s] = (open_, start, min(end, calendar.flatten_time(s)), close)
+        flat = min(end, calendar.flatten_time(s))
+        if not start < flat:
+            raise StrategyError(
+                f"window {window[0]}-{window[1]} never opens on {s}: it starts at or after "
+                "flatten time (the day's close less forex.flatten_lead_minutes)"
+            )
+        out[s] = (open_, start, flat, close)
     return out
 
 
@@ -203,12 +209,26 @@ class Paper2ProdFxStrategy(Strategy):
         exit also fills, and that would open a position the other way.
         """
         self.cancel_all_orders(self.instrument_id)
-        if self.p2p.risk is not None:
-            self.p2p.risk.release_all(self.p2p.strategy_id)
+        self._forget_finished()
         if self._working:
+            # From here until the close-out, the strategy can place nothing (see ``_order``):
+            # a new order would never be cancelled and would hold the close-out back for good.
+            # Each working entry leaves the risk layer's count when its own cancel is confirmed.
             self._flatten_tag = tag
             return
         self._close_out(tag)
+
+    def _forget_finished(self) -> None:
+        """Drop working orders the engine says are over. An order whose last event never
+        reached the strategy must not hold a flatten back."""
+        from nautilus_trader.model.identifiers import ClientOrderId
+
+        for key in list(self._working):
+            order = self.cache.order(ClientOrderId(key))
+            if order is not None and order.is_closed:
+                self._working.pop(key, None)
+                if self.p2p.risk is not None:
+                    self.p2p.risk.release(key)
 
     def _close_out(self, tag: str) -> None:
         self._flatten_tag = None
@@ -221,6 +241,8 @@ class Paper2ProdFxStrategy(Strategy):
 
     def _on_close(self, event) -> None:
         session = self._session_of(event)
+        if self._flatten_tag is not None or self.position != 0 or self._working:
+            self._platform_flatten()  # the last chance before the day ends: try once more
         qty = self.position
         if qty != 0:
             self.p2p.not_flat_sessions.append(session)
@@ -244,8 +266,8 @@ class Paper2ProdFxStrategy(Strategy):
 
     def handle_quote_tick(self, tick) -> None:
         risk = self.p2p.risk if self.p2p is not None else None
-        if risk is not None and tick.instrument_id == self.instrument_id:
-            risk.mark(self.pair.symbol, self.clock.utc_now())
+        if risk is not None:  # the pair's own quotes and those of the pairs that convert it
+            risk.mark(tick.instrument_id.symbol.value, self.clock.utc_now())
         super().handle_quote_tick(tick)
 
     def handle_bar(self, bar) -> None:
@@ -274,7 +296,8 @@ class Paper2ProdFxStrategy(Strategy):
         tick = self.cache.quote_tick(self.instrument_id)
         if tick is None:
             return None
-        return tick.bid_price.as_decimal(), tick.ask_price.as_decimal()
+        bid, ask = tick.bid_price.as_decimal(), tick.ask_price.as_decimal()
+        return None if bid <= 0 or ask < bid else (bid, ask)  # a crossed quote is no quote
 
     @property
     def mid(self) -> Decimal | None:
@@ -391,6 +414,8 @@ class Paper2ProdFxStrategy(Strategy):
         now = self.clock.utc_now()
         if window is None:
             return self._block("outside the forex day")
+        if self._flatten_tag is not None:
+            return self._block("flatten in progress")
         _open, start, flat, close = window
         position = self.position
         reduces = position != 0 and (position > 0) != buy
@@ -493,7 +518,13 @@ class Paper2ProdFxStrategy(Strategy):
     def handle_event(self, event) -> None:
         if self.p2p is not None:
             if isinstance(event, OrderFilled):
+                untracked = event.client_order_id.value not in self._working
                 self._record_fill(event)
+                window = self._window()
+                if untracked and (window is None or self.clock.utc_now() >= window[2]):
+                    # A fill for an order already counted as over (cancelled, say), after
+                    # flatten time: whatever it left is closed again.
+                    self._platform_flatten()
             elif isinstance(event, OrderCanceled | OrderRejected | OrderDenied | OrderExpired):
                 self._working.pop(event.client_order_id.value, None)
                 if self.p2p.risk is not None:

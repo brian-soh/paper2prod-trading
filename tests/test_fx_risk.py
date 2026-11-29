@@ -163,6 +163,10 @@ def test_the_daily_loss_is_in_the_base_currency_and_halts_only_entries():
     d = enter(layer, book, "buy", 1_000, strategy="b")
     assert d.rule == "halted" and "CAD" in layer.halted and layer.events[-2].action == "halt"
     assert layer.check_exit("a", EURUSD, 100_000, at=T0).allowed  # an exit is never blocked
+    # A second strategy reporting the same day's open (or one starting part-way through it)
+    # must not lift the halt or move the day's starting point.
+    layer.on_session_open(date(2024, 5, 21))
+    assert layer.halted and enter(layer, book, "buy", 1_000, strategy="b").rule == "halted"
     layer.on_session_open(date(2024, 5, 22))  # a new forex day starts over
     assert layer.halted is None
 
@@ -180,7 +184,15 @@ def test_order_rate_price_band_stale_quote_halt_and_pause():
     assert enter(layer, book, "buy", 1000).rule == "order rate"
     assert enter(layer, book, "buy", 1000, at=T0 + timedelta(seconds=61)).rule == "stale quote"
     layer.mark("EUR/USD", T0 + timedelta(seconds=61))
+    # The pair that converts dollars to the base currency must be fresh too.
+    d = enter(layer, book, "buy", 1000, at=T0 + timedelta(seconds=61))
+    assert d.rule == "stale quote" and "USD/CAD" in d.reason
+    layer.mark("USD/CAD", T0 + timedelta(seconds=61))
     assert enter(layer, book, "buy", 1000, at=T0 + timedelta(seconds=61)).allowed
+    # A limit entry is measured against the same quotes, so it needs them fresh as well.
+    old = T0 + timedelta(hours=5)
+    stale = layer.check_entry("b", EURUSD, "buy", 1000, price=D(1), limit=D("1.0990"), at=old)
+    assert stale.rule == "stale quote"
     layer.pause("a")
     assert enter(layer, book, "buy", 1000, at=T0 + timedelta(seconds=61)).rule == "paused"
     layer.halt_entries("you said so")
