@@ -648,3 +648,9 @@ def test_a_book_that_is_not_flat_blocks_the_next_session_until_cleared(env, monk
     stock = CliRunner().invoke(cli_app, ["node", "status"])
     assert stock.exit_code == 0 and DAY.isoformat() not in stock.output
     assert CliRunner().invoke(cli_app, ["node", "--asset", "bonds", "status"]).exit_code == 2
+
+
+def test_the_check_says_no_strategy_can_run_rather_than_blaming_the_day(env):
+    out, _, _ = fx_session(env, settings=node_settings(env, pairs=["USD/CAD"]), check_only=True)
+    day = next(c for c in out.checks.checks if c.name == "Forex day found")
+    assert not day.ok and day.detail == "no forex strategy can run, so there is no trading window"

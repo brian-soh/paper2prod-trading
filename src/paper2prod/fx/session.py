@@ -234,7 +234,14 @@ def run_fx_checks(
     fmt = lambda t: calendar.to_display(t).strftime("%a %H:%M")  # noqa: E731
     plan = session_plan(settings, calendar, today, runnables, now())
     if plan is None:
-        add("Forex day found", False, f"{today} has no window left to trade")
+        # session_plan finds no window both when the day has none left and when no strategy
+        # can run at all; say which, so an empty strategy list doesn't read as a calendar fault.
+        detail = (
+            f"{today} has no window left to trade"
+            if runnables
+            else "no forex strategy can run, so there is no trading window"
+        )
+        add("Forex day found", False, detail)
     else:
         first, last_flat, stop = plan
         open_, close = calendar.open_close(today)
