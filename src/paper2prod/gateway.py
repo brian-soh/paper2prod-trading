@@ -590,6 +590,15 @@ def ib_session(host: str, port: int, client_id: int, timeout: float = 15.0) -> S
                 self.ib.cancelPositions()
 
         def open_orders(self):
+            # IBKR also sends an open-order row, unasked, each time this client places an order
+            # or one changes. Those describe the order as it was then, not as it is now: drop
+            # them, so the answer holds only what IBKR sends back to this request.
+            waiting = self.ib.q.setdefault(-11, queue.Queue())
+            while True:
+                try:
+                    waiting.get_nowait()
+                except queue.Empty:
+                    break
             self.ib.reqAllOpenOrders()
             return self._collect(-11, "open orders")
 

@@ -258,3 +258,35 @@ def test_cli_check_masks_the_account_in_its_output_and_its_file(monkeypatch, tmp
     assert res.exit_code == 0, res.output
     assert ACCOUNT not in res.output and ACCOUNT not in out.read_text()
     assert "DU•••4567" in res.output and "earliest BID" in res.output
+
+
+def test_open_orders_drops_rows_ibkr_sent_before_the_request(monkeypatch):
+    """IBKR sends an open-order row, unasked, when this client places an order. Read later,
+    those rows made the forex order test report two cancelled orders as still open."""
+    from ibapi.client import EClient
+    from ibapi.contract import Contract
+    from ibapi.order import Order
+    from ibapi.order_state import OrderState
+
+    from paper2prod import gateway as gw
+
+    def row(wrapper, oid, status):
+        contract, order, state = Contract(), Order(), OrderState()
+        contract.symbol, contract.secType, contract.currency = "EUR", "CASH", "USD"
+        state.status = status
+        wrapper.openOrder(oid, contract, order, state)
+
+    def answer(self):  # what IBKR holds now: one order, still working
+        row(self.wrapper, 7, "Submitted")
+        self.wrapper.openOrderEnd()
+
+    monkeypatch.setattr(gw, "port_open", lambda host, port: True)
+    monkeypatch.setattr(EClient, "connect", lambda self, host, port, cid: self.nextValidId(1))
+    monkeypatch.setattr(EClient, "run", lambda self: None)
+    monkeypatch.setattr(EClient, "isConnected", lambda self: False)
+    monkeypatch.setattr(EClient, "reqAllOpenOrders", answer)
+    session = gw.ib_session("127.0.0.1", 4002, 2)
+    row(session.ib, 1, "Submitted")  # sent when order 1 was placed; since cancelled
+    row(session.ib, 2, "PreSubmitted")
+    assert [(o["id"], o["status"]) for o in session.open_orders()] == [(7, "Submitted")]
+    assert [o["id"] for o in session.open_orders()] == [7]
