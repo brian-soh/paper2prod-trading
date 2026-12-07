@@ -60,9 +60,15 @@ def _env(tz: ZoneInfo) -> Environment:
         "—" if v is None else fmt.format(v).replace("-", "\u2212")
     )
     env.filters["pct"] = lambda v: "—" if v is None else f"{v * 100:+.1f}%".replace("-", "\u2212")
-    env.filters["local_dt"] = lambda v, fmt="%b %-d, %Y %H:%M": (
-        "" if v is None else v.astimezone(tz).strftime(fmt)
-    )
+
+    def local_dt(v: datetime | None, fmt: str = "%b %-d, %Y %H:%M") -> str:
+        if v is None:
+            return ""
+        local = v.astimezone(tz)
+        # Windows' strftime has no %-d (the day without a leading zero), so fill it in first.
+        return local.strftime(fmt.replace("%-d", str(local.day)))
+
+    env.filters["local_dt"] = local_dt
     return env
 
 
@@ -81,7 +87,7 @@ def _fonts_css() -> str:
 def render_body(
     ctx: dict[str, Any], *, tz: ZoneInfo, in_app: bool, now: datetime | None = None
 ) -> str:
-    now = now or datetime.now(UTC)
+    local_now = (now or datetime.now(UTC)).astimezone(tz)
     growth_svg, growth_data = charts.growth_chart(ctx["series"])
     return (
         _env(tz)
@@ -89,7 +95,8 @@ def render_body(
         .render(
             **ctx,
             in_app=in_app,
-            generated=now.astimezone(tz).strftime("%b %-d %Y %H:%M ") + now.astimezone(tz).tzname(),
+            # Not strftime("%-d"): Windows has no %-d (the day without a leading zero).
+            generated=f"{local_now:%b} {local_now.day} {local_now:%Y %H:%M} {local_now.tzname()}",
             growth_svg=growth_svg,
             growth_data=growth_data,
             hist_svg=charts.histogram(ctx["perm"]["values"], ctx["perm"]["real"]),

@@ -121,7 +121,9 @@ def when_label(at: datetime | None, now: datetime, tz: ZoneInfo) -> str:
     local, today = at.astimezone(tz), now.astimezone(tz)
     if local.date() == today.date():
         return "Today"
-    return local.strftime("%b %-d") if local.year == today.year else local.strftime("%b %-d, %Y")
+    # Not strftime("%-d"): Windows has no %-d (the day without a leading zero).
+    day = f"{local:%b} {local.day}"
+    return day if local.year == today.year else f"{day}, {local.year}"
 
 
 def _plural(n: int, word: str) -> str:

@@ -98,7 +98,9 @@ def create_app(
     def local_dt(value: datetime | None, fmt: str = "%b %-d, %Y %H:%M") -> str:
         if value is None:
             return ""
-        return value.astimezone(tz).strftime(fmt)
+        local = value.astimezone(tz)
+        # Windows' strftime has no %-d (the day without a leading zero), so fill it in first.
+        return local.strftime(fmt.replace("%-d", str(local.day)))
 
     env = templates.env
     env.filters["local_dt"] = local_dt
