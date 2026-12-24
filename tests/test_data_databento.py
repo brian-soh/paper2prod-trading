@@ -138,9 +138,10 @@ class UndefinedPriceLoader(FakeLoader):
     def __init__(self):
         super().__init__()
         from nautilus_trader.model.data import Bar
-        from nautilus_trader.model.objects import Price
+        from nautilus_trader.model.objects import HIGH_PRECISION, Price
 
-        undef = Price.from_raw(2**127 - 1, 0)
+        # The largest raw price: 128-bit on Linux and macOS, 64-bit in the Windows wheel.
+        undef = Price.from_raw(2 ** (127 if HIGH_PRECISION else 63) - 1, 0)
         good = self.bars[5]
         bad = Bar(good.bar_type, undef, undef, undef, undef, good.volume, 1, 1)
         self.bars = [*self.bars[:5], bad, *self.bars[5:]]

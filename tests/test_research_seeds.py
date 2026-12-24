@@ -48,7 +48,9 @@ def test_shipped_seed_matches_fixture_and_has_no_figures():
     parsed = parse_awesome_systematic_trading(FIXTURE.read_text(encoding="utf-8"))
     assert seed.entries == parsed
     assert "ebe853462f7ddbedaa14e77daa4caf3bb6676e0d" in seed.source
-    raw = yaml.safe_load((ROOT / "seeds" / "awesome-systematic-trading.yaml").read_text())
+    raw = yaml.safe_load(
+        (ROOT / "seeds" / "awesome-systematic-trading.yaml").read_text(encoding="utf-8")
+    )
     # Only titles, links and asset classes: no Sharpe, t-stat or other figures.
     assert all(set(e) == {"title", "link", "asset_class"} for e in raw["entries"])
     assert not any(re.fullmatch(r"[-0-9.%]+", e["title"]) for e in raw["entries"])

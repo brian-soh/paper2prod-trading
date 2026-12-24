@@ -94,10 +94,10 @@ def test_eligibility_is_checked_again_on_every_call(proj):  # noqa: F811
     do_promote(proj)
     assert len(check(proj)[0]) == 1
     path = proj / "strategies" / SID / "strategy.py"
-    original = path.read_text()
-    path.write_text(original + "\n# changed\n")
+    original = path.read_bytes()  # bytes, so putting it back keeps the file's line endings
+    path.write_bytes(original + b"\n# changed\n")
     assert check(proj)[0] == []
-    path.write_text(original)
+    path.write_bytes(original)
     assert len(check(proj)[0]) == 1
 
 

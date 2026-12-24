@@ -91,11 +91,11 @@ def test_create_writes_a_loadable_folder_and_never_overwrites(store, tmp_path):
     assert problems == [] and "test-long" in found
     strategy_cls, config_cls = load_classes(found["test-long"])
     assert strategy_cls.__name__ == "TestLong" and config_cls.__name__ == "TestLongConfig"
-    before = (folder / "strategy.py").read_text()
-    (folder / "strategy.py").write_text(before + "# mine\n")
+    before = (folder / "strategy.py").read_text(encoding="utf-8")
+    (folder / "strategy.py").write_text(before + "# mine\n", encoding="utf-8")
     with pytest.raises(TemplateError, match="already exists"):
         create_strategy(store, pid, root, strategy_id="test-long", symbol="SPY")
-    assert (folder / "strategy.py").read_text().endswith("# mine\n")
+    assert (folder / "strategy.py").read_text(encoding="utf-8").endswith("# mine\n")
 
 
 # --- the paper page ----------------------------------------------------------------------------

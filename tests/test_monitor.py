@@ -199,7 +199,9 @@ class Rig:
 
     def files(self) -> dict[str, bytes]:
         return {
-            str(p.relative_to(self.tmp)): p.read_bytes() for p in self.tmp.rglob("*") if p.is_file()
+            p.relative_to(self.tmp).as_posix(): p.read_bytes()
+            for p in self.tmp.rglob("*")
+            if p.is_file()
         }
 
 

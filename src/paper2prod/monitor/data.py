@@ -51,6 +51,11 @@ def _read(path: Path) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def _format(when: datetime, fmt: str) -> str:
+    # Windows' strftime has no %-d (the day without a leading zero), so fill it in first.
+    return when.strftime(fmt.replace("%-d", str(when.day)))
+
+
 def _dec(value: Any) -> Decimal | None:
     try:
         return Decimal(str(value)) if value is not None else None
@@ -138,7 +143,7 @@ class Reader:
             when = datetime.fromisoformat(when) if isinstance(when, str) else when
             if not isinstance(when, datetime) or when.tzinfo is None:
                 return "—"
-            return self.calendar.to_display(when).strftime(fmt)
+            return _format(self.calendar.to_display(when), fmt)
         except (ValueError, TypeError, OverflowError):
             return "—"
 
@@ -446,7 +451,7 @@ class Reader:
             "env": self.env(None),
             "now": self.clock(now, "%H:%M:%S"),
             "tz": self.settings.display_timezone,
-            "today": self.calendar.to_display(now).strftime("%a %b %-d"),
+            "today": _format(self.calendar.to_display(now), "%a %b %-d"),
             "as_of": None,
             "stale_after": self.settings.monitor.heartbeat_stale_seconds,
             "stale": stale,
@@ -488,7 +493,7 @@ class Reader:
             "env": self.env(snap),
             "now": self.clock(now, "%H:%M:%S"),
             "tz": self.settings.display_timezone,
-            "today": self.calendar.to_display(now).strftime("%a %b %-d"),
+            "today": _format(self.calendar.to_display(now), "%a %b %-d"),
             # With its date whenever it isn't today's: yesterday's time must not read as today's.
             "as_of": (
                 self.clock(snap.get("as_of"), "%H:%M:%S" if same_day else "%b %-d %H:%M:%S")
@@ -578,7 +583,7 @@ class Reader:
         return {
             "date": day.isoformat(),
             "is_today": day == today,
-            "label": self.calendar.to_display(open_).strftime("%a %b %-d"),
+            "label": _format(self.calendar.to_display(open_), "%a %b %-d"),
             "open": self.clock(open_),
             "flatten": self.clock(flatten),
             "close": self.clock(close),
