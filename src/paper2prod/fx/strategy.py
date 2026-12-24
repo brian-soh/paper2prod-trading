@@ -56,7 +56,7 @@ from nautilus_trader.model.events import (
     OrderFilled,
     OrderRejected,
 )
-from nautilus_trader.model.objects import Price, Quantity
+from nautilus_trader.model.objects import Price
 from nautilus_trader.trading.strategy import Strategy
 
 from paper2prod.fx.book import FxBook
@@ -501,7 +501,9 @@ class Paper2ProdFxStrategy(Strategy):
         price: Decimal | None = None,
     ):
         side = OrderSide.BUY if buy else OrderSide.SELL
-        qty = Quantity.from_int(units)
+        # Whole units, written with the instrument's own number of decimals: IBKR defines its
+        # forex pairs with two, and NautilusTrader stops on an order that doesn't match.
+        qty = self.instrument.make_qty(units)
         if limit is None:
             order = self.order_factory.market(self.instrument_id, side, qty)
         else:

@@ -7,12 +7,14 @@ import json
 import random
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 
 from paper2prod import kill
 from paper2prod.fx.gate import FxOrderGate
 from paper2prod.fx.node import book_path, fx_dirs, load_book
+from paper2prod.fx.session import run_then_close
 from paper2prod.node import commands
 from paper2prod.node.events import read_events, verify
 from paper2prod.settlement import SettledCash
@@ -226,6 +228,28 @@ def test_a_shadow_session_trades_both_ways_and_ends_flat_in_the_base_currency(tm
     assert json.loads((dirs.root / "kill-symbols.json").read_text()) == {"EUR/USD": [12087792]}
     book, since = load_book(book_path(dirs, "shadow"), "CAD", D(1))
     assert since == h.SESSION.isoformat() and book.flat and book.balances["USD"] == left
+
+
+def test_orders_match_the_size_precision_ibkr_gives_a_pair(tmp_path):
+    # IBKR lists its forex pairs in steps of 0.01, the backtests' own instrument in whole units.
+    # An order written with the wrong number of decimals stops the live engine outright.
+    plan = [[IN, "buy", 15000], [IN + 5, "flatten"], [IN + 10, "sell", 12000]]
+    r = h.runnable(tmp_path, params={"plan": plan})
+    s = h.run(h.start(tmp_path, [r], h.risk_config(SID), ibkr_sizes=True))
+    assert {o.quantity.precision for o in s.orders()} == {2}
+    # The last buy is the platform closing the short at the end of the window.
+    assert s.fills() == [("buy", 15000), ("sell", 15000), ("sell", 12000), ("buy", 12000)]
+    assert s.position() == 0
+
+
+def test_a_good_session_stays_clean_although_the_engine_is_then_wiped(tmp_path):
+    # Wiping the engine drops its quotes. Read after that, every live session looked like one
+    # that never got a quote, and none could count toward the shadow sessions required.
+    s = session(tmp_path, [[IN, "sell", 12000], [LATER, "flatten"]], run=False)
+    ends = SimpleNamespace(run=lambda: h.run(s), dispose=s.engine.dispose)
+    run_then_close(ends, s.core, SimpleNamespace(cancel=lambda: None))
+    summary = s.core.close()  # as the session does next: the books are already closed
+    assert summary["clean"] and summary["strategies"][SID]["fills"] == 2
 
 
 def test_what_the_risk_layer_shrinks_or_blocks_never_reaches_the_venue_at_full_size(tmp_path):

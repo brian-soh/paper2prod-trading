@@ -714,8 +714,17 @@ def run_live_fx_node(core: FxNodeCore, *, settings, risk, pairs, rate_pairs, now
         )
 
     task = kernel.loop.create_task(lifecycle())  # keep a reference: the loop holds tasks weakly
+    run_then_close(node, core, task)
+
+
+def run_then_close(node, core: FxNodeCore, task) -> None:
+    """Run the node to its end, then close the session's books, then take the node down.
+
+    The order matters: ``dispose`` wipes the engine's quotes, and the books are closed from
+    them. If the run fails, the caller records why and closes the books itself."""
     try:
         node.run()
+        core.close()
     finally:
         task.cancel()
         node.dispose()

@@ -18,9 +18,11 @@ from nautilus_trader.backtest.models import FillModel
 from nautilus_trader.common.actor import Actor
 from nautilus_trader.config import LoggingConfig
 from nautilus_trader.model.currencies import CAD, EUR, USD
+from nautilus_trader.model.data import QuoteTick
 from nautilus_trader.model.enums import AccountType, OmsType
 from nautilus_trader.model.identifiers import Venue
-from nautilus_trader.model.objects import Money
+from nautilus_trader.model.instruments import CurrencyPair
+from nautilus_trader.model.objects import Money, Quantity
 
 from paper2prod.backtest.strategies import code_hash, discover, load_classes
 from paper2prod.config import ForexRisk
@@ -58,6 +60,26 @@ def runnable(tmp: Path, sid: str = "fx-script", *, band=-0.5, params=None, **kw)
     assert sid in found, problems
     promotion = {"id": f"prom-test-{sid}", "setup": {"auto_pause_drawdown": band}}
     return Runnable(sid, found[sid], promotion, params or {}, code_hash(found[sid].folder))
+
+
+def as_ibkr_defines_it(instrument: CurrencyPair) -> CurrencyPair:
+    """The pair as NautilusTrader reads it from IBKR's contract: sizes in steps of 0.01."""
+    values = CurrencyPair.to_dict(instrument)
+    return CurrencyPair.from_dict(
+        values | {"size_precision": 2, "size_increment": "0.01", "min_quantity": None}
+    )
+
+
+def _sized(quote: QuoteTick, precision: int) -> QuoteTick:
+    return QuoteTick(
+        quote.instrument_id,
+        quote.bid_price,
+        quote.ask_price,
+        Quantity(quote.bid_size, precision),
+        Quantity(quote.ask_size, precision),
+        quote.ts_event,
+        quote.ts_init,
+    )
 
 
 class _Ticker(Actor):
@@ -100,6 +122,7 @@ def start(
     data: str = "real-time",
     at: list | None = None,
     quotes: bool = True,
+    ibkr_sizes: bool = False,
 ) -> Session:
     """Build the engine and the core, wired as the live forex node wires them. Not yet run.
 
@@ -120,10 +143,14 @@ def start(
         (EURUSD, fx.synth(start=session, end=session)),
         (USDCAD, fx.synth(USDCAD, start=session, end=session)),
     ):
-        engine.add_instrument(fxd.make_fx_pair(pair, tick=Decimal("0.00005")))
+        instrument = fxd.make_fx_pair(pair, tick=Decimal("0.00005"))
+        if ibkr_sizes:
+            instrument = as_ibkr_defines_it(instrument)
+        engine.add_instrument(instrument)
         if quotes or pair == EURUSD:
             _day, minutes = next(fxd.generate_fx(cfg, cal))
-            engine.add_data(fxd.quotes_from_minutes(pair, minutes))
+            ticks = fxd.quotes_from_minutes(pair, minutes)
+            engine.add_data([_sized(t, instrument.size_precision) for t in ticks])
     clock = engine.kernel.clock
     open_, _close = cal.open_close(session)
     before_open = open_ - timedelta(minutes=1)
