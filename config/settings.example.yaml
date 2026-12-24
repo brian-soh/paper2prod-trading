@@ -22,7 +22,7 @@ ibkr:
   # The login itself lives in .env (TWS_USERID_PAPER, TWS_PASSWORD_PAPER), never here.
   paper:
     host: 127.0.0.1             # the gateway is only ever reached on this machine
-    port: 4002                  # IB Gateway's paper port; nothing else is accepted
+    port: 4002                  # 4002 for IB Gateway, 7497 for Trader Workstation; paper only
     client_ids: {node: 1, kill: 2, check: 9, fx_node: 3}
     account_id: null            # your paper account ID (DU...), checked against what IBKR reports
     restart_time: null          # IBC's daily Gateway restart, HH:MM in display_timezone

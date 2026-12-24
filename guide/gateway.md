@@ -41,6 +41,20 @@ Set `ibkr.paper.restart_time` in `settings.yaml` (HH:MM in your `display_timezon
 Gateway at that time each day, as IBKR requires. `ibkr.paper.account_id` (your `DU...` paper
 account ID) is optional; when set, `check` and `order-test` confirm IBKR reports that account.
 
+## Using Trader Workstation instead
+
+The platform can also connect through Trader Workstation (TWS) on this machine, signed in to your
+paper account, with no container:
+
+1. In TWS: File → Global Configuration → API → Settings. Tick *Enable ActiveX and Socket
+   Clients* and set *Socket port* to 7497. Leave *Read-Only API* ticked for the checks; orders and
+   the kill switch need it unticked.
+2. In `config/settings.yaml`, set `ibkr.paper.port: 7497`.
+
+Use one or the other: IBKR allows one session per username, so signing in to IB Gateway with the
+same username disconnects TWS. TWS also needs you to sign in yourself, where IBC signs in to
+Gateway for you.
+
 ## Pinning
 
 IBKR's *stable* Gateway installer keeps the same URL across versions, so the image pins what it
@@ -53,7 +67,8 @@ under you unseen. The lock holds versions and checksums only, so it's committed.
 ## Safety
 
 - The API is published on **127.0.0.1:4002 only**, never your network.
-- Settings refuse any other port or host, and any `ibkr.live` block (live trading is phase 3).
+- Settings refuse any host but this machine, any port but `4002` and `7497` (Trader
+  Workstation, above), and any `ibkr.live` block (live trading is phase 3).
 - `order-test` refuses unless IBKR reports only paper accounts (IDs starting `DU`), asks first,
   prices the order at half the last price so it can't fill, cancels it, and sends a global
   cancel if the cancel isn't confirmed.

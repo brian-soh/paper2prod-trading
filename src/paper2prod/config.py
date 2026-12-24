@@ -78,7 +78,10 @@ class _Strict(BaseModel):
 # --- settings.yaml -------------------------------------------------------------------------
 
 
-PAPER_PORT = 4002  # IB Gateway's paper port. Live (4001) isn't built until phase 3.
+# The two paper ports. The live ones (4001, 7496) aren't built until phase 3.
+PAPER_PORT = 4002  # IB Gateway, the default
+TWS_PAPER_PORT = 7497  # Trader Workstation
+PAPER_PORTS = (PAPER_PORT, TWS_PAPER_PORT)
 _HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
@@ -99,7 +102,8 @@ class IbkrClientIds(_Strict):
 
 
 class IbkrPaperSettings(_Strict):
-    """The IBKR paper account, through our IB Gateway container (bound to 127.0.0.1)."""
+    """The IBKR paper account, through our IB Gateway container or Trader Workstation on this
+    machine (127.0.0.1 only)."""
 
     host: str = "127.0.0.1"
     port: int = PAPER_PORT
@@ -121,8 +125,11 @@ class IbkrPaperSettings(_Strict):
     @field_validator("port")
     @classmethod
     def _paper_port(cls, v: int) -> int:
-        if v != PAPER_PORT:
-            raise ValueError(f"only the paper port, {PAPER_PORT}, is allowed (live is phase 3)")
+        if v not in PAPER_PORTS:
+            raise ValueError(
+                f"only the paper ports are allowed: {PAPER_PORT} (IB Gateway) or "
+                f"{TWS_PAPER_PORT} (Trader Workstation); live is phase 3"
+            )
         return v
 
     @field_validator("account_id")

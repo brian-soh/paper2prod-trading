@@ -1,7 +1,8 @@
 """IB Gateway for the IBKR paper account: the container, the connection check, an order test.
 
-Everything here is **paper only**. The settings refuse any port but 4002 and any host but this
-machine; the order test also refuses unless IBKR itself reports only paper accounts (DU...).
+Everything here is **paper only**. The settings refuse any port but the two paper ones (4002 for
+IB Gateway, 7497 for Trader Workstation) and any host but this machine; the order test also
+refuses unless IBKR itself reports only paper accounts (DU...).
 
 - ``versions.lock`` (docker/ib-gateway/) pins what the image is built from: the base image
   digest, IB Gateway's version and installer sha256, IBC's version and zip sha256. ``pin``
@@ -276,10 +277,11 @@ LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 def require_paper(host: str, port: int) -> None:
     """Refuse anything but the local paper gateway. Every IBKR connection goes through this:
     the check session, and the trading node before it builds anything."""
-    from paper2prod.config import PAPER_PORT
+    from paper2prod.config import PAPER_PORTS
 
-    if port != PAPER_PORT:
-        raise GatewayError(f"only the paper port {PAPER_PORT} is allowed, not {port}")
+    if port not in PAPER_PORTS:
+        allowed = " and ".join(map(str, PAPER_PORTS))
+        raise GatewayError(f"only the paper ports {allowed} are allowed, not {port}")
     if host not in LOCAL_HOSTS:
         raise GatewayError(
             f"the gateway is only reached on this machine ({', '.join(LOCAL_HOSTS)}), not {host}"
@@ -316,12 +318,18 @@ def require_paper_account(accounts: list[str], expected: str | None) -> str:
 
 def ib_session(host: str, port: int, client_id: int, timeout: float = 15.0) -> Session:
     """A synchronous IBKR API session on its own client ID (paper port only)."""
+    from paper2prod.config import TWS_PAPER_PORT
+
     require_paper(host, port)
     if not port_open(host, port):
-        raise GatewayError(
-            f"nothing answers on {host}:{port}: start the gateway with `uv run p2p gateway up` "
-            "and wait for its login (`uv run p2p gateway status`)"
+        how = (
+            "sign in to Trader Workstation's paper login and turn on its API (File > Global "
+            "Configuration > API > Settings > Enable ActiveX and Socket Clients)"
+            if port == TWS_PAPER_PORT
+            else "start the gateway with `uv run p2p gateway up` and wait for its login "
+            "(`uv run p2p gateway status`)"
         )
+        raise GatewayError(f"nothing answers on {host}:{port}: {how}")
     from ibapi.client import EClient
     from ibapi.order import Order
     from ibapi.order_cancel import OrderCancel

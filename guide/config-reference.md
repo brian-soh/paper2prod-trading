@@ -48,7 +48,7 @@ itself lives in `.env`, never in settings.
 | Key | Default | Meaning |
 |---|---|---|
 | `host` | `127.0.0.1` | Only this machine is accepted |
-| `port` | `4002` | IB Gateway's paper port; nothing else is accepted |
+| `port` | `4002` | `4002` for IB Gateway or `7497` for Trader Workstation's paper login; nothing else is accepted |
 | `client_ids` | `{node: 1, kill: 2, check: 9}` | One IBKR client ID per connection, all different |
 | `account_id` | `null` | Your paper account ID (`DU...`); checked against what IBKR reports |
 | `restart_time` | `null` | IBC's daily Gateway restart, `HH:MM` in `display_timezone` |

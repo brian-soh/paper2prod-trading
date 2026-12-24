@@ -34,7 +34,7 @@ def test_paper_defaults():
     ("paper", "message"),
     [
         ({"port": 4001}, "only the paper port"),
-        ({"port": 7497}, "only the paper port"),
+        ({"port": 7496}, "only the paper port"),
         ({"host": "192.168.1.20"}, "only reached on this machine"),
         ({"account_id": "U1234567"}, "starts with DU"),
         ({"restart_time": "11:45 PM"}, "HH:MM"),
@@ -44,6 +44,13 @@ def test_paper_defaults():
 def test_paper_settings_refusals(paper, message):
     with pytest.raises(ValidationError, match=message):
         settings(paper=paper)
+
+
+def test_trader_workstations_paper_port_is_accepted(monkeypatch):
+    assert settings(paper={"port": 7497}).ibkr.paper.port == 7497
+    monkeypatch.setattr(gw, "port_open", lambda host, port: False)
+    with pytest.raises(gw.GatewayError, match=r"127\.0\.0\.1:7497: sign in to Trader Workstation"):
+        gw.ib_session("127.0.0.1", 7497, 9)
 
 
 def test_live_is_refused():
@@ -177,9 +184,10 @@ def test_env_file_ready_never_reads_values_out(tmp_path):
     assert gw.env_file_ready(tmp_path) == []
 
 
-def test_session_refuses_the_live_port():
+@pytest.mark.parametrize("port", [4001, 7496])
+def test_session_refuses_the_live_ports(port):
     with pytest.raises(gw.GatewayError, match="only the paper port"):
-        gw.ib_session("127.0.0.1", 4001, 9)
+        gw.ib_session("127.0.0.1", port, 9)
 
 
 # --- check and order test, against a fake IBKR -------------------------------------------------
