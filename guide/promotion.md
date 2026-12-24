@@ -4,8 +4,9 @@ Promotion is your decision to move a strategy from **Backtest** to **paper tradi
 IBKR paper account (real-time data, simulated fills, no real money). Only you pass a gate:
 nothing in Paper2Prod promotes anything by itself.
 
-Nothing trades yet: the paper node that runs promoted strategies arrives in phase 2. A
-promotion records your decision, and pins exactly what the node will run.
+A promotion records your decision, and pins exactly what the paper node will run. Promoting
+starts nothing by itself: you start the node, and it begins in shadow mode (see
+[node.md](node.md)).
 
 ## Before you can promote
 

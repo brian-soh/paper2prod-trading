@@ -36,10 +36,9 @@ until they're all set.
 
 IBKR paper accounts run on Reg T margin and report no settled cash, so Paper2Prod's own
 ledger is the source of truth: it starts from your `sizing_capital` (not the paper account's
-large simulated balance) and applies the settlement lag to every sale. The paper node (M10,
-not built yet) will save it at each session's close and reload it at the next open; the
-functions for that exist and are tested, but nothing calls them yet. Paper trading will then
-behave like your real cash account. For live trading it will be seeded from IBKR's own settled cash and cross-checked.
+large simulated balance) and applies the settlement lag to every sale. The paper
+node saves it at each session's close and reloads it at the next open (see [node.md](node.md)),
+so paper trading follows the same settled-cash rules as your real cash account. For live trading it will be seeded from IBKR's own settled cash and cross-checked.
 
 ## Trying your limits in a backtest
 

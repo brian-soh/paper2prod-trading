@@ -4,7 +4,8 @@ Phase 2 trades promoted strategies on your **IBKR paper account**: real-time dat
 fills, no real money. Everything talks to IBKR through IB Gateway, which runs in a Docker
 container built from this repo, never from a third-party image, and is signed in by IBC.
 
-This milestone (M8) only connects and checks. Nothing trades until the trading node (M10).
+The commands here only connect, check and run the order test. Trading is the node's job: see
+[node.md](node.md).
 
 ## What you need
 

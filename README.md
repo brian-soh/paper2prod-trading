@@ -68,14 +68,25 @@ paper → spec → strategy code → backtest → **Gate 1** → paper trading �
   acknowledged one by one, stale code and unset risk values are refused, and each decision is
   pinned to its commit in a hash-chained, append-only log.
 
-**Started:** IB Gateway for the IBKR paper account, in a Docker image built from this repo,
-with a connection check and a safe order test ([guide/gateway.md](guide/gateway.md)).
+**Built, but not yet run through a real paper trading session** (the node only runs promoted
+strategies, and none has passed Gate 1 yet):
 
-**Still to come:** paper and live trading through IB Gateway behind a risk layer, a
-three-layer kill switch and a phone-first monitor.
+- **IB Gateway** for the IBKR paper account, in a Docker image built from this repo, with a
+  connection check and a safe order test ([guide/gateway.md](guide/gateway.md)).
+- **The trading node** on the paper account, behind a risk layer that can only block or shrink.
+  It starts in shadow mode, which sends nothing to IBKR ([guide/node.md](guide/node.md)).
+- **The kill script and phone alerts**, each its own process, so they still work when the node
+  doesn't ([guide/kill.md](guide/kill.md), [guide/alerts.md](guide/alerts.md)).
+- **The monitor**, a web app for desktop and phone that can stop trading but can't place an
+  order or raise a limit ([guide/monitor.md](guide/monitor.md)).
+- **Spot forex**, long and short, on the paper account only, with its own rules and its own node
+  ([guide/forex.md](guide/forex.md)).
 
-Scope: Interactive Brokers, US stocks and ETFs, long only, intraday. It's built to be forked
-and configured: your timezone, currency, account and limits all live in config.
+**Still to come:** the move to an always-on machine, Gate 2, and live trading.
+
+Scope: Interactive Brokers only, intraday. US stocks and ETFs, long only, in a cash account; and
+spot forex, long and short, on the paper account only. It's built to be forked and configured:
+your timezone, currency, account and limits all live in config.
 
 ## Status
 
@@ -93,7 +104,12 @@ and configured: your timezone, currency, account and limits all live in config.
 | M7 Promotion: the Gate 1 review, `p2p promote`, the append-only promotions log | ✅ done |
 | M8 IB Gateway for the paper account: our own image, `p2p gateway check` and `order-test` | ✅ done |
 | M9 Risk layer: account limits that only block or shrink, the paper ledger, `--with-risk` | ✅ done |
-| M10–M14 Trading node, kill switch and alerts, monitor, VM, Gate 2 | planned |
+| M10 Trading node on the paper account: shadow mode first, order gate, reconciliation | ✅ built, no real session yet |
+| M11 Kill script and phone alerts through ntfy | ✅ built, no real session yet |
+| M12 Monitor web app, on desktop and phone | ✅ built, no real session yet |
+| F0–F6 Spot forex, paper account only: data, backtests, Gate 1, risk layer, node, kill and monitor | ✅ built, no real session yet |
+| M13 Always-on machine | planned |
+| M14 Gate 2 | planned |
 | Live trading | phase 3 |
 
 ## Quickstart
@@ -188,6 +204,7 @@ Your library, strategies, data and runs stay in gitignored folders (`library/`, 
 - [guide/kill.md](guide/kill.md): the kill script: cancel every order and close the node's positions without the node
 - [guide/alerts.md](guide/alerts.md): phone alerts through ntfy, and acknowledging them
 - [guide/monitor.md](guide/monitor.md): the monitor web app, on this machine and on your phone through Tailscale
+- [guide/forex.md](guide/forex.md): spot forex on the paper account: settings, rules, risk limits and its own node
 
 Run the tests with `uv run pytest`.
 
