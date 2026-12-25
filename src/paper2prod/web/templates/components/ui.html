@@ -1,0 +1,48 @@
+{# Small shared pieces: icons, badges, the progress track, copyable commands. Both apps use them. #}
+{%- set PATHS = {
+  'check': '<path d="M3 8.5 6.5 12 13 4.5"/>',
+  'x': '<path d="M4 4l8 8M12 4l-8 8"/>',
+  'warn': '<path d="M8 2.5 14.5 13.5h-13z"/><path d="M8 6.5v3.2M8 11.6v.1"/>',
+  'clock': '<circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/>',
+  'ring': '<circle cx="8" cy="8" r="4.6"/>',
+  'dia': '<path d="M8 2 14 8 8 14 2 8z"/>',
+  'dash': '<path d="M4 8h8"/>',
+  'lock': '<rect x="3.5" y="7" width="9" height="6.5" rx="1"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/>',
+  'pause': '<path d="M5.5 3.5v9M10.5 3.5v9"/>',
+  'info': '<circle cx="8" cy="8" r="6"/><path d="M8 7.3v3.6M8 5v.1"/>',
+  'user': '<circle cx="8" cy="5.5" r="2.6"/><path d="M3 13.5c.6-2.7 2.5-4 5-4s4.4 1.3 5 4"/>',
+  'term': '<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M4.5 6.5 6.5 8l-2 1.5M8 10h3"/>',
+  'board': '<path d="M2.5 3h3v10h-3zM6.7 3h3v7h-3zM10.9 3h3v5h-3z"/>',
+  'book': '<path d="M3 3h4.5a1 1 0 0 1 .5 1v9a1 1 0 0 0-.5-.5H3zM13 3H8.5a1 1 0 0 0-.5 1v9a1 1 0 0 1 .5-.5H13z"/>',
+  'runs': '<path d="M2 12 5.5 7.5 8.5 9.5 14 3.5"/>',
+  'report': '<path d="M4 2h6l3 3v9H4z"/><path d="M6 8h5M6 10.5h5"/>',
+  'ship': '<path d="M8 2v8M5 7l3 3 3-3M3 13h10"/>',
+  'menu': '<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/>',
+  'pulse': '<path d="M1.5 8h3l2-4.5 3 9 2-4.5h3"/>',
+  'wide': '<path d="M5 4l4 4-4 4M9 4l4 4-4 4"/>',
+  'stop': '<path d="M5.5 2h5L14 5.5v5L10.5 14h-5L2 10.5v-5z"/>',
+} -%}
+{% macro ic(name, cls='') -%}
+<svg class="ic {{ cls }}" viewBox="0 0 16 16" aria-hidden="true">{{ PATHS[name]|safe }}</svg>
+{%- endmacro %}
+
+{# kind: good | warn | bad | info | paper | shadow | live | nb | "" #}
+{% macro badge(text, kind='', icon='') -%}
+<span class="badge{{ ' ' ~ kind if kind }}">{% if icon %}{{ ic(icon) }}{% endif %}{{ text }}</span>
+{%- endmacro %}
+
+{% macro track(marks, label) -%}
+<span class="track" role="img" aria-label="{{ label }}">
+{%- for m in marks %}<i class="{{ m }}{{ ' gate' if loop.index in (6, 9, 11) }}"></i>{% endfor -%}
+</span>
+{%- endmacro %}
+
+{# A command to copy. Nothing in the app runs it. #}
+{% macro cmd(text) -%}
+<div class="cmd"><code>{{ text }}</code><button class="btn btn-small" type="button" data-copy aria-label="Copy: {{ text }}">Copy</button></div>
+{%- endmacro %}
+
+{% macro state_icon(state) -%}
+{%- set k = {'ok': ('check', 'good-ink'), 'pass': ('check', 'good-ink'), 'warn': ('warn', 'warn-ink'), 'partial': ('warn', 'warn-ink'), 'bad': ('x', 'bad-ink'), 'fail': ('x', 'bad-ink'), 'info': ('info', 'muted'), 'nb': ('dash', 'faint'), 'lock': ('lock', 'faint'), 'wait': ('clock', 'muted')}[state] -%}
+<span class="{{ k[1] }}">{{ ic(k[0]) }}</span>
+{%- endmacro %}

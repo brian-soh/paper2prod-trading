@@ -325,7 +325,8 @@ def test_app_review_promote_pipeline_and_revoke(proj, vid, monkeypatch):
     page = client.get(f"/reports/{vid}/promote").text
     assert "Move" in page and "to paper trading" in page and "Promote to paper trading" in page
     assert "can&#39;t be promoted" not in page and "This can't be promoted" not in page
-    assert client.get(f"/reports/{vid}").text.count(f'href="/reports/{vid}/promote"') == 1
+    report = client.get(f"/reports/{vid}").text.split("<main")[1]  # the sidebar links to it too
+    assert report.count(f'href="/reports/{vid}/promote"') == 1
     origin = {"origin": "http://testserver"}
     bad = client.post(f"/reports/{vid}/promote", data={"note": "", "confirm": "x"}, headers=origin)
     assert bad.status_code == 422 and "write a note" in bad.text
@@ -335,7 +336,8 @@ def test_app_review_promote_pipeline_and_revoke(proj, vid, monkeypatch):
     report = client.get(f"/reports/{vid}?done=promoted").text
     assert "Promoted to IBKR paper trading" in report and "PROMOTED" in report
     pipeline = client.get("/").text
-    assert "Awaiting the paper node (phase 2)" in pipeline and "Promoted " in pipeline
+    assert "In shadow" in pipeline and "Promoted " in pipeline
+    assert "clean shadow sessions" in pipeline and "arrives in phase 2" not in pipeline
     assert (
         client.post(
             f"/reports/{vid}/promote", data=form, headers={"origin": "http://evil.example"}

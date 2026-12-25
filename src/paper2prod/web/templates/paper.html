@@ -4,12 +4,13 @@
 {% set nav = 'library' %}
 {% block title %}{{ paper.title }}{% endblock %}
 {% block head %}<script src="/static/pdf_viewer.js" defer></script>{% endblock %}
+{% block body_class %}rail{% endblock %}
 {% block main %}
-<div class="breadcrumb"><a href="/papers">Library</a> / {{ paper.title }}</div>
-<div class="page-head">
+<div class="pagehead"><div class="breadcrumb"><a href="/papers">Library</a> / {{ paper.title }}</div>
+<div class="row">
   <div class="grow">
     <h1>{{ paper.title }}</h1>
-    <p>
+    <p class="muted small">
       {%- set bits = [] %}
       {%- if paper.authors %}{{ paper.authors_display }}{% else %}<span class="unset">Authors not set</span>{% endif %}
       {%- if paper.venue %} · {{ paper.venue }}{% endif %}
@@ -61,13 +62,14 @@
       </details>
     {% endif %}
   </div>
-</div>
-
+</div></div>
+<div class="pad">
 {% include "partials/messages.html" %}
 {% if created_strategy %}
 <div class="banner banner-good" role="status"><span class="icon" aria-hidden="true">✓</span>
-  <div>Created <span class="mono">{{ strategies_dir }}/{{ created_strategy }}/</span> (<span class="mono">strategy.py</span>, <span class="mono">strategy.yaml</span>). Write your signal in <span class="mono">on_bar</span>, then run
-    <span class="mono">uv run p2p backtest run {{ created_strategy }} --data synthetic</span>.</div>
+  <div>Created <span class="mono">{{ strategies_dir }}/{{ created_strategy }}/</span> (<span class="mono">strategy.py</span>, <span class="mono">strategy.yaml</span>). Write your signal in <span class="mono">on_bar</span>, then
+    {% if not first_run.cash %}set <span class="mono">backtest.starting_cash</span> in <span class="mono">config/settings.yaml</span>, then {% endif %}run
+    {% if not first_run.synthetic %}<span class="mono">uv run p2p data synth</span> and {% endif %}<span class="mono">uv run p2p backtest run {{ created_strategy }} --data synthetic</span>.</div>
 </div>
 {% endif %}
 {% for m in paper.stale_marks[-3:] %}
@@ -88,7 +90,7 @@
   <div><dt>Paper sample</dt><dd class="mono">{{ paper.sample.display() or '—' }}</dd></div>
   <div><dt>Catalog overlap</dt><dd class="{{ 'note-good' if paper_overlap.tone == 'good' else 'note-warn' if paper_overlap.tone == 'warn' else 'faint' }}">{{ paper_overlap.label }}{% if coverage %} <span class="faint mono small">(catalog {{ coverage[0] }} → {{ coverage[1] }})</span>{% endif %}</dd></div>
   <div><dt>Post-publication window</dt><dd class="mono">{% if paper.published %}{{ paper.published }} → today{% else %}<span class="unset">needs a publication date</span>{% endif %}</dd></div>
-  <div><dt>Strategy</dt><dd>{% for sid in paper_strategies %}<a class="mono" href="/runs?strategy={{ sid }}">{{ sid }}</a>{% if not loop.last %}, {% endif %}{% else %}<span class="faint">—</span>{% endfor %}</dd></div>
+  <div><dt>Strategy</dt><dd>{% for sid in paper_strategies %}<a class="mono" href="/strategies/{{ sid }}" title="Its whole path, from paper to live">{{ sid }}</a> <a class="small" href="/runs?strategy={{ sid }}">runs</a>{% if not loop.last %}, {% endif %}{% else %}<span class="faint">—</span>{% endfor %}</dd></div>
   <a class="edit" href="/papers/{{ paper.id }}/edit">Edit details</a>
 </dl>
 
@@ -276,5 +278,6 @@
     <p class="small faint">Times in {{ tz_name }}. The history is append-only.</p>
     {% endif %}
   </section>
+</div>
 </div>
 {% endblock %}

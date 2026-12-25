@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% from "components/ui.html" import ic, badge %}
+{% set nav = 'runs' %}
+{% set n = c.runs|length if c else 0 %}
+{% block title %}Compare runs{% endblock %}
+{% block head %}{% if c and c.chart %}
+  <link rel="stylesheet" href="/static/vendor/uplot/uPlot.min.css">
+  <script src="/static/vendor/uplot/uPlot.iife.min.js" defer></script>
+  <script src="/static/curves.js" defer></script>
+  <script src="/static/compare.js" defer></script>
+{% endif %}{% endblock %}
+{% macro section(title, rows) -%}
+{% if rows %}
+<tr class="sect"><th colspan="{{ n + 1 }}" scope="colgroup">{{ title }}</th></tr>
+{% for r in rows %}
+<tr><th scope="row"{% if title.startswith('Settings') and r.label[:1]|lower == r.label[:1] %} class="mono"{% endif %}>{{ r.label }}</th>
+{% for cell in r.cells %}<td class="num">{% if r.deltas[loop.index0] == 'same' and title.startswith('Settings') %}<span class="faint">same</span>{% else %}{% if cell.startswith('sha256:') %}<span title="{{ cell }}">{{ cell|truncate(14, True, '…', 0) }}</span>{% else %}{{ cell }}{% endif %}{% if r.deltas[loop.index0] %}<div class="small muted">{{ r.deltas[loop.index0] }}</div>{% endif %}{% endif %}</td>{% endfor %}</tr>
+{% endfor %}
+{% endif %}
+{%- endmacro %}
+
+{% block main %}
+<div class="pagehead">
+  <nav class="breadcrumb"><a href="/runs">Runs</a> / {% if strategy %}<a class="mono" href="/runs?strategy={{ strategy }}">{{ strategy }}</a> / {% endif %}Compare</nav>
+  <div class="row">
+    <div class="grow">
+      <h1>{% if c %}Compare {{ n }} runs{% if strategy %} of <span class="mono">{{ strategy }}</span>{% endif %}{% else %}Choose runs to compare{% endif %}</h1>
+      <div class="sub">
+      {% if c %}
+        {% if c.dates %}<span>Shared dates <span class="mono">{{ c.dates[0] }} → {{ c.dates[1] }}</span>, {{ '{:,}'.format(c.dates[2]) }} sessions</span>{% endif %}
+        {% for r in c.runs %}{% if loop.first or r.synthetic != c.runs[0].synthetic %}{{ badge('SYNTHETIC', 'warn', 'warn') if r.synthetic else badge('Real data') }}{% endif %}{% endfor %}
+      {% else %}<span>Tick two or three finished runs. The one highest in the list starts as the baseline; you can change it on the next page.</span>{% endif %}
+      </div>
+    </div>
+    {% if c %}
+    <div class="actions">
+      <form method="get" action="/runs/compare" class="inline-form" data-autosubmit>
+        {% for r in c.runs %}<input type="hidden" name="run" value="{{ r.id }}">{% endfor %}
+        <label>Baseline <select name="base">{% for r in c.runs %}<option value="{{ loop.index0 }}" {% if loop.index0 == c.base %}selected{% endif %}>{{ 'ABC'[loop.index0] }}</option>{% endfor %}</select></label>
+        <noscript><button class="btn btn-small" type="submit">Set</button></noscript>
+      </form>
+      <a class="btn" href="/runs/compare?choose=1{% if strategy %}&strategy={{ strategy }}{% endif %}{% for r in c.runs %}&run={{ r.id }}{% endfor %}">Change runs</a>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% for p in problems %}<div class="pad" style="padding-bottom:0"><div class="banner banner-error" role="alert"><span class="icon" aria-hidden="true">!</span><div>{{ p }}</div></div></div>{% endfor %}
+
+{% if c %}
+{% if n_trials %}<div class="stampbar plain">{{ ic('warn') }}<div>{{ 'All ' ~ n_trials ~ ' variants' if n_trials > 1 else 'The one variant' }} tried on this strategy count{{ '' if n_trials > 1 else 's' }} at Gate 1, whichever run you prefer. This page never marks one as best.</div></div>
+{% else %}<div class="stampbar plain">{{ ic('warn') }}<div>Every variant tried counts at Gate 1, whichever run you prefer. This page never marks one as best.</div></div>{% endif %}
+<div class="cols wide-b">
+  <div class="a">
+    {% if c.blocker %}
+    <div class="empty"><h2>Not comparable</h2><p>These runs can't share a chart or be subtracted: {{ c.blocker }}. Their settings and own figures are listed beside this.</p></div>
+    {% elif c.chart %}
+    <section class="pad" id="compare" aria-labelledby="growth-h">
+      <div class="h2row"><h2 id="growth-h">Growth of 1.00, after costs</h2>
+        <span class="seg end" role="group" aria-label="Range" data-ranges><button type="button" data-range="1" aria-pressed="false">1Y</button><button type="button" data-range="3" aria-pressed="false">3Y</button><button type="button" data-range="0" aria-pressed="true">All</button></span></div>
+      <div class="readout" data-readout aria-hidden="true"></div>
+      <div class="chart-plot" id="compare-growth" role="img" aria-label="Growth of 1.00 for each run. It ends at {% for s in c.chart.series %}{{ '%.3f'|format(s[-1]) }} for {{ 'ABC'[loop.index0] }}{{ ', ' if not loop.last }}{% endfor %}"></div>
+      <p class="small muted chart-sub">Drawdown from the last high</p>
+      <div class="chart-plot" id="compare-drawdown" role="img" aria-label="Drawdown from the last high for each run"></div>
+      <p class="small faint">Lines differ by letter and dash as well as colour. Drag to zoom both charts, double-click to go back.</p>
+      <noscript><p class="small">The chart needs JavaScript. The figures don't.</p></noscript>
+      <script type="application/json" id="compare-data">{{ c.chart|tojson }}</script>
+    </section>
+    {% endif %}
+    {% for t in c.notes %}<p class="pad small note-warn">{{ t }}</p>{% endfor %}
+  </div>
+  <div class="b flush">
+    <div class="scroll"><table class="tbl side-by-side">
+      <caption class="visually-hidden">The runs side by side</caption>
+      <thead><tr><td></td>{% for r in c.runs %}<th scope="col" class="num"><span class="key{{ ['', ' dash', ' dot'][loop.index0] }}" style="--c:var(--{{ ['series-1', 'line-2', 'line-3'][loop.index0] }})"><i></i><b>{{ 'ABC'[loop.index0] }}</b></span><div><a class="mono" href="/runs/{{ r.id }}" title="Run {{ r.id }}">…{{ r.id[-4:] }}</a></div><div class="faint">{{ 'Baseline' if loop.index0 == c.base else r.created_at|local_dt('%b %-d, %Y') }}</div></th>{% endfor %}</tr></thead>
+      <tbody>
+        {{ section('Settings that differ', c.differ) }}
+        {% if not c.differ %}<tr><td colspan="{{ n + 1 }}" class="muted">Every setting recorded is the same.</td></tr>{% endif %}
+        {{ section('Result', c.result) }}
+        {{ section('Trading', c.trading) }}
+      </tbody>
+    </table></div>
+    <details class="pad"><summary class="link">Settings that match ({{ c.match|length }})</summary>
+      <dl class="kv" style="margin-top:8px">{% for r in c.match %}<dt>{{ r.label }}</dt><dd>{{ r.cells[0] }}</dd>{% endfor %}</dl>
+    </details>
+    <p class="pad small muted">{% if not c.blocker and not c.notes %}The small figures are the difference from the baseline, shown because these runs cover the same days.{% else %}No differences are shown.{% endif %}</p>
+  </div>
+</div>
+{% else %}
+<form method="get" action="/runs/compare" class="pad" data-pick-runs>
+  <div class="card">
+  {% if runs %}
+    {% set tick = true %}{% include "partials/runs_table.html" %}
+  {% else %}<div class="empty"><h2>No finished runs</h2><p>Only runs that finished can be compared.</p></div>{% endif %}
+  </div>
+  {% if runs %}<div class="sticky-bar"><button class="btn btn-primary" type="submit" data-pick-submit>Compare</button><span class="small muted" data-pick-count aria-live="polite">Two or three runs.</span></div>{% endif %}
+</form>
+{% endif %}
+{% endblock %}

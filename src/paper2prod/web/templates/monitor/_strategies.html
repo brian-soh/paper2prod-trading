@@ -1,0 +1,37 @@
+{# The strategies column: figures that refresh, and each strategy's own buttons, which don't. #}
+{% from "components/ui.html" import cmd %}
+{% set oob = polled is defined and polled %}
+<section id="strategies" class="strategies" aria-labelledby="st"{% if oob %} hx-swap-oob="true"{% endif %}>
+  <div class="h2row"><h2 id="st">Strategies</h2><span class="muted small end">{{ v.strategies|length }} on the stock node</span></div>
+  {% include "monitor/_strategies_asof.html" %}
+  {% for s in v.strategies %}
+  <article class="strategy" id="s-{{ s.id }}">
+    {% with n = loop.index, polled = false %}{% include "monitor/_strategy.html" %}{% endwith %}
+    <div class="action-forms">
+      {% if s.can_pause %}
+      <form method="post" action="/paper/pause"><input type="hidden" name="strategy" value="{{ s.id }}"><button type="submit" class="btn">Pause</button></form>
+      {% elif s.paused_by_hand %}
+      <p class="muted small">Paused by hand. Lifting a manual pause happens on the laptop.</p>
+      <div class="wide-cmd">{{ cmd('uv run p2p node unpause ' ~ s.id ~ ' --confirm ' ~ s.id ~ ' --note "…"') }}</div>
+      {% endif %}
+      {% if s.can_resume %}
+      <details class="resume" id="resume-{{ s.id }}" hx-preserve>
+        <summary>Resume after auto-pause…</summary>
+        <form method="post" action="/paper/resume" class="resume-form">
+          <input type="hidden" name="strategy" value="{{ s.id }}">
+          <p>This strategy was paused automatically because its drawdown reached its auto-pause line. If you resume it, the drawdown band is then measured from today. The resume is logged with your note.</p>
+          <label for="confirm-{{ loop.index }}">Type the strategy ID to confirm</label>
+          <input class="mono" type="text" id="confirm-{{ loop.index }}" name="confirm" required autocomplete="off" autocapitalize="off" spellcheck="false">
+          <label for="note-{{ loop.index }}">Note: why it is safe to resume</label>
+          <textarea id="note-{{ loop.index }}" name="note" rows="3" required></textarea>
+          <button type="submit" class="btn">Resume</button>
+        </form>
+      </details>
+      {% endif %}
+    </div>
+  </article>
+  {% else %}
+  <p class="none">No data</p>
+  {% endfor %}
+  {% if v.strategies %}<p class="footnote">A pause stops that strategy's new entries. Only an auto-paused strategy can be resumed here.</p>{% endif %}
+</section>

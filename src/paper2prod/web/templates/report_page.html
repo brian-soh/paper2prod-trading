@@ -6,8 +6,12 @@
   <script src="/static/report.js" defer></script>
 {% endblock %}
 {% block main %}
+<div class="pad report-top">
 <nav class="breadcrumb"><a href="/reports">Reports</a> / <a href="/reports?strategy={{ v.strategy }}" class="mono">{{ v.strategy }}</a> / <span class="mono">{{ v.id }}</span></nav>
 {% include "partials/messages.html" %}
+{% if log_problem %}
+<div class="banner banner-error" role="alert"><span class="icon" aria-hidden="true">!</span><div><strong>The promotions log failed its check.</strong> {{ log_problem }}<br>Until it is put right, this page can't say whether this report was promoted, and a promotion or a revoke is refused.</div></div>
+{% endif %}
 {% if promotion %}
 <div class="banner banner-good" role="status"><span class="icon" aria-hidden="true">✓</span>
   <div class="grow"><strong>Promoted to IBKR paper trading</strong> on {{ promotion.at[:10] }} ({{ promotion.id }}), at commit <span class="mono">{{ (promotion.git_commit or '')[:7] }}</span>. Your note: “{{ promotion.note }}”
@@ -22,4 +26,5 @@
 {% endif %}
 <p class="small faint">Also saved as a self-contained file: <span class="mono">uv run p2p report {{ v.id }}</span> writes <span class="mono">data/reports/{{ v.id }}.html</span>.</p>
 {{ body|safe }}
+</div>
 {% endblock %}

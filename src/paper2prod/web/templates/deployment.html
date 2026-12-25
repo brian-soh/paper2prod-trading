@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% from "components/ui.html" import ic, badge, cmd, state_icon %}
+{% set nav = 'deployment' %}
+{% block title %}Deployment{% endblock %}
+{% block main %}
+<div class="pagehead"><div class="row">
+  <div class="grow"><h1>Deployment</h1>
+    <p class="sub"><span>What would run on the paper account at the next node start, and why. This page only reads: it starts, stops and changes nothing.</span></p></div>
+  <div class="actions"><a class="btn" href="/deployment">Read again</a><a class="btn" href="{{ side.monitor_url }}">Open the monitor</a></div>
+</div></div>
+<div class="statusbar">{{ badge('PAPER', 'paper') }}
+  {% set open = nodes|selectattr('running')|list %}
+  <span>{% if open %}{{ open|map(attribute='node')|map(attribute='title')|join(' and ') }} {{ 'is' if open|length == 1 else 'are' }} running now. The live figures are on the <a href="{{ side.monitor_url }}">monitor</a>, not here.{% elif any_files %}No node is running on this computer now.{% else %}No node files on this computer. If your node runs on another one, use the monitor there.{% endif %}</span>
+  <span class="muted small end">Files read at <span class="mono">{{ read_at|local_dt('%H:%M:%S') }}</span></span></div>
+{% if log_problem %}<div class="pad" style="padding-bottom:0"><div class="banner banner-error" role="alert"><span class="icon" aria-hidden="true">!</span><div><strong>The promotions log failed its check.</strong> {{ log_problem }}<br>Until it is put right, neither node would run any strategy.</div></div></div>{% endif %}
+
+<div id="next-run" hx-get="/deployment/next" hx-trigger="load" hx-swap="innerHTML">
+  <div class="pad"><p class="muted icline">{{ ic('clock') }}Asking the node's own rules which strategies it would run, and in which mode…</p><noscript><a href="/deployment/next">Ask now</a></noscript></div>
+</div>
+
+<div class="pair top-line">
+  <section aria-labelledby="start-h"><h2 id="start-h">Start a paper session</h2>
+    <p>You run these yourself, in this order. With paper orders on and every strategy's shadow sessions done, the last one sends orders to the paper account.</p>
+    <ol class="order">
+      {% if gateway.tws %}<li><span>Trader Workstation</span><span>Sign in to its paper login. Its API must be on, under File, Global Configuration, API, Settings.</span></li>
+      {% else %}<li><span>Start IB Gateway</span>{{ cmd('uv run p2p gateway up') }}</li>{% endif %}
+      <li><span>Start phone alerts</span>{{ cmd('uv run p2p alerts run') }}</li>
+      <li><span>Open the monitor</span>{{ cmd('uv run p2p monitor') }}</li>
+      <li><span>Run every check</span>{{ cmd('uv run p2p node check') }}</li>
+      <li><span>Run the session</span>{{ cmd('uv run p2p node run') }}</li>
+      {% if has_fx %}<li><span>Forex, checks</span>{{ cmd('uv run p2p node --asset fx check') }}</li><li><span>Forex, session</span>{{ cmd('uv run p2p node --asset fx run') }}</li>{% endif %}
+    </ol>
+    <details><summary class="link">To stop it</summary><ol class="order">
+      <li><span>No new entries</span>{{ cmd('uv run p2p node halt --note "…"') }}</li>
+      <li><span>Pause one</span>{{ cmd('uv run p2p node pause <strategy-id> --note "…"') }}</li>
+      <li><span>Cancel orders</span>{{ cmd('uv run p2p node cancel-all') }}</li>
+      <li><span>Sell everything</span>{{ cmd('uv run p2p node flatten-all --note "…"') }}</li>
+      {% if has_fx %}<li><span>Forex, no new entries</span>{{ cmd('uv run p2p node --asset fx halt --note "…"') }}</li>
+      <li><span>Forex, pause one</span>{{ cmd('uv run p2p node --asset fx pause <strategy-id> --note "…"') }}</li>
+      <li><span>Forex, cancel orders</span>{{ cmd('uv run p2p node --asset fx cancel-all') }}</li>
+      <li><span>Forex, close everything</span>{{ cmd('uv run p2p node --asset fx flatten-all --note "…"') }}</li>{% endif %}
+      <li><span>Kill, without the node</span>{{ cmd('uv run p2p kill') }}</li>
+    </ol><p class="small muted">The monitor's Halt and Kill switch do the same and are quicker to reach.</p></details>
+  </section>
+  <section aria-labelledby="limits-h"><h2 id="limits-h">Limits the node would use</h2>
+    {% if limits.problem %}<p class="warn-ink">{{ limits.problem }}</p>{% else %}
+    <p class="small muted">From <span class="mono">config/risk.yaml</span>, read at every start. They can only block or shrink.</p>
+    <dl class="kv">{% for k, v in limits.equity %}<dt>{{ k|capitalize }}</dt><dd{% if v == 'not set' %} class="warn-ink"{% endif %}>{{ v }}</dd>{% endfor %}
+    {% for k, v in limits.shares %}<dt>Cash share, <span class="mono">{{ k }}</span></dt><dd>{{ v }}</dd>{% endfor %}</dl>
+    {% if limits.missing %}<p class="small warn-ink icline">{{ ic('warn') }}The stock node won't start until these are set: {{ limits.missing|join(', ') }}</p>{% endif %}
+    <details{% if has_fx %} open{% endif %}><summary class="link">Forex limits, in {{ limits.currency }}</summary>
+      <dl class="kv">{% for k, v in limits.fx %}<dt>{{ k|capitalize }}</dt><dd{% if v == 'not set' %} class="warn-ink"{% endif %}>{{ v }}</dd>{% endfor %}
+      {% for k, v in limits.fx_sizes %}<dt>Largest position, <span class="mono">{{ k }}</span></dt><dd>{{ v }}</dd>{% endfor %}</dl></details>
+    {% endif %}
+  </section>
+</div>
+<div class="pair top-line">
+  <section aria-labelledby="config-h"><h2 id="config-h">Config files</h2>
+    <p class="small muted">In <span class="mono">{{ config_folder }}</span>. Only you change them; this app never does.</p>
+    <ul class="checks">{% for name, state, text in config_files %}<li>{{ state_icon(state) }}<span><b>{{ name }}</b> <span class="muted">{{ text }}</span></span></li>{% endfor %}</ul>
+    <div class="gap-top">{{ cmd('uv run p2p config check') }}</div>
+    <h3 class="gap-top">Connection to IBKR</h3>
+    <dl class="kv"><dt>The nodes connect to</dt><dd>{{ gateway.at }}, {{ 'Trader Workstation' if gateway.tws else 'IB Gateway' }}</dd>
+      {% if not gateway.tws %}<dt>Pinned versions</dt><dd{% if not gateway.pins %} class="warn-ink"{% endif %}>{{ gateway.pins or 'not pinned yet: uv run p2p gateway pin' }}</dd>{% endif %}</dl>
+    <p class="small muted">This page doesn't contact it. {% if gateway.tws %}The monitor shows whether the port answers.{% else %}This says whether its container runs and the port answers:{% endif %}</p>
+    {% if not gateway.tws %}{{ cmd('uv run p2p gateway status') }}{% endif %}
+  </section>
+  <div class="live-col">{{ badge('LIVE, not built', 'live') }}{% include "partials/live_keys.html" %}</div>
+</div>
+<section class="pad top-line" id="data" aria-labelledby="data-h"><h2 id="data-h">Data on this computer</h2>
+  <p class="small muted">What each catalog holds, from its manifest. Backtests and validations read these; the nodes don't.</p>
+  {% for c in catalogs %}{% set m = c.manifest %}
+  {% if m %}{% set cov = m.coverage() %}
+  <details class="cmdgroup"><summary class="link">{{ c.title }} <span class="muted">{% if cov %}{{ cov[0] }} to {{ cov[1] }}{% else %}empty{% endif %}</span></summary>
+    <dl class="kv left">
+      <dt>Kind</dt><dd>{% if m.synthetic %}SYNTHETIC, not market data{% if m.generator %} · {{ m.generator.model }}, seed {{ m.generator.seed }}, effect {{ m.generator.effect }}{% endif %}{% else %}Real market data{% endif %}</dd>
+      <dt>Snapshot</dt><dd>{{ m.snapshot_id }}</dd><dt>Folder</dt><dd>{{ c.path }}</dd>
+      {% if not m.synthetic %}<dt>Spent</dt><dd>US${{ '{:,.2f}'.format(m.total_cost()) }}, estimated at download time</dd>{% endif %}
+    </dl>
+    <div class="scroll"><table class="tbl"><thead><tr><th scope="col">Schema</th><th scope="col">Symbols</th><th scope="col">Dataset</th><th scope="col">Dates</th><th scope="col" class="num">Records</th><th scope="col" class="num">Dropped, no valid price</th><th scope="col" class="num">Cost</th></tr></thead>
+      <tbody>{% for e in m.entries %}<tr><td class="mono">{{ e.schema_ }}</td><td class="mono">{{ e.symbols|join(', ') }}</td><td class="mono">{{ e.dataset }}</td><td class="mono nowrap">{{ e.start }} to {{ e.end }}</td><td class="num">{{ '{:,}'.format(e.records) }}</td><td class="num">{{ '{:,}'.format(e.dropped) }}</td><td class="num">{{ '—' if e.cost_usd is none else 'US$' ~ '{:,.2f}'.format(e.cost_usd) }}</td></tr>{% endfor %}</tbody></table></div></details>
+  {% else %}<p class="small{{ ' bad-ink' if c.problem }}">{{ c.title }}: {{ c.problem or 'none yet.' }} {% if not c.problem %}<span class="mono">{{ c.make }}</span> starts one.{% endif %}</p>{% endif %}
+  {% endfor %}
+</section>
+<section class="pad top-line" id="commands"><h2>Every command</h2>
+  <p class="small muted">Read from the command line itself, version {{ version }}. Add <span class="mono">--help</span> to any of them. The <span class="mono">node</span> commands are for the stock node; for the forex node, put <span class="mono">--asset fx</span> right after <span class="mono">node</span>. Nothing here runs one.</p>
+  {% for title, list in commands %}
+  <details class="cmdgroup"><summary class="link">{{ title }} <span class="muted">{{ list|length }}</span></summary>
+    <div class="scroll"><table class="tbl"><tbody>{% for line, text, options in list %}<tr><td class="cmdcell">{{ cmd(line) }}</td><td>{{ text }}{% if options %}<div class="small faint mono">{{ options }}</div>{% endif %}</td></tr>{% endfor %}</tbody></table></div></details>
+  {% endfor %}
+</section>
+{% endblock %}

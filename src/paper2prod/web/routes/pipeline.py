@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
+from paper2prod.node.state import clean_shadow_sessions
+from paper2prod.web import path as paths
 from paper2prod.web import pipeline
 from paper2prod.web.routes.papers import _render
+from paper2prod.web.workspace import workspace
 
 router = APIRouter()
 
@@ -23,52 +25,58 @@ def _gates_version() -> str | None:
         return None
 
 
-def _promotions(state) -> dict:
-    from paper2prod.backtest.runner import Paths
-    from paper2prod.promotion import log_for
+def _needs(ws, waiting) -> tuple[list[dict], list[dict]]:
+    """What waits for the user, strategy by strategy, and what only needs a command run.
 
-    return log_for(Paths(state.base_dir, state.settings)).shown()
+    Strategies that need the very same thing (one node's mismatch, one missing setting) share a
+    row. A demo, a running validation and a rejected paper need nothing. Gate 1 reviews come first,
+    then what is broken.
+    """
+    at_gate = {w.strategy_id: w for w in waiting}
+    rows: dict[tuple, dict] = {}
+    for sid, item in ws.items.items():
+        n = paths.need(ws, sid)
+        nothing = item.demo or n.who == "Wait" or (item.stage == "Rejected" and not n.tone)
+        if nothing and sid not in at_gate:
+            continue
+        key = (n.title, n.why, tuple(n.commands), tuple(n.links), sid if sid in at_gate else "")
+        row = rows.setdefault(key, {"need": n, "strategies": [], "waiting": at_gate.get(sid)})
+        row["strategies"].append(sid)
+    mine = [r for r in rows.values() if r["waiting"] or r["need"].who != "Run a command"]
+    urgent = {"bad": 1, "warn": 2}
+    mine.sort(key=lambda r: 0 if r["waiting"] else urgent.get(r["need"].tone, 3))
+    return mine, [r for r in rows.values() if r not in mine]
 
 
 @router.get("/", response_class=HTMLResponse)
 def pipeline_page(request: Request) -> HTMLResponse:
-    from paper2prod.backtest.strategies import discover
-    from paper2prod.research.store import LibraryError
-    from paper2prod.research.validate import check_spec
-    from paper2prod.validation.store import ValidationStore
-
-    state = request.app.state
-    store = state.store
-    papers, _ = store.all()
-    found, problems = discover(state.strategy_roots)
-
-    def spec_status(paper_id: str):
-        try:
-            spec = store.get_spec(paper_id)
-        except LibraryError:
-            return 0, None
-        return spec.filled_count, check_spec(spec, store.get(paper_id), store.pdf_path(paper_id))
-
-    def folder_mtime(f) -> datetime:
-        return datetime.fromtimestamp(f.folder.stat().st_mtime, tz=UTC)
-
-    data = pipeline.build(
-        papers=papers,
-        strategies=found,
-        runs=state.runs.list(),
-        validations=ValidationStore(state.runs).list(),
-        promotions=_promotions(state),
-        spec_status=spec_status,
-        folder_mtime=folder_mtime,
-        tz=ZoneInfo(state.settings.display_timezone),
-    )
+    ws = workspace(request)
+    data = ws.board(lambda pid: paths.spec_state(ws, ws.paper_by_id[pid]))
+    mine, commands = _needs(ws, data["waiting"])
+    if ws.log_problem:  # it comes first; the reviews still show, everything else waits for it
+        mine, commands = [r for r in mine if r["waiting"]], []
     return _render(
         request,
         "pipeline.html",
         gates_version=_gates_version(),
-        problems=problems,
+        problems=ws.problems,
+        log_problem=ws.log_problem,
+        mine=mine,
+        commands=commands,
+        promoted=len(ws.active),
         **data,
     )
+
+
+@router.get("/pipeline/refused", response_class=HTMLResponse)
+def refused_rows(request: Request) -> HTMLResponse:
+    """Promoted strategies the node would refuse now. Asks git, so the page loads it last."""
+    ws = workspace(request)
+    refused: dict[str, list[str]] = {}
+    for node in ws.nodes.values():
+        refused |= paths.next_session(ws, node)["refused"] if ws.active else {}
+    rows = [(sid, why) for sid, why in sorted(refused.items()) if sid in ws.active]
+    return _render(request, "partials/refused_rows.html", rows=rows, known=ws.items)
 
 
 @router.get("/validations/{validation_id}", response_model=None)
@@ -89,8 +97,21 @@ def validation_page(request: Request, validation_id: str) -> Response:
 def reports_page(request: Request, strategy: str = "") -> HTMLResponse:
     from paper2prod.validation.store import ValidationStore
 
-    vs = ValidationStore(request.app.state.runs).list(strategy=strategy or None)
-    return _render(request, "reports.html", validations=vs, strategy=strategy)
+    ws = workspace(request)
+    return _render(
+        request,
+        "reports.html",
+        strategy_open=strategy or None,
+        strategy_page="reports",
+        validations=ValidationStore(request.app.state.runs).list(strategy=strategy or None),
+        strategy=strategy,
+        standing={r.get("validation_id") for r in ws.active.values()},
+        active=ws.active,
+        known=set(ws.items),
+        decisions=ws.decisions(strategy or None),
+        n_records=len(ws.records),
+        log_problem=ws.log_problem,
+    )
 
 
 @router.get("/reports/{validation_id}", response_class=HTMLResponse)
@@ -117,11 +138,14 @@ def report_page(request: Request, validation_id: str) -> HTMLResponse:
     return _render(
         request,
         "report_page.html",
+        strategy_open=ctx["v"].strategy,
+        strategy_page="reports",
         body=body,
         title=ctx["title"],
         v=ctx["v"],
         synthetic=ctx["synthetic"],
         promotion=ctx["promotion"],
+        log_problem=workspace(request).log_problem,
         done=done,
     )
 
@@ -168,17 +192,60 @@ def _review_page(request: Request, validation_id: str, *, status: int = 200, **e
         )["title"]
     except ReportError:
         title = rv.strategy_id
+    v = rv.validation
+    ws = workspace(request)
+    node = ws.node_of(rv.strategy_id)
     return _render(
         request,
         "promote.html",
         status,
+        strategy_open=rv.strategy_id,
+        strategy_page="gate1",
         rv=rv,
-        v=rv.validation,
+        v=v,
         title=title,
-        test_names=pipeline.TEST_NAMES,
+        tests=paths.scorecard(v),
+        strip=_strip(request, v),
+        need=ws.need,
+        # The node counts sessions by the code they ran, not by the promotion.
+        have=clean_shadow_sessions(node.state, rv.strategy_id, rv.pin.get("code_hash") or "")
+        if node.state
+        else 0,
+        node=node,
+        known=rv.strategy_id in ws.items,
         form=extra.pop("form", {}),
         **extra,
     )
+
+
+def _strip(request: Request, v) -> list[tuple[str, str, str]]:
+    """The evidence in eight figures, each as the validation saved it."""
+    if v is None or not v.result:
+        return []
+    r, pct = v.result, lambda x: "—" if x is None else f"{x * 100:+.2f}%"
+    cards = {k: (c.get("detail") or {}) for k, c in r.get("tests", {}).items()}
+    run = request.app.state.runs.get(r.get("chosen_run_id") or "")
+    sharpe = ((run.metrics if run else None) or {}).get("sharpe")
+    bad, part = paths.failed_tests(r, "fail"), paths.failed_tests(r, "partial")
+    after = cards.get("post_publication", {}).get("total_return")
+    twice = ((cards.get("cost_stress", {}).get("table") or {}).get("2x") or {}).get("total_return")
+    dsr = cards.get("deflated_sharpe", {})
+    pause = cards.get("trade_reshuffle", {}).get("auto_pause")
+    tone = lambda x: "" if x is None else "gain" if x > 0 else "loss"  # noqa: E731
+    return [
+        ("Pass rules met", f"{r.get('passed')} of {r.get('of')}", ""),
+        (
+            "Failed, partial",
+            f"{len(bad)}, {len(part)}",
+            "bad-ink" if bad else "warn-ink" if part else "",
+        ),
+        ("Sharpe, after costs", "—" if sharpe is None else f"{sharpe:.2f}", ""),
+        ("Deflated Sharpe", "—" if dsr.get("dsr") is None else f"{dsr['dsr']:.3f}", ""),
+        ("After publication", pct(after), tone(after)),
+        ("Return at 2x costs", pct(twice), tone(twice)),
+        ("Auto-pause line", "none" if pause is None else f"{pause * 100:.1f}%", ""),
+        ("Variants tried", str(dsr.get("n_trials", "—")), ""),
+    ]
 
 
 @router.get("/reports/{validation_id}/promote", response_class=HTMLResponse)

@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% from "components/ui.html" import ic, badge, cmd, state_icon %}
+{% set BADGE = {'ok': 'good', 'half': 'warn', 'bad': 'bad', 'you': 'info', 'pap': 'paper', 'now': 'info', 'todo': '', 'lock': '', 'nb': 'nb'} %}
+{% set ICON = {'ok': 'check', 'half': 'warn', 'bad': 'x', 'you': 'user', 'pap': 'pulse', 'now': 'clock', 'todo': 'ring', 'lock': 'lock', 'nb': 'dash'} %}
+{% block title %}{{ item.id }}: path{% endblock %}
+{% block main %}
+<div class="pagehead"><div class="row">
+  <div class="grow">
+    <nav class="breadcrumb"><a class="mono" href="/strategies/{{ item.id }}">{{ item.id }}</a> / Path</nav>
+    <h1><span class="mono">{{ item.id }}</span>: path from paper to {% if node.kind == 'fx' %}the paper account{% else %}live{% endif %}</h1>
+    {% if item.name != item.id %}<p class="what">{{ item.name }}</p>{% endif %}
+    <div class="sub">
+      {% if prom %}{{ badge('PAPER', 'paper') }}{% endif %}
+      {% if item.demo %}{{ badge('Demo') }}{% endif %}
+      <span class="mono">{{ item.symbol }}</span>
+      <span>{% if item.asset_class == 'fx' %}Forex, long and short, paper account only{% else %}Stock, long only{% endif %}</span>
+      {% if paper_label %}<span>{{ paper_label }}</span>{% endif %}
+    </div>
+  </div>
+  <div class="actions">
+    {% if item.latest_run %}<a class="btn" href="/runs/{{ item.latest_run }}">Latest result</a>{% endif %}
+    {% if prom %}<a class="btn" href="{{ side.monitor_url }}">Open the monitor</a>{% endif %}
+  </div>
+</div></div>
+
+<ol class="steprail" aria-label="The whole path, step by step">
+{% for s in steps %}<li class="{{ s.kind }}{{ ' gate' if s.gate }}"><span class="pt">{{ ic(ICON[s.kind]) }}</span><b>{{ s.name }}</b><span>{{ s.short }}</span></li>{% endfor %}
+</ol>
+
+<div class="pad path-need">
+  {% for w in warnings %}<div class="banner banner-warn" role="status"><span class="icon" aria-hidden="true">!</span><div>{{ w }}</div></div>{% endfor %}
+  <section class="callout {{ need.tone }} needbox" aria-labelledby="need-h">
+    <div>{{ badge(need.who, 'info' if need.who == 'Only you' else '', need.icon) }}
+      <h2 id="need-h">{{ need.title }}</h2><p>{{ need.why }}</p>
+      {% if prom or (validation and validation.gate_eligible and not item.demo) %}
+      <div class="need-check" hx-get="/strategies/{{ item.id }}/checks" hx-trigger="load" hx-swap="innerHTML"><p class="small muted">{{ ic('clock') }} Checking the code against {{ 'its promotion' if prom else 'its validation' }}…</p><noscript><a href="/strategies/{{ item.id }}/checks">Check the code now</a></noscript></div>
+      {% endif %}
+    </div>
+    <div class="do">
+      {% for c in need.commands %}{{ cmd(c) }}{% endfor %}
+      {% if need.links %}<div class="links">{% for href, text in need.links %}<a class="btn{{ ' btn-primary' if loop.first and need.who == 'Only you' and need.tone == 'need' }}" href="{{ href }}">{{ text }}</a>{% endfor %}</div>{% endif %}
+      {% if need.commands %}<p class="small muted">Nothing on this page runs a command.</p>{% endif %}
+    </div>
+  </section>
+</div>
+
+<div class="cols path-cols">
+  <div class="a flush">
+    <div class="scroll"><table class="tbl steps">
+      <caption class="visually-hidden">Every step from paper to live</caption>
+      <thead><tr><th scope="col">Step</th><th scope="col">State</th><th scope="col">What is recorded</th><th scope="col">When</th></tr></thead>
+      <tbody>
+      {% for s in steps %}
+      {% set det = s.detail and (s.detail not in ('gate2', 'gate3') or gates[s.detail]) %}
+      <tr class="{{ 'gate ' if s.gate }}{{ 'nb ' if s.kind == 'nb' }}{{ 'has' if det }}">
+        <th scope="row">{% if s.gate %}{{ ic('dia', 'faint') }} {% endif %}{{ s.name }}{% if s.env %} {{ badge(s.env, s.env|lower) }}{% endif %}</th>
+        <td>{{ badge(s.state, BADGE[s.kind], ICON[s.kind]) }}</td>
+        <td>{{ s.evidence }}{% if s.link %} <a class="nowrap" href="{{ s.link[0] }}">{{ s.link[1] }}</a>{% endif %}</td>
+        <td class="mono nowrap muted">{{ s.when }}</td>
+      </tr>
+      {% if det %}
+      <tr class="det{{ ' gate' if s.gate }}"><td></td><td colspan="3">
+        {% if s.detail == 'tests' %}
+        <details class="fold-in" {% if not prom %}open{% endif %}><summary class="link">The eight tests</summary>
+        <div class="scroll inner"><table class="tbl"><thead><tr><th scope="col">Test</th><th scope="col">Result</th><th scope="col">What it found</th><th scope="col">Rule</th></tr></thead><tbody>
+          {% for t in tests %}<tr><td>{{ t.name }}</td><td>{{ badge({'pass': 'Passed', 'partial': 'Partial', 'fail': 'Failed', 'info': 'Info'}[t.state], {'pass': 'good', 'partial': 'warn', 'fail': 'bad', 'info': ''}[t.state], {'pass': 'check', 'partial': 'warn', 'fail': 'x', 'info': 'info'}[t.state]) }}</td><td>{{ t.result }}</td><td class="muted">{{ t.rule }}</td></tr>{% endfor %}
+        </tbody></table></div></details>
+        {% elif s.detail == 'sessions' %}
+        <div class="scroll inner"><table class="tbl"><thead><tr><th scope="col">Session</th><th scope="col">Counts?</th><th scope="col">Why</th></tr></thead><tbody>
+          {% for x in sessions[:5] %}<tr><td class="mono nowrap">{{ x.date }}</td><td>{{ badge('Counts', 'good', 'check') if x.counts else badge("Doesn't count", 'warn', 'warn') }}</td><td>{{ x.why }}</td></tr>{% endfor %}
+        </tbody></table></div>
+        {% if sessions|length > 5 %}<p class="small muted">The latest 5 of {{ sessions|length }}. <a href="/strategies/{{ item.id }}/sessions">See every session</a></p>{% endif %}
+        {% elif s.detail == 'gate2' %}
+        <details class="fold-in"><summary class="link">The rules it will use, and what is recorded so far</summary>
+        <div class="scroll inner"><table class="tbl"><thead><tr><th scope="col">Gate 2 rule</th><th scope="col">Needed</th><th scope="col">Recorded so far</th></tr></thead><tbody>
+          {% for name, need_, have in gates.gate2 %}<tr><td>{{ name }}</td><td>{{ need_ }}</td><td>{{ order_sessions if have == 'order_sessions' else have }}</td></tr>{% endfor %}
+        </tbody></table></div>
+        <p class="small muted">Shadow sessions never count here. These are counts, not a verdict: nothing evaluates Gate 2 yet. The node already keeps what it will need: every signal, every fill, and the bars and quotes each session received. A fill doesn't record the midpoint when its signal fired, so slippage against it can't be shown.</p>
+        {% if prom %}{{ cmd('uv run p2p node' ~ (' --asset fx' if node.kind == 'fx') ~ ' events --kind signal') }}{% endif %}</details>
+        {% elif s.detail == 'gate3' %}
+        <details class="fold-in"><summary class="link">The rules it will use</summary>
+        <div class="scroll inner"><table class="tbl"><thead><tr><th scope="col">Gate 3 rule</th><th scope="col">Needed</th></tr></thead><tbody>
+          {% for name, need_ in gates.gate3 %}<tr><td>{{ name }}</td><td>{{ need_ }}</td></tr>{% endfor %}
+        </tbody></table></div><p class="small muted">Nothing reads these yet. Rules v{{ gates.version }}, from <span class="mono">config/gates.yaml</span>.</p></details>
+        {% endif %}
+      </td></tr>
+      {% endif %}
+      {% endfor %}
+      </tbody>
+    </table></div>
+  </div>
+
+  <div class="b">
+    {% if prom %}
+    <section class="sec"><h2>Fixed at promotion</h2>
+      <dl class="kv">{% for k, v in pinned %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>
+      <p class="small muted">Checked every time the node starts.</p></section>
+    <section class="sec"><h2>Read from your config today</h2>
+      {% if today.problem %}<p class="small bad-ink">{{ today.problem }}</p>{% else %}
+      <dl class="kv">{% for k, now, then, same in today.rows %}<dt>{{ k }}</dt><dd>{{ now }}{% if not same %} <span class="small warn-ink">was {{ then }}</span>{% endif %}</dd>{% endfor %}</dl>
+      {% if today.same %}<p class="small good-ink icline">{{ ic('check') }}Same as when you promoted it</p>{% else %}<p class="small warn-ink icline">{{ ic('warn') }}Changed since you promoted it. The node uses today's value.</p>{% endif %}{% endif %}</section>
+    {% elif tests and validation.gate_eligible and need.tone == 'bad' %}
+    <section class="sec"><h2>What failed</h2>
+      <ul class="checks">{% for t in tests if t.state == 'fail' %}<li>{{ state_icon('fail') }}<span><b>{{ t.name }}</b> {{ t.result }}<span class="muted"> · {{ t.rule }}</span></span></li>{% endfor %}</ul></section>
+    {% endif %}
+    {% include "partials/live_keys.html" %}
+    <section class="sec" id="decisions"><h2>Decisions</h2>
+      {% for r in decisions %}
+      <article class="decision">
+        <p><b>{{ 'Revoked' if r.kind == 'revoke' else 'Promoted to paper trading' }}</b> <span class="mono muted small">{{ r.at|local_dt }}</span></p>
+        <p class="note">“{{ r.note }}”</p>
+        <p class="small muted">Gate {{ r.gate }}{% if r.kind == 'promote' %}, {{ r.passed }} of {{ r.of }} rules met, rules v{{ r.gates_version }}, {{ (r.acknowledged|length ~ ' accepted in writing') if r.acknowledged else 'nothing to accept' }}{% endif %} · <span class="mono">{{ r.id }}</span></p>
+      </article>
+      {% else %}<p class="muted">{{ "They can't be shown while the log fails its check." if log_problem else 'No promotion or revoke recorded yet.' }}</p>{% endfor %}
+      {% if log_problem %}<p class="small bad-ink icline">{{ ic('x') }}{{ log_problem }}</p>{% elif n_records %}<p class="small good-ink icline">{{ ic('check') }}Promotion history intact, {{ n_records }} record{{ '' if n_records == 1 else 's' }}</p>{% endif %}
+      <p class="small"><a href="/reports#decisions">Every decision</a></p>
+    </section>
+  </div>
+</div>
+{% endblock %}

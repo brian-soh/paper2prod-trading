@@ -1,0 +1,62 @@
+{% from "components/ui.html" import ic, badge, track %}
+{# Label first, icon after it: the icon is moved to the front by the stylesheet. #}
+{% macro link(href, text, icon, here, n='') -%}
+<a href="{{ href }}" title="{{ text }}" {% if here %}aria-current="page"{% endif %}>{{ text }}{{ ic(icon) }}{% if n != '' %}<span class="n">{{ n }}</span>{% endif %}</a>
+{%- endmacro %}
+{% macro proj(i) -%}
+{% set open = side.open and side.open.id == i.id %}
+<div class="proj-wrap" data-filter-text="{{ i.id }} {{ i.name|lower }} {{ i.symbol|lower }}">
+<a class="proj{{ ' open' if open }}" href="/strategies/{{ i.id }}" title="{{ i.name }}">
+  <span class="nm mono">{{ i.id }}</span>
+  <span class="st">{{ track(i.marks, i.label) }}<span class="word{{ ' ' ~ i.tone if i.tone }}">{{ i.word }}</span></span>
+</a>
+{% if open %}
+<div class="kids" role="group" aria-label="Pages for {{ i.id }}">
+  <a href="/strategies/{{ i.id }}" {% if side.page == 'path' %}aria-current="page"{% endif %}>Path</a>
+  {% if i.paper_id in side.paper_ids %}<a href="/papers/{{ i.paper_id }}" {% if side.page == 'paper' %}aria-current="page"{% endif %}>Paper and spec</a>{% endif %}
+  <a href="/runs?strategy={{ i.id }}" {% if side.page == 'runs' %}aria-current="page"{% endif %}>Runs<span class="n">{{ i.n_runs }}</span></a>
+  {% if i.latest_run %}<a href="/runs/{{ i.latest_run }}" {% if side.page == 'result' %}aria-current="page"{% endif %}>Latest result</a>{% endif %}
+  {% if i.n_runs > 1 %}<a href="/runs/compare?strategy={{ i.id }}" {% if side.page == 'compare' %}aria-current="page"{% endif %}>Compare</a>{% endif %}
+  <a href="/reports?strategy={{ i.id }}" {% if side.page == 'reports' %}aria-current="page"{% endif %}>Validation reports<span class="n">{{ i.n_reports }}</span></a>
+  {% if i.report and not i.promoted %}<a href="/reports/{{ i.report }}/promote" {% if side.page == 'gate1' %}aria-current="page"{% endif %}>Gate 1 review</a>{% endif %}
+  <a href="/strategies/{{ i.id }}/sessions" {% if side.page == 'sessions' %}aria-current="page"{% endif %}>Sessions<span class="n">{{ i.n_sessions }}</span></a>
+  <a href="/strategies/{{ i.id }}#decisions">Decisions<span class="n">{{ i.n_decisions }}</span></a>
+</div>
+{% endif %}
+</div>
+{%- endmacro %}
+<nav class="side" id="side" aria-label="Main">
+  <a class="brand" href="/"><svg class="brand-mark" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="3.5" y="3.5" width="11" height="11" transform="rotate(45 9 9)" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="7" y="7" width="4" height="4" transform="rotate(45 9 9)" fill="currentColor"/></svg><b>Paper2Prod <span>Research</span></b></a>
+  <button class="rail-btn" type="button" data-unrail title="Show the full sidebar" aria-label="Show the full sidebar">{{ ic('wide') }}</button>
+  <div class="side-nav">
+    {{ link('/', 'Pipeline', 'board', nav == 'pipeline') }}
+    {{ link('/papers', 'Library', 'book', nav == 'library', side.n_papers) }}
+    {{ link('/runs', 'Runs', 'runs', nav == 'runs', side.n_runs) }}
+    {{ link('/reports', 'Reports', 'report', nav == 'reports', side.n_reports) }}
+    {{ link('/deployment', 'Deployment', 'ship', nav == 'deployment') }}
+  </div>
+  <input class="side-filter" type="search" placeholder="Filter strategies" aria-label="Filter strategies" data-filter="side">
+  <div class="side-groups">
+    {% for title in ('Backtest', 'Paper trading') %}
+    <section class="grp" data-filter-group><h2 class="gh">{{ title }}{% if title == 'Paper trading' %} {{ badge('PAPER', 'paper') }}{% endif %}<span class="count">{{ side.groups[title]|length }}</span></h2>
+      {% for i in side.groups[title] %}{{ proj(i) }}{% endfor %}
+    </section>
+    {% endfor %}
+    <details class="grp" data-filter-group {% if side.open and side.open.stage == 'Code' %}open{% endif %}><summary class="gh">Code<span class="count">{{ side.groups['Code']|length }}</span></summary>
+      {% for i in side.groups['Code'] %}{{ proj(i) }}{% endfor %}
+    </details>
+    <details class="grp" data-filter-group><summary class="gh">Spec<span class="count">{{ side.spec|length }}</span></summary>
+      {% for c in side.spec %}<div class="proj-wrap" data-filter-text="{{ c.key }} {{ c.name|lower }}"><a class="proj" href="{{ c.href }}" title="{{ c.name }}"><span class="nm mono">{{ c.key }}</span><span class="st"><span class="word">{{ c.flag }}</span></span></a></div>{% endfor %}
+    </details>
+    <details class="grp" data-filter-group {% if side.open and side.open.stage == 'Rejected' %}open{% endif %}><summary class="gh">Rejected<span class="count">{{ side.rejected|length }}</span></summary>
+      {% for i in side.rejected %}{{ proj(i) }}{% endfor %}
+    </details>
+    <p class="side-none" data-filter-none hidden>No strategy matches</p>
+  </div>
+  <footer class="side-foot">
+    <span class="mono">{{ library_display }}/</span>
+    <span>Data {% if coverage %}<span class="mono">{{ coverage[0] }} → {{ coverage[1] }}</span>{% else %}not built yet{% endif %}</span>
+    <a href="{{ side.monitor_url }}">Open the monitor {{ badge('PAPER', 'paper') }}</a>
+    <span>Live: not built</span>
+  </footer>
+</nav>

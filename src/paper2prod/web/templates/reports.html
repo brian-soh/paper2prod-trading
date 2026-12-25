@@ -1,24 +1,28 @@
 {% extends "base.html" %}
+{% from "components/ui.html" import ic, badge, cmd %}
 {% set nav = 'reports' %}
 {% block title %}Reports{% endblock %}
 {% block main %}
-<div class="page-head">
+<div class="pagehead"><div class="row">
   <div class="grow">
     <h1>Reports</h1>
-    <p>Gate 1 reports, one per validation, newest first{% if strategy %} · <span class="mono">{{ strategy }}</span> · <a href="/reports">all strategies</a>{% endif %}. Start one with <span class="mono">uv run p2p validate run &lt;strategy-id&gt;</span>.</p>
+    <p class="sub"><span>Gate 1 reports, one per validation, newest first{% if strategy %} · <span class="mono">{{ strategy }}</span> · <a href="/reports">all strategies</a>{% endif %}. Start one with <span class="mono">uv run p2p validate run &lt;strategy-id&gt;</span>.</span></p>
   </div>
-</div>
+  <div class="actions"><a class="btn" href="#decisions">Gate decisions</a></div>
+</div></div>
+<div class="pad">
 {% if validations %}
-<div class="card table-wrap">
+<div class="card"><div class="scroll">
   <table class="runs">
-    <thead><tr><th>Validation</th><th>Strategy</th><th>Verdict</th><th>Data</th><th>Rules</th><th>Shuffles</th><th>Date</th></tr></thead>
+    <thead><tr><th scope="col">Validation</th><th scope="col">Strategy</th><th scope="col">Verdict</th><th scope="col">Data</th><th scope="col">Rules</th><th scope="col">Shuffles</th><th scope="col">Date</th></tr></thead>
     <tbody>
     {% for v in validations %}
       <tr>
         <td class="mono">{% if v.status == 'ok' %}<a href="/reports/{{ v.id }}">{{ v.id }}</a>{% else %}<a href="/validations/{{ v.id }}">{{ v.id }}</a>{% endif %}</td>
         <td><a class="mono" href="/reports?strategy={{ v.strategy }}">{{ v.strategy }}</a></td>
         <td>{% if v.status == 'ok' and v.result %}<span class="mono">{{ v.result.passed }} of {{ v.result.of }}</span> pass rules{% elif v.status == 'running' %}Running{% else %}<span class="note-warn">Failed</span>{% endif %}
-          {% if v.gate_eligible and v.status == 'ok' %} <span class="tag">COUNTS</span>{% endif %}</td>
+          {% if v.gate_eligible and v.status == 'ok' %} <span class="tag">COUNTS</span>{% endif %}
+          {% if v.id in standing %} {{ badge('Promoted on it', 'paper') }}{% endif %}</td>
         <td>{% if v.synthetic %}<span class="tag tag-synthetic">SYNTHETIC</span>{% else %}Real{% endif %}{% if v.demo %} <span class="tag tag-warn">DEMO</span>{% endif %}{% if v.quick %} <span class="tag tag-warn">QUICK</span>{% endif %}</td>
         <td class="mono">v{{ v.gates_version }}</td>
         <td class="mono">{{ v.permutations_done }}/{{ v.n_permutations }}</td>
@@ -26,9 +30,37 @@
       </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
+  {% if validations|length >= 200 %}<div class="table-foot">Only the newest 200 are listed. <span class="mono">uv run p2p validate show &lt;id&gt;</span> opens an older one.</div>{% endif %}
 </div>
 {% else %}
 <div class="empty"><h2>No reports yet</h2><p>Each finished validation gets one. Try the demo: <span class="mono">uv run p2p validate run gao2018-demo --data synthetic --quick</span></p></div>
 {% endif %}
+</div>
+
+<section class="pad top-line" id="decisions" aria-labelledby="dec-h">
+  <div class="h2row"><h2 id="dec-h">Gate decisions{% if strategy %} for <span class="mono">{{ strategy }}</span>{% endif %}</h2><span class="small muted">Every promotion and revoke, newest first. Each was typed, confirmed and noted by you.</span></div>
+  {% if log_problem %}
+  <div class="banner banner-error" role="alert"><span class="icon" aria-hidden="true">!</span><div><strong>The history check failed.</strong> {{ log_problem }}<br>Until it is put right, nothing counts as promoted, no strategy can run, and a promotion or a revoke is refused.</div></div>
+  {% elif n_records %}<p class="small good-ink icline">{{ ic('check') }}History intact: {{ n_records }} record{{ '' if n_records == 1 else 's' }}, each chained to the one before it</p>{% endif %}
+  {% if decisions %}
+  <div class="card"><div class="scroll"><table class="tbl decisions">
+    <thead><tr><th scope="col">When</th><th scope="col">Strategy</th><th scope="col">Decision</th><th scope="col">Rules met</th><th scope="col">Your note</th><th scope="col">Accepted in writing</th><th scope="col">Commit</th><th scope="col">Report</th></tr></thead>
+    <tbody>
+    {% for r in decisions %}
+    <tr>
+      <td class="mono nowrap">{{ r.at|local_dt }}<div class="faint small">{{ r.id }}</div></td>
+      <td>{% if r.strategy in known %}<a class="mono" href="/strategies/{{ r.strategy }}">{{ r.strategy }}</a>{% else %}<span class="mono">{{ r.strategy }}</span>{% endif %}</td>
+      <td>{% if r.kind == 'revoke' %}{{ badge('Revoked', 'warn') }}<div class="small muted">Paper trading to Backtest</div>{% else %}{{ badge('Gate ' ~ r.gate ~ ' passed', 'good', 'user') }}<div class="small muted">Backtest to Paper trading{{ '' if log_problem or active.get(r.strategy, {}).get('id') == r.id else ', since revoked' }}</div>{% endif %}</td>
+      <td class="nowrap">{% if r.kind == 'promote' %}<span class="mono">{{ r.passed }} of {{ r.of }}</span><div class="small muted">rules v{{ r.gates_version }}</div>{% else %}—{% endif %}</td>
+      <td class="note">{{ r.note }}</td>
+      <td>{% if r.acknowledged %}<details><summary class="link">{{ r.acknowledged|length }} accepted</summary><ul class="plainlist small">{% for a in r.acknowledged %}<li>{{ a.text }}</li>{% endfor %}</ul></details>{% else %}<span class="faint">{{ 'Nothing to accept' if r.kind == 'promote' else '—' }}</span>{% endif %}</td>
+      <td class="mono">{{ (r.git_commit or '—')[:7] }}</td>
+      <td>{% if r.validation_id %}<a class="mono small" href="/reports/{{ r.validation_id }}">{{ r.validation_id }}</a>{% else %}—{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody></table></div></div>
+  {% elif not log_problem %}<p class="muted">No promotion or revoke recorded yet.</p>{% endif %}
+  <p class="small muted">The same list, with the history check: <span class="mono">uv run p2p promotions</span>. It is kept in <span class="mono">data/promotions.jsonl</span>.</p>
+</section>
 {% endblock %}

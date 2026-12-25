@@ -426,8 +426,8 @@ def review(
             "title": "Different enough from running strategies",
             "detail": "No strategy is paper trading or live yet: nothing to overlap with."
             if not others_running
-            else f"{len(others_running)} promoted; not checked: correlation arrives with the "
-            "paper node (phase 2). Acknowledge it below.",
+            else f"{len(others_running)} promoted; not checked: correlation isn't built yet. "
+            "Acknowledge it below.",
         },
     ]
 
@@ -472,7 +472,7 @@ def review(
     rv.setup = [
         {
             "k": "Account",
-            "v": "IBKR paper account (the paper node connects in phase 2)",
+            "v": "IBKR paper account",
             "ok": True,
         },
         {

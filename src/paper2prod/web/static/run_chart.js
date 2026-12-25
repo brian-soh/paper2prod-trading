@@ -1,5 +1,5 @@
-/* The run page's chart: one session's 1-minute close with each fill marked, the strategy's
- * recorded signals, and the run's daily equity. Data comes from /runs/<id>/chart(/<session>).
+/* The run page's charts: the run's daily equity and drawdown on top, and on the Session chart tab
+ * one session's 1-minute close with each fill marked and the strategy's recorded signals. Data comes from /runs/<id>/chart(/<session>).
  * Built with uPlot (static/vendor/uplot, MIT). One y-axis per chart, as the UI spec asks. */
 (function () {
   "use strict";
@@ -14,7 +14,7 @@
   const v = (name) => css.getPropertyValue(name).trim();
   const C = {
     price: v("--series-1"),
-    overlays: [v("--series-2"), v("--reference"), v("--accent"), v("--env-paper")],
+    overlays: [v("--line-2"), v("--reference"), v("--accent"), v("--env-paper")],
     buy: v("--gain"),
     sell: v("--loss"),
     axis: v("--text-muted"),
@@ -28,6 +28,7 @@
   let current = null;
   let plots = []; // the session's plots; resized together
   let daily = null;
+  const digits = Number(root.dataset.digits) || 2;
 
   function setStatus(text) {
     status.textContent = text || "";
@@ -40,7 +41,7 @@
 
   function axes(fmt) {
     const a = { stroke: C.axis, grid: { stroke: C.grid, width: 1 }, ticks: { stroke: C.grid }, font: "11px " + C.mono };
-    return [Object.assign({}, a), Object.assign({ size: 64, values: fmt }, a)];
+    return [Object.assign({}, a), Object.assign({ size: digits > 2 ? 80 : 64, values: fmt }, a)];
   }
 
   const num = (digits) => (u, val) => (val == null ? "—" : val.toFixed(digits));
@@ -48,6 +49,12 @@
   function money(s) {
     const n = Number(s);
     return Number.isFinite(n) ? n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 }) : s;
+  }
+
+  // A pair's price keeps its fifth decimal; a stock's shows as before.
+  function priceText(s) {
+    const n = Number(s);
+    return digits > 2 && Number.isFinite(n) ? n.toLocaleString("en-US", { minimumFractionDigits: 3, maximumFractionDigits: 6 }) : money(s);
   }
 
   function timeOf(t) {
@@ -124,7 +131,8 @@
       if (!vals.length) return [0, 1];
       let lo = Math.min(...vals), hi = Math.max(...vals);
       // Room above and below for the fill markers and their labels.
-      const pad = Math.max((hi - lo) * 0.2, hi * 0.0005, 0.05);
+      // Stocks always get at least five cents; a currency pair near 1.0 would look flat with that.
+      const pad = Math.max((hi - lo) * 0.2, hi * (digits > 2 ? 0.0001 : 0.0005), digits > 2 ? 0 : 0.05);
       return [lo - pad, hi + pad];
     };
   }
@@ -181,10 +189,10 @@
       scales: { x: { time: true, range: xRange } },
     };
 
-    const series = [{}, { label: "Close", stroke: C.price, width: 1.5, spanGaps: true, value: num(2) }];
+    const series = [{}, { label: "Close", stroke: C.price, width: 1.5, spanGaps: true, value: num(digits) }];
     const data = [session.x, session.price];
     session.overlays.forEach((o, i) => {
-      series.push(signalSeries(o, C.overlays[i % C.overlays.length], 2));
+      series.push(signalSeries(o, C.overlays[i % C.overlays.length], digits));
       data.push(o.values);
     });
     const price = new uPlot(
@@ -192,7 +200,7 @@
         height: 300,
         scales: { x: base.scales.x, y: { range: priceRange(session) } },
         series,
-        axes: axes((u, ticks) => ticks.map((t) => t.toFixed(2))),
+        axes: axes((u, ticks) => ticks.map((t) => t.toFixed(digits))),
         hooks: { draw: [markers(session)] },
       }),
       data,
@@ -229,7 +237,7 @@
         [timeOf(f.t), "mono"],
         [f.side === "buy" ? "▲ Buy" : "▼ Sell", f.side === "buy" ? "key-buy" : "key-sell"],
         [String(f.shares), "num mono"],
-        [money(f.price), "num mono"],
+        [priceText(f.price), "num mono"],
         [money(f.value), "num mono"],
         [money(f.total_cost), "num mono"],
         [f.tag === "forced_flatten" ? "platform (flatten time)" : f.tag, ""],
@@ -244,7 +252,7 @@
     }
     table.hidden = session.fills.length === 0;
     setStatus(session.fills.length ? "" : "No fills in this session.");
-    if (daily) daily.redraw(false);
+    if (daily) daily.redraw();
   }
 
   async function getJSON(url) {
@@ -264,59 +272,69 @@
     }
   }
 
-  // --- the run's daily equity ---------------------------------------------------------------
+  // --- the run's daily equity and drawdown ----------------------------------------------------
   function renderDaily() {
     const d = overview.daily;
-    if (!d.x.length) return;
-    const noon = (day) => Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10), 12) / 1000;
-    daily = new uPlot(
-      {
-        width: width(),
-        height: 160,
-        tzDate: (ts) => uPlot.tzDate(new Date(ts * 1000), "Etc/UTC"),
-        cursor: { drag: { x: false, y: false } },
-        scales: { x: { time: true } },
-        series: [{}, { label: "Equity", stroke: C.price, width: 1.5, value: num(2) }],
-        axes: axes((u, ticks) => ticks.map((t) => t.toLocaleString("en-US", { maximumFractionDigits: 0 }))),
-        hooks: {
-          draw: [
-            (u) => {
-              if (!current) return;
-              const x = u.valToPos(noon(current.session), "x", true);
-              const { top, height } = u.bbox;
-              u.ctx.save();
-              u.ctx.strokeStyle = C.text;
-              u.ctx.lineWidth = uPlot.pxRatio;
-              u.ctx.beginPath();
-              u.ctx.moveTo(x, top);
-              u.ctx.lineTo(x, top + height);
-              u.ctx.stroke();
-              u.ctx.restore();
-            },
-          ],
-        },
+    const box = $("run-curves");
+    if (!box || !d.x.length || !window.P2PCurves) return;
+    const P = window.P2PCurves;
+    const currency = box.dataset.currency === "USD" ? "US$" : box.dataset.currency + " ";
+    const cash = (x) => currency + x.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const noon = (day) => Date.parse(day + "T12:00:00Z") / 1000;
+    daily = P.curves({
+      root: box,
+      top: $("chart-daily"),
+      bottom: $("chart-drawdown"),
+      x: d.x,
+      series: [{ name: "Equity", tag: "", color: C.price, values: d.equity, drawdown: P.drawdown(d.equity, Number(box.dataset.startCash)) }],
+      axis: (x) => x.toLocaleString("en-US", { maximumFractionDigits: 0 }),
+      read: (s, i) => "Equity " + cash(s.values[i]) + "  ·  Drawdown " + P.signed(s.drawdown[i], 2),
+      shadeFrom: box.dataset.shadeFrom,
+      mark: () => {
+        const day = current ? current.session : root.dataset.day || overview.default_session;
+        return day ? noon(day) : null;
       },
-      [d.x, d.equity],
-      $("chart-daily"),
-    );
-    daily.over.addEventListener("click", () => {
-      const i = daily.cursor.idx;
-      if (i != null) loadSession(overview.sessions[i]);
+      pick: (i) => openSession(overview.sessions[i]),
     });
   }
+
+  // --- the Session chart tab: loaded the first time it's opened -------------------------------
+  let asked = false;
+  function openSession(day) {
+    asked = true;
+    document.dispatchEvent(new CustomEvent("p2p:open-tab", { detail: "session" }));
+    loadSession(day);
+  }
+  function firstSession() {
+    if (asked || !overview || !root.clientWidth) return;
+    asked = true;
+    if (root.dataset.day || overview.default_session) loadSession(root.dataset.day || overview.default_session);
+    else setStatus("This run has no sessions to chart.");
+  }
+  function fit() {
+    const w = width();
+    plots.forEach((p) => p.setSize({ width: w, height: p.height }));
+  }
+  document.addEventListener("p2p:tab", (e) => {
+    if (e.detail !== "session") return;
+    firstSession();
+    fit();
+  });
+  document.addEventListener("click", (e) => {
+    const link = e.target.closest("[data-open-session]");
+    if (!link || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    openSession(link.dataset.openSession);
+    root.scrollIntoView({ block: "start" });
+  });
 
   $("chart-prev").addEventListener("click", () => current && loadSession(current.prev_traded));
   $("chart-next").addEventListener("click", () => current && loadSession(current.next_traded));
   $("chart-date").addEventListener("change", (e) => loadSession(e.target.value));
 
-  let resizeTimer = null;
-  window.addEventListener("resize", () => {
-    clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => {
-      const w = width();
-      plots.concat(daily ? [daily] : []).forEach((p) => p.setSize({ width: w, height: p.height }));
-    }, 100);
-  });
+  new ResizeObserver(() => {
+    if (plots.length && Math.abs(plots[0].width - width()) > 1) fit();
+  }).observe(root);
 
   (async function init() {
     try {
@@ -326,7 +344,6 @@
       return;
     }
     renderDaily();
-    if (overview.default_session) await loadSession(overview.default_session);
-    else setStatus("This run has no sessions to chart.");
+    firstSession();
   })();
 })();

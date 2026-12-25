@@ -1,0 +1,20 @@
+{# Past sessions' results: bars, and the same numbers as a table. Read when the page loads. #}
+{% macro history(h, title, unit, id) %}
+<section aria-labelledby="{{ id }}" class="history">
+  <div class="h2row"><h2 id="{{ id }}">{{ title }}</h2><span class="muted small">{{ unit }}</span></div>
+  <div class="bars" role="img" aria-label="Result by finished session. The same numbers are in the table below.">
+    <div class="bars-plot">
+      <div class="bars-zero" style="top:{{ h.zero }}%"></div>
+      {% if h.high %}<span class="bars-lim hi mono">{{ h.high }}</span>{% endif %}{% if h.low %}<span class="bars-lim lo mono">{{ h.low }}</span>{% endif %}
+      {% for r in h.rows %}<span class="bar{{ ' shadow' if r.shadow }}" title="{{ r.date }}: {{ r.result }}, {{ r.mode }}"><i style="top:{{ r.top }}%;height:{{ r.height }}%"></i></span>{% endfor %}
+    </div>
+    <div class="bars-x">{% for r in h.rows %}<span class="mono">{{ r.date[5:] }}</span>{% endfor %}</div>
+  </div>
+  <p class="small muted bars-key"><span><i class="k shadow"></i>Shadow, fills simulated</span><span><i class="k"></i>Paper orders</span>{% if h.both %}<span>The two are never added together.</span>{% endif %}</p>
+  <details><summary class="link">As a table</summary>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Session</th><th>Mode</th><th class="num">Result</th><th class="num">Strategies</th><th>Close</th><th>IBKR</th></tr></thead>
+      <tbody class="mono">{% for r in h.rows|reverse %}<tr><td>{{ r.date }}</td><td>{{ r.mode }}</td><td class="num tone-{{ r.tone }}">{{ r.result }}</td><td class="num">{{ r.strategies }}</td><td class="sans">{% if r.clean %}<span class="shape shape-good" aria-hidden="true"></span> Clean{% else %}<span class="shape shape-critical" aria-hidden="true"></span> <span class="tone-critical">Not clean</span>{% endif %}</td><td class="sans">{% if r.reconciled %}<span class="shape shape-good" aria-hidden="true"></span> Matched{% else %}<span class="shape shape-critical" aria-hidden="true"></span> <span class="tone-critical">Not matched</span>{% endif %}</td></tr>{% endfor %}</tbody>
+    </table></div></details>
+</section>
+{% endmacro %}

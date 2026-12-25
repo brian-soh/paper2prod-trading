@@ -1,0 +1,7 @@
+{# The health line, on every page. On /paper it is refreshed every second with the figures. #}
+{% macro item(name, h) %}<span class="health-item tone-{{ h.tone }}"><span class="shape shape-{{ h.tone }}" aria-hidden="true"></span>{{ name }} <span class="mono">{{ h.label }}</span></span>{% endmacro %}
+{{ item('Heartbeat', v.health.heartbeat) }}
+{{ item('Gateway', v.health.gateway) }}
+{{ item('Data', v.health.data) }}
+{% if v.health.forex %}{{ item('Forex node', v.health.forex) }}{% endif %}
+<span class="health-at">checked <span class="mono">{{ v.now }}</span></span>

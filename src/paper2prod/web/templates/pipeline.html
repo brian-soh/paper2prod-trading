@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% set nav = 'pipeline' %}
+{% from "components/ui.html" import badge, cmd %}
 {% block title %}Pipeline{% endblock %}
 {% macro status_icon(tone) -%}
 {%- if tone == 'ready' -%}
@@ -13,10 +14,10 @@
 {%- endif -%}
 {%- endmacro %}
 {% block main %}
-<div class="page-head pipeline-head">
+<div class="pagehead"><div class="row">
   <div class="grow">
     <h1>Pipeline</h1>
-    <p>Every move past a gate is yours to make.</p>
+    <p class="sub">Every move past a gate is yours to make.</p>
   </div>
   <dl class="stats">
     <div><dt>Strategies</dt><dd class="mono">{{ n_strategies }}</dd></div>
@@ -25,17 +26,42 @@
     <div><dt>Gate rules</dt><dd class="mono">{% if gates_version %}v{{ gates_version }} <span class="note">proposed</span>{% else %}<span class="note-warn">config/gates.yaml not found</span>{% endif %}</dd></div>
   </dl>
   <a class="btn btn-primary" href="/papers?status=spec_written"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5v9M1.5 6h9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>New strategy from a paper</a>
-</div>
+</div></div>
 
-{% for w in waiting %}
-<div class="attention" role="status"><span class="gate-mark" aria-hidden="true"></span>
-  <div class="attention-text"><strong>Gate 1 review waiting</strong><span class="sub"> · {{ w.name }} met <span class="mono">{{ w.passed }}</span> of <span class="mono">{{ w.of }}</span> pass rules.{% for r in w.reasons %} {{ r }}{% if not r.endswith('.') %}.{% endif %}{% endfor %}</span></div>
-  <a class="btn btn-accent" href="{{ w.href }}">Review →</a>
-</div>
-{% endfor %}
+{% if log_problem or problems %}
+<div class="pad notices">
+{% if log_problem %}<div class="banner banner-error" role="alert"><span class="icon" aria-hidden="true">!</span><div><strong>The promotions log failed its check, so nothing counts as promoted and no strategy can run.</strong> {{ log_problem }} {{ cmd('uv run p2p promotions') }}</div></div>{% endif %}
 {% for p in problems %}
 <div class="banner banner-warn" role="status"><span class="icon" aria-hidden="true">!</span><div class="mono small">{{ p }}</div></div>
 {% endfor %}
+</div>
+{% endif %}
+
+{% macro need_row(r) %}
+{% set n = r.need %}{% set w = r.waiting %}
+<tr>
+  <td>{% if w %}{{ badge('Only you', 'info', 'dia') }}{% else %}{{ badge(n.who, 'info' if n.who == 'Only you' else '', n.icon) }}{% endif %}</td>
+  <td>{% for sid in r.strategies %}<a class="mono" href="/strategies/{{ sid }}">{{ sid }}</a>{{ ', ' if not loop.last }}{% endfor %}{% if w and w.name != w.strategy_id %}<div class="small muted">{{ w.name }}</div>{% endif %}</td>
+  <td class="need-what">{% if w %}<b>Gate 1 review waiting</b>{% if n.title != 'Decide Gate 1' %}<div class="{{ 'bad-ink' if n.tone == 'bad' else 'warn-ink' if n.tone == 'warn' else '' }}">{{ n.title }}</div>{% endif %}{% else %}<b{% if n.tone in ('bad', 'warn') %} class="{{ n.tone }}-ink"{% endif %}>{{ n.title }}</b>{% endif %}</td>
+  <td class="need-why">{% if w %}It met <span class="mono">{{ w.passed }}</span> of <span class="mono">{{ w.of }}</span> pass rules.{% for x in w.reasons %} {{ x }}{% if not x.endswith('.') %}.{% endif %}{% endfor %}{% else %}{{ n.why }}{% endif %}
+    {% for c in n.commands %}{{ cmd(c) }}{% endfor %}</td>
+  <td class="need-go">{% if w %}<a class="btn btn-small btn-accent" href="{{ w.href }}">Review →</a>{% elif n.links %}<a href="{{ n.links[0][0] }}">{{ n.links[0][1] }}</a>{% else %}<a href="/strategies/{{ r.strategies[0] }}">See its path</a>{% endif %}</td>
+</tr>
+{% endmacro %}
+<section aria-labelledby="needs-h">
+  <div class="pad needs-head"><h2 id="needs-h">Needs you</h2></div>
+  {% if mine or promoted %}
+  <div class="scroll" role="status"><table class="tbl wide needs-tbl">
+    <thead><tr><th scope="col">Who</th><th scope="col">Strategy</th><th scope="col">What</th><th scope="col">Why</th><th scope="col"><span class="visually-hidden">Go to it</span></th></tr></thead>
+    <tbody>{% for r in mine %}{{ need_row(r) }}{% endfor %}</tbody>
+    {% if promoted %}<tbody hx-get="/pipeline/refused" hx-trigger="load"><tr><td colspan="5" class="muted">Asking whether the node can run {{ 'the promoted strategy' if promoted == 1 else 'each promoted strategy' }}…</td></tr></tbody>{% endif %}
+  </table></div>
+  {% else %}<p class="pad muted small none-needed">{% if log_problem %}The promotions log comes first. Nothing else can move until it is put right.{% else %}Nothing waits for a decision from you.{% endif %}</p>{% endif %}
+  {% if commands %}
+  <details class="needs-more"><summary class="link">Only a command to run: <span class="mono">{{ commands|length }}</span></summary>
+    <div class="scroll"><table class="tbl wide needs-tbl"><tbody>{% for r in commands %}{{ need_row(r) }}{% endfor %}</tbody></table></div></details>
+  {% endif %}
+</section>
 
 <div class="board-wrap">
 <div class="board" role="list" aria-label="Stages">
@@ -51,7 +77,7 @@
       <span class="lane-count mono">{{ col.cards|length }}</span>
     </div>
     {% for c in col.cards %}
-    <a class="pcard pcard-{{ 'paper-env' if c.tone == 'paper' else c.tone }}" href="{{ c.href }}">
+    <a class="pcard pcard-{{ 'paper-env' if c.tone == 'paper' else c.tone }}" href="{{ '/strategies/' ~ c.strategy_id if c.strategy_id else c.href }}">
       <span class="pcard-status">{{ status_icon(c.tone) }}{{ c.flag }}</span>
       <span class="pcard-name">{{ c.name }}</span>
       <span class="pcard-paper">{{ c.paper }}{% if c.strategy_id %} · <span class="mono">{{ c.strategy_id }}</span>{% endif %}</span>
@@ -68,7 +94,7 @@
 </div>
 
 {% if rejected %}
-<section class="card rejected-list" aria-labelledby="rejected-h">
+<section class="pad rejected-list" aria-labelledby="rejected-h">
   <h2 class="h3" id="rejected-h">Rejected <span class="mono faint">{{ rejected|length }}</span></h2>
   <ul>
     {% for r in rejected %}

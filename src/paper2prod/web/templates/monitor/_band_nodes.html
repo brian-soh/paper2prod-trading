@@ -1,0 +1,2 @@
+{# Each node by name, with what its open session does with an order. #}
+{% for n in v.env.nodes %}<span class="env-node{{ ' shadow' if n.shadow }}"><b>{{ n.name }}</b> {% if n.mode.endswith("; fills are simulated") %}{{ n.mode|replace("; fills are simulated", "") }}<span class="env-more">; fills are simulated</span>{% else %}{{ n.mode }}{% endif %}{% if n.silent %} <strong>· not answering</strong>{% endif %}</span>{% endfor %}

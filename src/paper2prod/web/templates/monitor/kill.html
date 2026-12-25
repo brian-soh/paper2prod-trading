@@ -1,13 +1,27 @@
 {% extends "monitor/base.html" %}
+{% from "components/ui.html" import cmd %}
 {% block title %}Kill switch{% endblock %}
+{% block heading %}Kill switch{% endblock %}
+{% macro via_node() %}
+{% set node = v.kill.node %}
+<span class="kill-option-via {% if node.reachable %}tone-good{% else %}tone-critical{% endif %}"><span class="shape {% if node.reachable %}shape-good{% else %}shape-critical{% endif %}" aria-hidden="true"></span>{{ node.label }}{% if not node.reachable %} · can't be used now{% endif %}</span>
+{% if node.reachable and node.answers|length == 2 %}<span class="kill-option-via tone-muted">Goes to both nodes, stock and forex</span>{% endif %}
+{% if node.reachable and node.silent %}<span class="kill-option-via tone-critical"><span class="shape shape-critical" aria-hidden="true"></span>The {{ node.silent|join(' and ') }} node isn't answering: this reaches only the {{ node.answers|join(' and ') }} node</span>
+{% elif node.reachable and node.idle %}<span class="kill-option-via tone-warning"><span class="shape shape-warning" aria-hidden="true"></span>Reaches only the {{ node.answers|join(' and ') }} node: the {{ node.idle|join(' and ') }} node has no session open</span>{% endif %}
+{% endmacro %}
 {% block main %}
 {% set ns = namespace(working=0) %}
 {% for o in v.orders %}{% if (o.status or '').startswith('Working') %}{% set ns.working = ns.working + 1 %}{% endif %}{% endfor %}
 {% set node_ok = v.kill.node.reachable %}
 {% set script_ok = v.kill.script.reachable %}
+{# Flatten through the node is only picked for you when the stock node answers and no other node
+   is silent. Otherwise it is the out-of-band kill, which needs no node and stops both. #}
+{% set node_first = 'stock' in v.kill.node.answers and not v.kill.node.silent %}
+{% set fx = v.forex %}
+<div class="pad">
 <div class="sheet">
   <div class="sheet-head">
-    <h1>Kill switch</h1>
+    <h2>Choose what to stop</h2>
     <a class="sheet-cancel" href="/paper">Cancel</a>
   </div>
 
@@ -18,7 +32,14 @@
     {% else %}
     Now: <strong>No data.</strong> The node has not reported what is open.
     {% endif %}
+    {% if fx and fx.has_data %}
+    Forex: <span class="mono">{{ fx.orders|length }}</span> working order{{ '' if fx.orders|length == 1 else 's' }}, {% if fx.positions %}{% for p in fx.positions %}<span class="mono">{{ p.pair }} {{ p.units }}, {{ p.value }}</span>{{ ', ' if not loop.last }}{% endfor %}{% else %}no pair position{% endif %}. {% if fx.status == 'live' %}As of{% else %}<strong>Not live:</strong> last known, as of{% endif %} <span class="mono">{{ fx.as_of }}</span>.
+    {% endif %}
+    {% if node_ok and (v.kill.node.silent or v.kill.node.idle) %}
+    <strong>Only the out-of-band kill stops new entries on both nodes</strong> for the rest of the day, also on one that starts later. The first two options stop them on the {{ v.kill.node.answers|join(' and ') }} node only.
+    {% else %}
     Every option stops new entries for the rest of the day.
+    {% endif %}
   </p>
 
   <form method="post" action="/paper/kill" class="kill-form">
@@ -29,19 +50,19 @@
         <span class="kill-option-body">
           <span class="kill-option-title">Halt and cancel orders</span>
           <span class="kill-option-does">Keeps every position. Working orders are cancelled, stops too.</span>
-          <span class="kill-option-via {% if node_ok %}tone-good{% else %}tone-critical{% endif %}"><span class="shape {% if node_ok %}shape-good{% else %}shape-critical{% endif %}" aria-hidden="true"></span>{{ v.kill.node.label }}{% if not node_ok %} · can't be used now{% endif %}</span>
+          {{ via_node() }}
         </span>
       </label>
       <label class="kill-option">
-        <input type="radio" name="option" value="flatten"{% if node_ok %} checked{% else %} disabled{% endif %}>
+        <input type="radio" name="option" value="flatten"{% if node_first %} checked{% elif not node_ok %} disabled{% endif %}>
         <span class="kill-option-body">
           <span class="kill-option-title">Halt, cancel and close all</span>
           <span class="kill-option-does">Cancels every order, then sells each position at market.</span>
-          <span class="kill-option-via {% if node_ok %}tone-good{% else %}tone-critical{% endif %}"><span class="shape {% if node_ok %}shape-good{% else %}shape-critical{% endif %}" aria-hidden="true"></span>{{ v.kill.node.label }}{% if not node_ok %} · can't be used now{% endif %}</span>
+          {{ via_node() }}
         </span>
       </label>
       <label class="kill-option">
-        <input type="radio" name="option" value="kill"{% if not node_ok %} checked{% endif %}>
+        <input type="radio" name="option" value="kill"{% if not node_first %} checked{% endif %}>
         <span class="kill-option-body">
           <span class="kill-option-title">Out-of-band kill</span>
           <span class="kill-option-does">Use if the node is frozen. Separate process, own client ID: cancels every order, then closes each position.</span>
@@ -69,5 +90,17 @@
   <div id="kill-status" hx-get="/paper/kill/status" hx-trigger="every 2s" hx-swap="innerHTML">
     {% include "monitor/_kill_status.html" %}
   </div>
+  <details class="from-terminal"><summary class="link">From a terminal on the laptop</summary>
+    <p class="muted small">The same kill script, with choices this page doesn't offer. It asks before it acts. Nothing on this page runs these. Run it from the project folder: from another one it can't find the node's files, so it can't tell the node to stop.</p>
+    <dl class="cmds">
+      <dt>Cancel orders, close the node's positions</dt><dd>{{ cmd('uv run p2p kill') }}</dd>
+      <dt>Cancel orders only, close nothing</dt><dd>{{ cmd('uv run p2p kill --cancel-only') }}</dd>
+      <dt>Close every stock position in the account, not only the node's</dt><dd>{{ cmd('uv run p2p kill --all') }}</dd>
+      <dt>Check that it can connect, sending nothing</dt><dd>{{ cmd('uv run p2p kill --self-test') }}</dd>
+      <dt>Show the last report</dt><dd>{{ cmd('uv run p2p kill --last') }}</dd>
+    </dl>
+    <p class="muted small">If a hung connection still holds its client ID, it uses a spare one. It sends its own critical phone alert, so it doesn't need the alerter to be running.</p>
+  </details>
+</div>
 </div>
 {% endblock %}

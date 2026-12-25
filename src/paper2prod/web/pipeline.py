@@ -1,12 +1,13 @@
 """The Pipeline: every strategy by stage, with the three gates between the stages.
 
 Read-only. Cards only ever move because something happened elsewhere (a strategy folder was
-created, a run finished, and from M7 a promotion you typed); nothing here moves them.
+created, a run finished, a promotion you typed); nothing here moves them.
 
 - **Spec:** papers you're Reading or have Spec written, with no strategy folder yet.
 - **Code:** strategy folders with no completed run.
 - **Backtest:** strategies with at least one completed run.
-- **Paper trading, Small live, Scale up:** from promotions (M7); empty until then.
+- **Paper trading:** promoted strategies, with how far their shadow sessions have come.
+- **Small live, Scale up:** empty until Gate 2 and Gate 3 are built.
 
 Strategies of rejected papers leave the columns and are listed with the paper under Rejected.
 """
@@ -74,6 +75,7 @@ class Waiting:
     of: int
     reasons: list[str]
     href: str
+    strategy_id: str
 
 
 @dataclass
@@ -142,6 +144,7 @@ def build(
     runs: list,
     validations: list,
     promotions: dict | None = None,  # strategy ID -> its standing Gate 1 promotion
+    on_paper=None,  # strategy ID -> (flag, tone, figure, its label), for a promoted one
     spec_status,  # paper_id -> (filled_count, check or None)
     folder_mtime,  # strategy Found -> datetime
     tz: ZoneInfo,
@@ -201,7 +204,9 @@ def build(
             card.href = f"/validations/{running.id}"
         elif sid in promotions:
             prom = promotions[sid]
-            card.flag, card.tone = "Awaiting the paper node (phase 2)", "paper"
+            card.flag, card.tone, card.fig, card.fig_label = (
+                on_paper(sid) if on_paper else ("Promoted", "paper", "", "")
+            )
             card.href = f"/reports/{prom.get('validation_id')}"
             card.detail = (
                 f"Promoted {prom['at'][:10]} · Gate 1 · commit {(prom.get('git_commit') or '')[:7]}"
@@ -219,7 +224,7 @@ def build(
                 if c["state"] in ("fail", "partial")
             ]
             waiting.append(
-                Waiting(card.name, r.get("passed", 0), r.get("of", 7), reasons, card.href)
+                Waiting(card.name, r.get("passed", 0), r.get("of", 7), reasons, card.href, sid)
             )
         elif d.demo:
             card.flag, card.tone = "Demo · can't be promoted", "muted"

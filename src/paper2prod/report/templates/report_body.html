@@ -84,7 +84,7 @@
 
 <section class="r-section" aria-labelledby="h-var">
   <h2 id="h-var">Every variant tried: {{ n_variants }}</h2>
-  <p class="r-lede">{{ 'It counts' if n_variants == 1 else 'All ' ~ n_variants ~ ' count' }} toward the deflated Sharpe ({{ dsr.dsr|num('{:.2f}') }}), not only the one reported.{% if dsr.skew is not none %} Skew {{ dsr.skew|num('{:.1f}') }}, kurtosis {{ dsr.kurtosis|num('{:.1f}') }}.{% endif %}</p>
+  <p class="r-lede">Each set of settings once, on real and synthetic data together. The deflated Sharpe ({{ dsr.dsr|num('{:.2f}') }}) counts {% if dsr.n_trials is defined and dsr.n_trials is not none %}<span class="mono">{{ dsr.n_trials }}</span>: {% endif %}every version of the code with every set of settings, on this validation's kind of data, not only the one reported.{% if dsr.skew is not none %} Skew {{ dsr.skew|num('{:.1f}') }}, kurtosis {{ dsr.kurtosis|num('{:.1f}') }}.{% endif %}</p>
   <div class="table-wrap"><table class="r-table">
     <thead><tr><th>Run</th><th>Version</th><th>Parameters changed</th><th class="num">Sharpe after costs</th><th>Date</th></tr></thead>
     <tbody>{% for r in variant_rows %}
@@ -104,6 +104,6 @@
 
 <section class="r-section" aria-labelledby="h-overlap">
   <h2 id="h-overlap">Overlap with running strategies</h2>
-  <p class="r-lede">None running yet: correlation with each paper-trading or live strategy appears here once promotions exist (M7).</p>
+  <p class="r-lede">Not built yet: this will show the correlation with each strategy in paper trading.</p>
 </section>
 </article>

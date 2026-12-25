@@ -95,9 +95,11 @@ def create_app(
     templates = Jinja2Templates(directory=WEB_DIR / "templates")
     tz = ZoneInfo(settings.display_timezone)
 
-    def local_dt(value: datetime | None, fmt: str = "%b %-d, %Y %H:%M") -> str:
-        if value is None:
+    def local_dt(value: datetime | str | None, fmt: str = "%b %-d, %Y %H:%M") -> str:
+        if not value:
             return ""
+        if isinstance(value, str):  # the promotions log's own form
+            value = datetime.fromisoformat(value)
         local = value.astimezone(tz)
         # Windows' strftime has no %-d (the day without a leading zero), so fill it in first.
         return local.strftime(fmt.replace("%-d", str(local.day)))
@@ -108,6 +110,7 @@ def create_app(
         "—" if v is None else (f"{v * 100:+.2f}%" if signed else f"{v * 100:.1f}%")
     )
     env.filters["num"] = lambda v, fmt="{:.2f}": "—" if v is None else fmt.format(v)
+    env.filters["signed"] = lambda v: "—" if v is None else f"{Decimal(v):+,.2f}"
     env.filters["usd"] = lambda v: "—" if v is None else f"US${Decimal(v):,.2f}"
     # An amount in a run's own currency: forex runs are measured in the account's base currency.
     env.filters["cash"] = lambda v, currency="USD": (
@@ -151,6 +154,16 @@ def create_app(
     from paper2prod.calendar import TradingCalendar
 
     paths = Paths(base, settings)
+
+    def has_synthetic_data() -> bool:
+        from paper2prod.data.manifest import load_manifest
+
+        try:
+            return load_manifest(paths.catalog("synthetic")) is not None
+        except (OSError, ValueError):
+            return False
+
+    app.state.has_synthetic_data = has_synthetic_data
     app.state.runs = RunStore(paths.db)
     app.state.runs_dir = paths.runs_dir
     app.state.strategies_dir = paths.strategy_roots[0]
@@ -184,10 +197,12 @@ def create_app(
     from paper2prod.web.routes.papers import router
     from paper2prod.web.routes.pipeline import router as pipeline_router
     from paper2prod.web.routes.runs import router as runs_router
+    from paper2prod.web.routes.strategies import router as strategies_router
 
     app.include_router(pipeline_router)
     app.include_router(router)
     app.include_router(runs_router)
+    app.include_router(strategies_router)
 
     return app
 

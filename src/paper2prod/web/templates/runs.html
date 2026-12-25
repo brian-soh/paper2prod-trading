@@ -1,23 +1,34 @@
 {% extends "base.html" %}
+{% from "components/ui.html" import cmd %}
 {% set nav = 'runs' %}
 {% block title %}Runs{% endblock %}
 {% block main %}
-<div class="page-head">
+{% set failed = runs|selectattr('status', 'equalto', 'failed')|list|length %}
+<div class="pagehead"><div class="row">
   <div class="grow">
     <h1>Runs{% if strategy %} · <span class="mono">{{ strategy }}</span>{% endif %}</h1>
-    <p>Every backtest, failed ones included: each variant you try counts toward the deflated Sharpe at Gate 1.
+    <p class="sub"><span>Every backtest, failed ones included: each variant you try counts toward the deflated Sharpe at Gate 1.</span>
+      {% if runs %}<span><span class="mono">{{ runs|length }}</span> run{{ '' if runs|length == 1 else 's' }}, <span class="mono">{{ failed }}</span> failed</span>{% endif %}
       {% if strategy %}<a href="/runs">Show all strategies</a>{% endif %}</p>
   </div>
-</div>
-<div class="card">
+</div></div>
+<div class="pad">
+{% for n in needs %}<div class="banner banner-warn" role="status"><span class="icon" aria-hidden="true">!</span><div>{{ n }}</div></div>{% endfor %}
 {% if runs %}
-  {% include "partials/runs_table.html" %}
-  <div class="table-foot">{{ runs|length }} run{{ '' if runs|length == 1 else 's' }}{% if strategy %} of {{ strategy }}{% endif %}. Times in {{ tz_name }}. Start one with <span class="mono">uv run p2p backtest run &lt;strategy-id&gt;</span>.</div>
+<form method="get" action="/runs/compare" data-pick-runs>
+  <div class="card">
+  {% set tick = true %}{% include "partials/runs_table.html" %}
+  <div class="table-foot">{{ runs|length }} run{{ '' if runs|length == 1 else 's' }}{% if strategy %} of {{ strategy }}{% endif %}. Times in {{ tz_name }}. Start one with <span class="mono">uv run p2p backtest run {{ strategy or '&lt;strategy-id&gt;'|safe }}</span>.</div>
+  </div>
+  <div class="sticky-bar"><button class="btn" type="submit" data-pick-submit>Compare</button><span class="small muted" data-pick-count aria-live="polite">Tick two or three finished runs to compare them.</span></div>
+</form>
 {% else %}
+<div class="card">
   <div class="empty">
     <h2>No runs yet</h2>
     <p>Backtests start from the command line: <span class="mono">uv run p2p backtest run &lt;strategy-id&gt;</span>. List your strategies with <span class="mono">uv run p2p backtest strategies</span>.</p>
   </div>
+</div>
 {% endif %}
 </div>
 {% endblock %}

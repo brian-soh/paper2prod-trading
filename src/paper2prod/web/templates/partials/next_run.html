@@ -1,0 +1,41 @@
+{# Each node's next session and what it would run. Loaded after the page, because it asks git. #}
+{% from "components/ui.html" import ic, badge, state_icon %}
+<div class="pair">
+{% for v in views.values() %}
+  <section aria-labelledby="node-{{ v.node.kind }}">
+    <div class="h2row"><h2 id="node-{{ v.node.kind }}">{{ v.node.title }}</h2>{{ badge('PAPER', 'paper') }}</div>
+    <p class="nextmode"><span class="muted">Next session would run in</span>
+      {% if v.next.mode == 'orders' %}{{ badge('Paper orders', 'paper', 'pulse') }}{% elif v.next.mode == 'shadow' %}{{ badge('Shadow, nothing sent', 'shadow') }}{% else %}{{ badge('Nothing to run', '', 'dash') }}{% endif %}</p>
+    <p>{% if v.next.mode == 'orders' %}Every strategy has its shadow sessions and <span class="mono">{{ v.node.orders_key }}</span> is true. It would send orders to the paper account.{% elif v.next.mode == 'shadow' %}Because {{ v.next.why|join('; ') }}.{% elif v.next.refused %}Every promoted strategy is refused. The reasons are below.{% else %}No strategy of this kind is promoted.{% endif %}
+      {% if v.node.kind == 'fx' %} Forex is built for the paper account only.{% endif %}</p>
+    {% if v.next.problem and v.next.mode == 'none' and not v.next.refused %}<details><summary class="link">What it still needs before it could start</summary><p class="small">{{ v.next.problem }}</p></details>
+    {% elif v.next.problem %}<p class="small warn-ink icline">{{ ic('warn') }}It can't start yet: {{ v.next.problem }}</p>{% endif %}
+    {% if v.halted %}<p class="small warn-ink icline">{{ ic('warn') }}It would start with new entries halted: {{ v.halted }}.</p>{% endif %}
+    {% for p in v.problems %}<p class="small bad-ink icline">{{ ic('x') }}{{ p }}</p>{% endfor %}
+    <dl class="kv">
+      <dt>Paper orders switch</dt><dd>{{ v.node.orders_key }}: {{ 'true' if v.node.orders_on else 'false' }}</dd>
+      <dt>Last finished session</dt><dd>{% if v.last %}{{ v.last[0] }}, {{ 'clean' if v.last[1].clean else 'not clean' }}, {{ ('its forex book ended flat' if v.node.kind == 'fx' and v.last[1].mode == 'shadow' else 'matched IBKR') if v.last[1].reconciled else "didn't match IBKR" if v.last[1].reconciled is false else 'not compared with IBKR' }}{% else %}none{% endif %}</dd>
+      <dt>Checks before the last start</dt><dd>{% if v.checks %}{{ v.checks.passed }} of {{ v.checks.of }} passed, {{ v.checks.session }}{% else %}none saved{% endif %}</dd>
+      {% if v.checks %}<dt>Market data then</dt><dd>{{ v.checks.data }}</dd>{% endif %}
+      <dt>Waiting mismatch</dt><dd{% if v.blocking %} class="bad-ink"{% endif %}>{{ v.blocking.session if v.blocking else 'none' }}</dd>
+    </dl>
+    {% if v.checks %}<details{% if v.failed %} open{% endif %}><summary class="link">{{ 'Failed: ' ~ v.failed|join(', ') if v.failed else 'What was checked' }}</summary>
+      <ul class="checks">{% for c in v.checks.rows %}<li>{{ state_icon('ok' if c.ok else 'fail' if c.blocking else 'info') }}<span>{{ c.name }} <span class="muted">{{ c.detail }}</span></span></li>{% endfor %}</ul></details>{% endif %}
+  </section>
+{% endfor %}
+</div>
+<section class="pad top-line"><h2>Promoted strategies</h2>
+  <p class="small muted">Nothing is copied when you promote. The node runs this folder's code, after proving it is exactly what you promoted.</p></section>
+{% if rows %}
+<div class="scroll"><table class="tbl wide promoted">
+  <thead><tr><th scope="col">Strategy</th><th scope="col">Node</th><th scope="col">Symbol</th><th scope="col">Can the node run it?</th><th scope="col" class="num">Shadow</th><th scope="col" class="num">Drawdown, pause line</th><th scope="col">Needed next</th></tr></thead>
+  <tbody>{% for r in rows %}<tr>
+    <td>{% if r.item %}<a class="mono" href="/strategies/{{ r.id }}">{{ r.id }}</a>{% else %}<span class="mono">{{ r.id }}</span>{% endif %}</td>
+    <td>{{ 'Forex' if r.node.kind == 'fx' else 'Stock' }}</td><td class="mono">{{ r.symbol }}</td>
+    <td>{% if r.refused %}{{ badge('Refused', 'bad', 'x') }}<ul class="plainlist small">{% for x in r.refused %}<li>{{ x }}</li>{% endfor %}</ul>{% else %}{{ badge('Can run', 'good', 'check') }}{% endif %}
+      {% if r.blocked %}<div class="small warn-ink">{{ r.blocked }}</div>{% endif %}
+      {% for x in r.drift %}<div class="small warn-ink icline">{{ ic('warn') }}Its {{ x }}</div>{% endfor %}</td>
+    <td class="num">{{ r.item.shadow_have if r.item else '—' }} of {{ need if need is not none else 'not set' }}</td>
+    <td class="num">{% if r.depth is none %}<span class="muted">none yet</span>{% else %}{{ '%.1f'|format(r.depth|float * 100) }}%{% endif %}<div class="small muted">{% if r.line is none %}no line{% else %}line {{ '%.1f'|format(r.line|float * 100) }}%{% endif %}</div></td>
+    <td>{{ r.needed }}</td></tr>{% endfor %}</tbody></table></div>
+{% else %}<p class="pad muted">{{ "They can't be listed while the promotions log fails its check." if log_problem else 'No strategy is promoted. Gate 1 is where that happens, and only you pass it.' }}</p>{% endif %}

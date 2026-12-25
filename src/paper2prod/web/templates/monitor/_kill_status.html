@@ -27,7 +27,7 @@
     </p>
     {% if rep.steps %}
     <h3>Steps</h3>
-    <ol class="card rows">
+    <ol class="rows">
       {% for st in rep.steps %}
       <li>{% if st.ok %}<span class="shape shape-good" aria-hidden="true"></span>{% else %}<span class="shape shape-critical" aria-hidden="true"></span>{% endif %}
         <span class="row-name">{{ st.step }}<span class="row-detail">{{ st.detail }}</span></span>
@@ -37,7 +37,7 @@
     {% endif %}
     <h3>Closed</h3>
     {% if rep.closed %}
-    <ul class="card rows">
+    <ul class="rows">
       {% for c in rep.closed %}
       <li>{% if c.problem %}<span class="shape shape-critical" aria-hidden="true"></span>{% else %}<span class="shape shape-good" aria-hidden="true"></span>{% endif %}
         <span class="row-name"><span class="mono">{{ c.action }} {{ c.shares }} {{ c.symbol }}</span>
@@ -46,11 +46,11 @@
       {% endfor %}
     </ul>
     {% else %}
-    <p class="card none">Nothing was closed.</p>
+    <p class="none">Nothing was closed.</p>
     {% endif %}
     {% if rep.left %}
     <h3>Left open: check IBKR</h3>
-    <ul class="card rows">
+    <ul class="rows">
       {% for l in rep.left %}
       <li><span class="shape shape-critical" aria-hidden="true"></span>
         <span class="row-name"><span class="mono">{{ l.symbol }}{% if l.shares %} ×{{ l.shares }}{% endif %}</span><span class="row-detail">{{ l.why }}</span></span>
@@ -60,7 +60,7 @@
     {% endif %}
     {% if rep.still_open %}
     <h3>Orders still open: check IBKR</h3>
-    <ul class="card rows">
+    <ul class="rows">
       {% for o in rep.still_open %}
       <li><span class="shape shape-critical" aria-hidden="true"></span>
         <span class="row-name mono">{% if o is mapping %}{% for k, val in o.items() %}{{ k }} {{ val }}{{ ' · ' if not loop.last }}{% endfor %}{% else %}{{ o }}{% endif %}</span>

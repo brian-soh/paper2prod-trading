@@ -1,3 +1,4 @@
+{% from "components/ui.html" import ic %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -5,24 +6,24 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Research{% endblock %} · Paper2Prod</title>
   <link rel="stylesheet" href="/static/tokens.css">
+  <link rel="stylesheet" href="/static/frame.css">
   <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/frame.js"></script>{# not deferred: it marks the page before it's drawn #}
   <script src="/static/vendor/htmx/htmx.min.js" defer></script>
   <script src="/static/app.js" defer></script>
   {% block head %}{% endblock %}
 </head>
-<body>
-<header class="app-header">
-  <a class="brand" href="/"><svg class="brand-mark" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="3.5" y="3.5" width="11" height="11" transform="rotate(45 9 9)" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="7" y="7" width="4" height="4" transform="rotate(45 9 9)" fill="currentColor"/></svg>Paper2Prod <span>Research</span></a>
-  <nav class="nav" aria-label="Main">
-    <a href="/" {% if nav == 'pipeline' %}aria-current="page"{% endif %}>Pipeline</a>
-    <a href="/papers" {% if nav == 'library' %}aria-current="page"{% endif %}>Library</a>
-    <a href="/reports" {% if nav == 'reports' %}aria-current="page"{% endif %}>Reports</a>
-    <a href="/runs" {% if nav == 'runs' %}aria-current="page"{% endif %}>Runs</a>
-  </nav>
-  <div class="header-meta"><span class="mono">{{ library_display }}/</span>&nbsp;· catalog&nbsp;{% if coverage %}<span class="mono">{{ coverage[0] }} → {{ coverage[1] }}</span>{% else %}not built yet{% endif %}</div>
-</header>
-<main>
+<body class="app-research {% block body_class %}{% endblock %}">
+<a class="skip-link" href="#main">Skip to the page</a>
+<div class="band band-research" role="status">
+  <button class="btn btn-small menu-btn" type="button" data-menu="side" aria-expanded="false" aria-controls="side">{{ ic('menu') }}Menu</button>
+  <strong>RESEARCH</strong><span>Nothing trades from this app</span>
+</div>
+<div class="shell">
+{% include "partials/sidebar.html" %}
+<main id="main" tabindex="-1">
 {% block main %}{% endblock %}
 </main>
+</div>
 </body>
 </html>

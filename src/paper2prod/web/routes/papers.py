@@ -31,6 +31,7 @@ from paper2prod.research.store import (
 )
 from paper2prod.research.template import TemplateError, create_strategy
 from paper2prod.research.validate import SpecCheck, check_spec
+from paper2prod.web.workspace import workspace
 
 router = APIRouter()
 
@@ -55,7 +56,19 @@ def _store(request: Request) -> PaperStore:
     return request.app.state.store
 
 
-def _render(request: Request, name: str, status_code: int = 200, **ctx: Any) -> HTMLResponse:
+def _render(
+    request: Request,
+    name: str,
+    status_code: int = 200,
+    *,
+    strategy_open: str | None = None,
+    strategy_page: str = "",
+    **ctx: Any,
+) -> HTMLResponse:
+    """A page in the app's frame. ``strategy_open`` is the strategy whose own pages the sidebar
+    lists, and ``strategy_page`` which of them this is."""
+    if not name.startswith("partials/"):
+        ctx.setdefault("side", workspace(request).sidebar(strategy_open, strategy_page))
     ctx.setdefault("library_display", request.app.state.library_display)
     ctx.setdefault("coverage", request.app.state.catalog_coverage())
     return request.app.state.templates.TemplateResponse(request, name, ctx, status_code=status_code)
@@ -336,7 +349,25 @@ def paper_page(
     folder = request.app.state.strategies_dir / strategy
     if done == "strategy" and ID_RE.fullmatch(strategy) and folder.is_dir():
         ctx["created_strategy"] = strategy
-    return _render(request, "paper.html", **ctx)
+        # What a first backtest still lacks, as `p2p strategy new` lists it.
+        ctx["first_run"] = {
+            "cash": request.app.state.settings.backtest.starting_cash is not None,
+            "synthetic": request.app.state.has_synthetic_data(),
+        }
+    return _paper_page(request, ctx)
+
+
+def _paper_page(request: Request, ctx: dict[str, Any], status: int = 200) -> HTMLResponse:
+    # The sidebar opens this paper's strategy when it has exactly one.
+    mine = ctx["paper_strategies"]
+    return _render(
+        request,
+        "paper.html",
+        status,
+        strategy_open=mine[0] if len(mine) == 1 else None,
+        strategy_page="paper",
+        **ctx,
+    )
 
 
 def _paper_error(
@@ -344,7 +375,7 @@ def _paper_error(
 ) -> Response:
     ctx = _paper_context(request, paper_id, tab)
     ctx["errors"] = _errors(exc)
-    return _render(request, "paper.html", 422, **ctx)
+    return _paper_page(request, ctx, 422)
 
 
 @router.post("/papers/{paper_id}/status", response_model=None)

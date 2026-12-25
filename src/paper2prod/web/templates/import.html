@@ -2,11 +2,11 @@
 {% set nav = 'library' %}
 {% block title %}Import from list{% endblock %}
 {% block main %}
-<div class="breadcrumb"><a href="/papers">Library</a> / Import from list</div>
-<div class="page-head"><div class="grow">
+<div class="pagehead"><div class="breadcrumb"><a href="/papers">Library</a> / Import from list</div>
   <h1>Import from list</h1>
-  <p>Pick papers to add as To read. Only the title, link and asset class are copied; you fill in authors, dates, the sample period, holding period and long-only status from each paper. No performance figures are imported.</p>
-</div></div>
+  <p class="sub">Pick papers to add as To read. Only the title, link and asset class are copied; you fill in authors, dates, the sample period, holding period and long-only status from each paper. No performance figures are imported.</p>
+</div>
+<div class="pad">
 {% if error %}<div class="banner banner-error" role="alert"><span class="icon" aria-hidden="true">!</span><div class="mono small">{{ error }}</div></div>{% endif %}
 
 {% if seeds %}
@@ -48,4 +48,5 @@
     </div>
   </form>
 {% endif %}
+</div>
 {% endblock %}

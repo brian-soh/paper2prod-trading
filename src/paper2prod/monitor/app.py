@@ -221,6 +221,7 @@ def create_app(
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             "<title>Monitor error · Paper2Prod</title>"
             '<link rel="stylesheet" href="/static/tokens.css">'
+            '<link rel="stylesheet" href="/static/frame.css">'
             '<link rel="stylesheet" href="/static/monitor/monitor.css"></head><body>'
             '<div class="env-band env-paper" role="status">PAPER</div>'
             '<main class="error-page"><h1>The monitor could not show this page</h1>'
@@ -247,14 +248,16 @@ def create_app(
         return page(request, "paper.html", v=reader.paper(), notice=notice(request), nav="paper")
 
     @app.get("/paper/live", response_class=HTMLResponse)
-    def paper_live(request: Request):
+    def paper_live(request: Request, have: str = ""):
+        """``have`` names the buttons the page already shows, so they are only sent again when
+        they change: a note being typed is never wiped by the next second's figures."""
         if not fragment(request):
             return RedirectResponse("/paper", status_code=307)
-        return page(request, "_live.html", v=reader.paper())
+        return page(request, "_live.html", v=reader.paper(), have=have, polled=True)
 
     @app.get("/paper/kill", response_class=HTMLResponse)
     def kill_sheet(request: Request):
-        return page(request, "kill.html", v=reader.paper(), notice=notice(request), nav="paper")
+        return page(request, "kill.html", v=reader.paper(), notice=notice(request), nav="kill")
 
     @app.get("/paper/kill/status", response_class=HTMLResponse)
     def kill_status(request: Request):

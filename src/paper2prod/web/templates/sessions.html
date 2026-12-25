@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% from "components/ui.html" import ic, badge, cmd %}
+{% block title %}{{ item.id }}: sessions{% endblock %}
+{% block main %}
+<div class="pagehead"><div class="row">
+  <div class="grow">
+    <nav class="breadcrumb"><a class="mono" href="/strategies/{{ item.id }}">{{ item.id }}</a> / Sessions</nav>
+    <h1>Sessions of <span class="mono">{{ item.id }}</span></h1>
+    <p class="sub">{{ badge('PAPER', 'paper') }}<span>Every finished session of the {{ node.title|lower }} it ran in, newest first.</span></p>
+  </div>
+  <div class="actions"><a class="btn" href="{{ side.monitor_url }}">Open the monitor</a></div>
+</div></div>
+<div class="pad">
+  {% if node.problem %}<div class="banner banner-error" role="alert"><span class="icon" aria-hidden="true">!</span><div>{{ node.problem }}. Its sessions can't be listed until that file is put right.</div></div>{% endif %}
+  {% if prom %}
+  <div class="callout{{ ' need' if left }} countbox"><div>
+    <p class="big mono">{{ item.shadow_have }}{% if need is not none %} <span class="muted">of {{ need }}</span>{% endif %}</p>
+    <p>clean shadow session{{ '' if item.shadow_have == 1 else 's' }} at the promoted code <span class="mono">{{ pinned }}</span></p></div>
+    <p class="small muted">{% if need is none %}<span class="mono">node.shadow_sessions_required</span> isn't set in <span class="mono">config/settings.yaml</span>, so the node won't start.{% elif left %}{{ left }} more before this strategy may send paper orders. Editing its code starts the count again at 0.{% else %}Enough for paper orders. They also need <span class="mono">{{ node.orders_key }}: true</span>, which is {{ 'on' if node.orders_on else 'off' }}, and every other strategy on this node to have its sessions.{% endif %}</p>
+  </div>
+  {% endif %}
+  {% if sessions %}
+  <div class="card"><div class="scroll"><table class="tbl sessions">
+    <thead><tr><th scope="col">Session</th><th scope="col">Mode</th><th scope="col">Counts as shadow?</th><th scope="col">Why</th><th scope="col">Data</th><th scope="col" class="num">Result, {{ sessions[0].currency }}</th><th scope="col" class="num">Fills</th><th scope="col">Blocked</th><th scope="col" class="num">Shrunk</th><th scope="col">Flat</th><th scope="col">Matched IBKR</th></tr></thead>
+    <tbody>
+    {% for s in sessions %}
+    <tr>
+      <td class="mono nowrap">{{ s.date }}{% if s.runs and s.runs > 1 %} <span class="faint small">started {{ s.runs }} times</span>{% endif %}</td>
+      <td>{{ badge('Shadow', 'shadow') if s.mode == 'shadow' else badge('Paper orders', 'paper') if s.mode == 'orders' else s.mode }}</td>
+      <td>{{ badge('Counts', 'good', 'check') if s.counts else badge("Doesn't count", '' if s.mode == 'orders' else 'warn', 'dash' if s.mode == 'orders' else 'warn') }}</td>
+      <td>{{ s.why }}</td>
+      <td class="nowrap">{{ s.data|capitalize }}</td>
+      <td class="num mono">{% if s.result is none %}—{% else %}<span class="{{ 'gain' if s.result|float > 0 else 'loss' if s.result|float < 0 }}">{{ s.result|signed }}</span>{% endif %}</td>
+      <td class="num mono">{{ s.fills if s.fills is not none else '—' }}</td>
+      <td class="small">{% for k, n in s.blocked.items() %}{{ k }} ×{{ n }}{{ ', ' if not loop.last }}{% else %}<span class="faint">none</span>{% endfor %}</td>
+      <td class="num mono">{{ s.shrinks if s.shrinks is not none else '—' }}</td>
+      <td>{% if s.flat is none %}—{% elif s.flat %}Yes{% if s.forced_flattens %} <span class="small warn-ink">after {{ s.forced_flattens }} forced sell{{ '' if s.forced_flattens == 1 else 's' }}</span>{% endif %}{% else %}<b class="bad-ink">No</b>{% endif %}</td>
+      <td>{% if s.reconciled is none %}<span class="faint">Not compared</span>{% elif s.reconciled %}Yes{% else %}<b class="warn-ink">No</b>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  <div class="table-foot">{{ sessions|length }} session{{ '' if sessions|length == 1 else 's' }}, {{ counted }} counted. In shadow, fills are simulated and nothing is sent to IBKR; their results carry no commission.</div></div>
+  {% else %}
+  <div class="empty"><h2>No sessions yet</h2><p>{% if prom %}The node writes one line here after each session's close.{% else %}Sessions start after you pass the strategy through Gate 1.{% endif %}</p>{% if prom %}{{ cmd('uv run p2p node' ~ (' --asset fx' if node.kind == 'fx' else '') ~ ' run') }}{% endif %}</div>
+  {% endif %}
+  <section class="sec"><h2>A session counts when</h2>
+    <ul class="checks">
+      {% for t in ['It ran in shadow mode, on real-time data (delayed data never counts)', 'It ended clean: flat, no crash, no order dropped at the wire', 'Its forex book was flat after the close (shadow sends nothing to compare with IBKR)' if node.kind == 'fx' else 'It matched IBKR after the close', "It ran the strategy at exactly the promoted code"] %}<li><span class="muted">{{ ic('check') }}</span><span>{{ t }}</span></li>{% endfor %}
+    </ul>
+    <p class="small muted">Shadow sessions never count toward Gate 2. An auto-pause in shadow isn't kept: it stops new entries for that session only, and its warning can repeat on your phone while the drawdown stays past the line.</p>
+  </section>
+</div>
+{% endblock %}

@@ -1,60 +1,83 @@
 {% extends "base.html" %}
+{% from "components/ui.html" import ic, badge %}
 {% set nav = 'reports' %}
+{% set STATE = {'pass': ('Passed', 'good', 'check'), 'partial': ('Partial', 'warn', 'warn'), 'fail': ('Failed', 'bad', 'x'), 'info': ('Info', '', 'info')} %}
 {% block title %}Gate 1 review · {{ title }}{% endblock %}
 {% block main %}
-<nav class="breadcrumb"><a href="/reports">Reports</a> / <a href="/reports/{{ v.id }}" class="mono">{{ v.id }}</a> / Gate 1 review</nav>
-<div class="review">
-  <p class="r-kicker small faint">Gate 1 · report <span class="mono">{{ v.id }}</span></p>
-  <h1>Move {{ title }} to paper trading</h1>
-  <p class="review-sub">IBKR paper account. Nothing moves until you confirm.{% if rv.pin.git_commit %} Paper trading runs commit <span class="mono">{{ rv.pin.git_commit[:7] }}</span> and strategy code <span class="mono">{{ rv.pin.code_hash }}</span> exactly.{% endif %}</p>
-
-  {% include "partials/messages.html" %}
-
-  {% if rv.refusals %}
-  <div class="banner banner-error" role="alert"><span class="icon" aria-hidden="true">!</span>
-    <div><strong>This can't be promoted.</strong>
-      <ul class="review-list">{% for r in rv.refusals %}<li>{{ r }}</li>{% endfor %}</ul></div>
+<div class="pagehead"><div class="row">
+  <div class="grow">
+    <nav class="breadcrumb">{% if known %}<a class="mono" href="/strategies/{{ rv.strategy_id }}">{{ rv.strategy_id }}</a>{% else %}<span class="mono">{{ rv.strategy_id }}</span>{% endif %} / <a href="/reports/{{ v.id }}">Report <span class="mono">{{ v.id }}</span></a> / Gate 1 review</nav>
+    <h1>Move {{ title }} to paper trading</h1>
+    <div class="sub"><span>{{ badge('Backtest') }} to {{ badge('PAPER', 'paper') }}</span><span>Rules v{{ v.gates_version }}</span><span>IBKR paper account. Nothing moves until you confirm, and confirming starts nothing.</span></div>
   </div>
-  {% endif %}
+  <div class="actions"><a class="btn" href="/reports/{{ v.id }}">Read the full report</a></div>
+</div></div>
 
-  <section class="card review-card" aria-labelledby="ev-h">
-    <h2 class="h3" id="ev-h">Evidence from the report</h2>
-    <ul class="evidence">
-      {% for e in rv.evidence %}
-      <li class="ev-{{ e.state }}"><span class="ev-icon" aria-hidden="true">{{ {'pass': '✓', 'partial': '!', 'fail': '×'}.get(e.state, 'i') }}</span>
-        <div><strong>{{ e.title }}</strong><div class="small">{{ e.detail }}</div></div></li>
-      {% endfor %}
-    </ul>
-    <p class="small"><a href="/reports/{{ v.id }}">Read the full report</a> before you decide.</p>
-  </section>
+{% if strip %}<dl class="strip" aria-label="The evidence in short">{% for label, value, tone in strip %}<div><dt>{{ label }}</dt><dd{% if tone %} class="{{ tone }}"{% endif %} title="{{ value }}">{{ value }}</dd></div>{% endfor %}</dl>{% endif %}
 
-  <form method="post" action="/reports/{{ v.id }}/promote" class="card review-card" data-promote data-expect="{{ rv.strategy_id }}">
-    {% if rv.acks %}
-    <h2 class="h3">Results that didn't pass</h2>
-    {% for a in rv.acks %}
-    <label class="ack ack-{{ a.state }}"><input type="checkbox" name="ack" value="{{ a.key }}" required {% if a.key in form.get('ack', []) %}checked{% endif %} {% if rv.refusals %}disabled{% endif %}>
-      <span>{{ a.text }}</span></label>
-    {% endfor %}
+<div class="cols gate1">
+  <div class="a">
+    <section class="pad" aria-labelledby="ev-h"><h2 id="ev-h">What the tests found</h2>
+      <p class="small muted">{% if rv.evidence %}<b>{{ rv.evidence[0].title }}.</b> {% if not rv.refusals %}{{ rv.evidence[0].detail }} {% endif %}{% endif %}Problems come first. These rules inform your decision; they never promote anything.</p></section>
+    {% if tests or rv.evidence %}
+    <div class="scroll"><table class="tbl wide">
+      <thead><tr><th scope="col">Test</th><th scope="col">Result</th><th scope="col">What it found</th><th scope="col">Rule</th></tr></thead>
+      <tbody>
+      {% for t in tests %}<tr><td><b>{{ t.name }}</b></td><td>{{ badge(*STATE[t.state]) }}</td><td>{{ t.result }}</td><td class="muted">{{ t.rule }}</td></tr>{% endfor %}
+      {% for e in rv.evidence if e.title == 'Different enough from running strategies' %}<tr><td><b>{{ e.title }}</b></td><td>{{ badge('Passed', 'good', 'check') if e.state == 'pass' else badge('Not checked', 'warn', 'warn') }}</td><td>{{ e.detail }}</td><td class="muted">Low correlation with them</td></tr>{% endfor %}
+      </tbody></table></div>
     {% endif %}
+    {% if rv.setup %}
+    <section class="pad sec top-line"><h2>What would run on paper</h2>
+      <p class="small muted">Read-only. {% if rv.strategy_def and rv.strategy_def.asset_class == 'fx' %}The forex limits come{% else %}Sizing capital and the cash share come{% endif %} from <span class="mono">config/risk.yaml</span>, which only you fill in. Change them there; this page never does.</p>
+      <dl class="kv left">
+        {% for row in rv.setup %}<dt>{{ row.k }}</dt><dd{% if not row.ok %} class="bad-ink"{% endif %}>{{ row.v }}</dd>{% endfor %}
+        {% if v.result and v.result.chosen_params %}<dt>Settings</dt><dd>{% for k, x in v.result.chosen_params.items() %}{{ k }}={{ x }}{{ ', ' if not loop.last }}{% endfor %}</dd>{% endif %}
+        {% if rv.pin.git_commit %}<dt>Commit</dt><dd>{{ rv.pin.git_commit[:7] }}</dd><dt>Strategy code</dt><dd>{{ rv.pin.code_hash }}</dd>{% endif %}
+        <dt>Starts in</dt><dd{% if need and have >= need and node.orders_on %} class="warn-ink"{% endif %}>{% if need and have >= need and node.orders_on %}Paper orders are possible at once: this exact code already has {{ have }} clean shadow sessions, and {{ node.orders_key }} is true{% else %}Shadow: nothing is sent to IBKR{% if need %} until {{ need }} clean sessions are done{% endif %}{% if have %}. This exact code already has {{ have }}{% endif %}{% if need and have >= need %}, so only {{ node.orders_key }}, now false, holds it in shadow{% endif %}{% endif %}</dd>
+      </dl>
+      {% if rv.pin.git_commit %}<p class="small muted">Paper trading runs commit <span class="mono">{{ rv.pin.git_commit[:7] }}</span> and strategy code <span class="mono">{{ rv.pin.code_hash }}</span> exactly.</p>{% endif %}
+      {% for w in rv.warnings %}<div class="banner banner-warn" role="status"><span class="icon" aria-hidden="true">!</span><div>{{ w }}</div></div>{% endfor %}
+    </section>
+    {% endif %}
+    {% if not rv.refusals %}
+    <section class="pad sec"><h2>Checked before the form opened</h2>
+      <ul class="checks">{% for t in ['A full validation on real data, and the newest one for this strategy', "The strategy's code and the platform's code are unchanged since that validation, and committed", 'The saved result matches its record, and the promotion history is intact', "The paper isn't rejected, and the strategy isn't a demo or already promoted", 'Every size and limit it needs is set in your config'] %}<li><span class="good-ink">{{ ic('check') }}</span><span>{{ t }}</span></li>{% endfor %}</ul>
+      <p class="small muted">All of it is checked again when you promote.</p></section>
+    {% endif %}
+  </div>
 
-    <h2 class="h3">Paper trading setup</h2>
-    <dl class="setup">
-      {% for row in rv.setup %}<div class="{{ '' if row.ok else 'setup-missing' }}"><dt>{{ row.k }}</dt><dd class="mono">{{ row.v }}</dd></div>{% endfor %}
-    </dl>
-    <p class="small faint">Sizing capital and the cash share come from <span class="mono">config/risk.yaml</span>, which only you fill in. Change them there; this page never does.</p>
-    {% for w in rv.warnings %}
-    <div class="banner banner-warn" role="status"><span class="icon" aria-hidden="true">!</span><div>{{ w }}</div></div>
-    {% endfor %}
-
+  <div class="b flush"><div class="decide pad">
+  {% include "partials/messages.html" %}
+  {% if rv.refusals %}
+    <section class="callout bad" role="alert"><h2>This can't be promoted.</h2>
+      <ul class="plainlist">{% for r in rv.refusals %}<li>{{ r }}</li>{% endfor %}</ul></section>
+    {% if form.get('note') %}<section><h3>Your note, not saved</h3><textarea rows="3" readonly>{{ form.get('note') }}</textarea></section>{% endif %}
+    <p class="small muted">The form opens once none of these is true.</p>
+    <div class="form-actions">{% if known %}<a class="btn" href="/strategies/{{ rv.strategy_id }}">Back to its path</a>{% else %}<a class="btn" href="/reports/{{ v.id }}">Back to the report</a>{% endif %}</div>
+  {% else %}
+  <form method="post" action="/reports/{{ v.id }}/promote" data-promote data-expect="{{ rv.strategy_id }}">
+    <h2>Your decision</h2>
+    {% if rv.acks %}
+    <fieldset class="acks"><legend>Accept each result that didn't pass:</legend>
+    {% for a in rv.acks %}
+    <label class="ack ack-{{ a.state }}"><input type="checkbox" name="ack" value="{{ a.key }}" required {% if a.key in form.get('ack', []) %}checked{% endif %}>
+      <span>{{ a.text }}</span></label>
+    {% endfor %}</fieldset>
+    {% endif %}
     <label class="field"><span>Why you're promoting it (saved with the decision)</span>
-      <textarea name="note" rows="3" required {% if rv.refusals %}disabled{% endif %}>{{ form.get('note', '') }}</textarea></label>
+      <textarea name="note" rows="3" required>{{ form.get('note', '') }}</textarea></label>
     <label class="field"><span>Type <span class="mono">{{ rv.strategy_id }}</span> to confirm</span>
-      <input type="text" name="confirm" class="mono" autocomplete="off" required value="{{ form.get('confirm', '') }}" {% if rv.refusals %}disabled{% endif %}></label>
-    <p class="small faint">Logged to <span class="mono">data/promotions.jsonl</span> with your note, report <span class="mono">{{ v.id }}</span>, the report file's hash{% if rv.pin.git_commit %} and commit <span class="mono">{{ rv.pin.git_commit[:7] }}</span>{% endif %}.</p>
+      <input type="text" name="confirm" class="mono" autocomplete="off" spellcheck="false" required value="{{ form.get('confirm', '') }}"></label>
+    <p class="small muted" data-promote-left aria-live="polite"></p>
     <div class="form-actions">
       <a class="btn" href="/reports/{{ v.id }}">Cancel</a>
       <button class="btn btn-primary" type="submit" data-promote-submit disabled>Promote to paper trading</button>
     </div>
+    <noscript><p class="small">The button needs JavaScript. <span class="mono">uv run p2p promote {{ rv.strategy_id }}</span> asks for the same things.</p></noscript>
+    <p class="small muted">Logged to <span class="mono">data/promotions.jsonl</span> with your note, report <span class="mono">{{ v.id }}</span>, the report file's hash{% if rv.pin.git_commit %} and commit <span class="mono">{{ rv.pin.git_commit[:7] }}</span>{% endif %}. To undo it later, revoke it with a note.</p>
   </form>
+  {% endif %}
+  </div></div>
 </div>
 {% endblock %}

@@ -1,10 +1,11 @@
-{# A table of runs. Expects `runs`; set `show_strategy` to false to hide that column. #}
+{# A table of runs. Expects `runs`; set `show_strategy` to false to hide that column, and `tick` to
+   add the boxes that choose runs to compare (`ticked`: the IDs already chosen). #}
 {% if runs %}
 <div class="table-wrap">
 <table class="runs">
   <thead>
-    <tr><th scope="col">Run</th>{% if show_strategy is not defined or show_strategy %}<th scope="col">Strategy</th>{% endif %}
-        <th scope="col">Data</th><th scope="col">Range</th><th scope="col">Costs</th><th scope="col">Status</th>
+    <tr>{% if tick %}<th scope="col"><span class="visually-hidden">Compare</span></th>{% endif %}<th scope="col">Run</th>{% if show_strategy is not defined or show_strategy %}<th scope="col">Strategy</th>{% endif %}
+        <th scope="col">Symbol</th><th scope="col">Data</th><th scope="col">Range</th><th scope="col">Costs</th><th scope="col">Status</th>
         <th scope="col" class="num">Return</th><th scope="col" class="num">Sharpe</th><th scope="col" class="num">Max DD</th>
         <th scope="col" class="num">Trades</th><th scope="col" class="num">Comm. % traded</th></tr>
   </thead>
@@ -12,17 +13,19 @@
   {% for r in runs %}
   {% set m = r.metrics or {} %}
     <tr>
+      {% if tick %}<td><input type="checkbox" name="run" value="{{ r.id }}" aria-label="Compare run {{ r.id }}" {% if r.id in (ticked or []) %}checked{% endif %} {% if r.status != 'ok' %}disabled title="Only runs that finished can be compared"{% endif %}></td>{% endif %}
       <td><a class="mono" href="/runs/{{ r.id }}">{{ r.id }}</a><div class="paper-sub">{{ r.created_at|local_dt }}</div></td>
-      {% if show_strategy is not defined or show_strategy %}<td class="mono">{{ r.strategy }}{% if r.demo %} <span class="faint">(demo)</span>{% endif %}</td>{% endif %}
-      <td>{% if r.synthetic %}<span class="tag tag-synthetic">SYNTHETIC</span>{% else %}Real{% endif %}{% if r.bars_only %} <span class="tag tag-warn">bars only</span>{% endif %}</td>
-      <td class="mono small">{{ r.start }} → {{ r.end }}</td>
+      {% if show_strategy is not defined or show_strategy %}<td><a class="mono" href="/strategies/{{ r.strategy }}" title="Its whole path, from paper to live">{{ r.strategy }}</a>{% if r.demo %} <span class="faint">(demo)</span>{% endif %}</td>{% endif %}
+      <td class="mono">{{ r.symbol or '—' }}{% if r.asset_class == 'fx' %} <span class="tag tag-warn">FOREX</span>{% endif %}</td>
+      <td>{% if r.synthetic %}<span class="tag tag-synthetic">SYNTHETIC</span>{% else %}Real{% endif %}{% if r.bars_only %} <span class="tag tag-warn">bars only</span>{% endif %}{% if r.replication_mode %} <span class="tag tag-warn">REPLICATION</span>{% endif %}</td>
+      <td class="mono small"><span class="nowrap">{{ r.start }} →</span> <span class="nowrap">{{ r.end }}</span></td>
       <td class="mono">{{ r.cost_level }}</td>
-      <td>{% if r.status == 'ok' %}<span class="note-good">OK</span>{% elif r.status == 'failed' %}<span class="note-warn">Failed</span>{% else %}<span class="faint">Running</span>{% endif %}{% if r.warnings %} <span class="faint small" title="{{ r.warnings|join('; ') }}">· {{ r.warnings|length }} note{{ '' if r.warnings|length == 1 else 's' }}</span>{% endif %}</td>
+      <td class="nowrap">{% if r.status == 'ok' %}<span class="note-good">OK</span>{% elif r.status == 'failed' %}<span class="note-warn">Failed</span>{% else %}<span class="faint">Running</span>{% endif %}{% if r.warnings %} <span class="faint small" title="{{ r.warnings|join('; ') }}">· {{ r.warnings|length }} note{{ '' if r.warnings|length == 1 else 's' }}</span>{% endif %}</td>
       <td class="mono num">{{ m.get('total_return')|pct }}</td>
       <td class="mono num">{{ m.get('sharpe')|num }}</td>
       <td class="mono num">{{ m.get('max_drawdown')|pct }}</td>
       <td class="mono num">{{ m.get('trades', '—') }}</td>
-      <td class="mono num">{{ m.get('commission_pct_of_traded')|pct(False) if m.get('commission_pct_of_traded') is not none else '—' }}</td>
+      <td class="mono num">{{ '%.3f%%'|format(m.get('commission_pct_of_traded') * 100) if m.get('commission_pct_of_traded') is not none else '—' }}</td>
     </tr>
   {% endfor %}
   </tbody>

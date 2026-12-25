@@ -15,11 +15,11 @@
 {% endif %}
 {% block title %}{{ 'Edit ' ~ paper.title if editing else 'Add paper' }}{% endblock %}
 {% block main %}
-<div class="breadcrumb"><a href="/papers">Library</a> / {% if editing %}<a href="/papers/{{ paper.id }}">{{ paper.title }}</a> / Edit details{% else %}Add paper{% endif %}</div>
-<div class="page-head"><div class="grow">
+<div class="pagehead"><div class="breadcrumb"><a href="/papers">Library</a> / {% if editing %}<a href="/papers/{{ paper.id }}">{{ paper.title }}</a> / Edit details{% else %}Add paper{% endif %}</div>
   <h1>{{ 'Edit details' if editing else 'Add paper' }}</h1>
-  <p>{% if editing %}The paper's ID <span class="mono">{{ paper.id }}</span> stays the same.{% else %}It starts as To read. Only the title is required; fill in the rest as you read.{% endif %}</p>
-</div></div>
+  <p class="sub">{% if editing %}The paper's ID <span class="mono">{{ paper.id }}</span> stays the same.{% else %}It starts as To read. Only the title is required; fill in the rest as you read.{% endif %}</p>
+</div>
+<div class="pad">
 {% include "partials/messages.html" %}
 {% if editing %}
 <div class="banner banner-warn"><span class="icon" aria-hidden="true">!</span>
@@ -69,4 +69,5 @@
     <a class="btn" href="{{ '/papers/' ~ paper.id if editing else '/papers' }}">Cancel</a>
   </div>
 </form>
+</div>
 {% endblock %}

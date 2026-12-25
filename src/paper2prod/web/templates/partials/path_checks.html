@@ -1,0 +1,12 @@
+{# Loaded after the page: whether it could run, or be promoted, right now. #}
+{% from "components/ui.html" import ic %}
+{% if promoted %}
+  {% if refused %}<p class="icline bad-ink">{{ ic('x') }}<b>The node would refuse it right now</b></p>
+  <ul class="plainlist small">{% for r in refused %}<li>{{ r }}</li>{% endfor %}</ul>
+  {% else %}<p class="icline good-ink">{{ ic('check') }}The node can run it: its code and the platform match the promotion</p>
+  <p class="small">The next session would {% if next.mode == 'orders' %}<b>send paper orders</b>.{% else %}run in <b>shadow</b>: {{ next.why|join('; ') }}.{% endif %}</p>{% endif %}
+  {% if next.problem %}<p class="small warn-ink icline">{{ ic('warn') }}The node can't start yet: {{ next.problem }}</p>{% endif %}
+{% elif refused %}<p class="icline bad-ink">{{ ic('x') }}<b>A promotion would be refused right now</b></p>
+  <ul class="plainlist small">{% for r in refused %}<li>{{ r }}</li>{% endfor %}</ul>
+{% else %}<p class="icline good-ink">{{ ic('check') }}Nothing refuses a promotion. It needs your note, {{ acks ~ ' point' ~ ('' if acks == 1 else 's') ~ ' accepted in writing, ' if acks }}and the ID typed</p>
+{% endif %}

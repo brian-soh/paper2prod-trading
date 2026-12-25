@@ -1,0 +1,12 @@
+{# Loaded after the Pipeline: promoted strategies the node would refuse right now. #}
+{% from "components/ui.html" import badge %}
+{% for sid, why in rows %}
+<tr>
+  <td>{{ badge('Only you', 'info', 'user') }}</td>
+  <td>{% if sid in known %}<a class="mono" href="/strategies/{{ sid }}">{{ sid }}</a>{% else %}<span class="mono">{{ sid }}</span>{% endif %}</td>
+  <td class="need-what"><b class="bad-ink">The node would refuse it</b></td>
+  <td class="need-why">{{ why|join('; ') }}. Fix the reason, or validate it again, revoke the old promotion and promote it again.</td>
+  <td class="need-go"><a href="/deployment">Deployment</a></td>
+</tr>
+{% else %}<tr><td colspan="5" class="muted">The node can run every promoted strategy: the code and the platform match each promotion.</td></tr>
+{% endfor %}

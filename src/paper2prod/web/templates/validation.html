@@ -3,18 +3,16 @@
 {% block title %}Validation {{ v.id }}{% endblock %}
 {% block main %}
 {% set r = v.result or {} %}
-<nav class="breadcrumb"><a href="/">Pipeline</a> / <a href="/runs?strategy={{ v.strategy }}" class="mono">{{ v.strategy }}</a> / <span class="mono">validation {{ v.id }}</span></nav>
-<div class="page-head">
-  <div class="grow">
+<div class="pagehead"><nav class="breadcrumb"><a href="/">Pipeline</a> / <a href="/runs?strategy={{ v.strategy }}" class="mono">{{ v.strategy }}</a> / <span class="mono">validation {{ v.id }}</span></nav>
     <h1>Gate 1 validation <span class="mono">{{ v.id }}</span></h1>
-    <p>{{ v.created_at|local_dt }} ({{ tz_name }}) ·
+    <p class="sub"><span>{{ v.created_at|local_dt }} ({{ tz_name }}) ·
       {% if v.status == 'ok' %}<span class="note-good">Finished</span>{% elif v.status == 'failed' %}<span class="note-warn">Failed</span>{% else %}Running · {{ v.permutations_done }} of {{ v.n_permutations }} shuffles{% endif %}
-      · rules <span class="mono">v{{ v.gates_version }}</span>
+      · rules <span class="mono">v{{ v.gates_version }}</span></span>
       {% if v.synthetic %} <span class="tag tag-synthetic">SYNTHETIC</span>{% endif %}
       {% if v.demo %} <span class="tag tag-warn">DEMO</span>{% endif %}
       {% if v.quick %} <span class="tag tag-warn">QUICK</span>{% endif %}</p>
-  </div>
 </div>
+<div class="pad">
 
 {% if not v.gate_eligible %}
 <div class="banner banner-warn" role="status"><span class="icon" aria-hidden="true">!</span>
@@ -28,10 +26,14 @@
   <div><div class="mono small">{{ v.error }}</div><div class="small">Carry on with <span class="mono">uv run p2p validate run --resume {{ v.id }}</span></div></div></div>
 {% endif %}
 
+{% if v.status == 'running' %}
+<div class="banner banner-info" role="status"><span class="icon" aria-hidden="true">i</span>
+  <div>It stays marked running if its terminal was closed or the computer restarted. The finished shuffles are kept: <span class="mono">uv run p2p validate run --resume {{ v.id }}</span> carries on from there. Don't run that while it is still going.</div></div>
+{% endif %}
 {% if r %}
 <div class="verdict card">
   <span class="verdict-score mono">{{ r.passed }} of {{ r.of }}</span>
-  <span>pass rules met{% if r.passed < r.of %}: see each test below for the reason{% endif %}. Only you pass a gate; promotion arrives in M7.</span>
+  <span>pass rules met{% if r.passed < r.of %}: see each test below for the reason{% endif %}. Only you pass a gate.</span>
 </div>
 
 <div class="scorecard">
@@ -70,6 +72,7 @@
     </tbody>
   </table></div>
   {% else %}<p class="small faint">None yet.</p>{% endif %}
-  <p class="small faint">Shuffled runs aren't listed: they aren't variants you tried. The full Gate 1 report, with charts, arrives in M6.</p>
+  <p class="small faint">Shuffled runs aren't listed: they aren't variants you tried. When the validation finishes, this page becomes its Gate 1 report, with charts.</p>
+</div>
 </div>
 {% endblock %}

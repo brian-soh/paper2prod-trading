@@ -1,5 +1,5 @@
 /*
- * The monitor's only script. Two jobs, and nothing else:
+ * The monitor's own script, beside the frame's (frame.js). Two jobs, and nothing else:
  *   1. Hold-to-confirm on button.hold-button (the kill sheet).
  *   2. A watchdog: if the monitor server stops answering, say so, so old numbers never look live.
  * It talks to no URL of its own; the polling is HTMX's, declared in the templates.

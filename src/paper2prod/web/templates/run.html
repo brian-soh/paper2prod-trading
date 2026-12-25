@@ -1,105 +1,287 @@
 {% extends "base.html" %}
+{% from "components/ui.html" import ic, badge, track, state_icon, cmd %}
 {% set nav = 'runs' %}
-{% block title %}Run {{ run.id }}{% endblock %}
+{% set m = run.metrics or {} %}
+{% set ok = run.status == 'ok' %}
+{% set fx = run.asset_class == 'fx' %}
+{% set ccy = '' if not fx else ' (' ~ run.currency ~ ')' %}
+{% block title %}{{ 'SYNTHETIC · ' if run.synthetic }}Run {{ run.id }}{% endblock %}
 {% block head %}{% if run.status == 'ok' %}
   <link rel="stylesheet" href="/static/vendor/uplot/uPlot.min.css">
   <script src="/static/vendor/uplot/uPlot.iife.min.js" defer></script>
+  <script src="/static/curves.js" defer></script>
   <script src="/static/run_chart.js" defer></script>
 {% endif %}{% endblock %}
+{% macro pager(p, param, tab) -%}
+{% if p.pages > 1 %}
+<nav class="pager" aria-label="Pages of {{ tab }}">
+  {% if p.number > 1 %}<a class="btn btn-small" href="/runs/{{ run.id }}?tab={{ tab }}&{{ param }}={{ p.number - 1 }}#{{ tab }}">Newer</a>{% endif %}
+  <span class="small muted">Page <span class="mono">{{ p.number }}</span> of <span class="mono">{{ p.pages }}</span></span>
+  {% if p.number < p.pages %}<a class="btn btn-small" href="/runs/{{ run.id }}?tab={{ tab }}&{{ param }}={{ p.number + 1 }}#{{ tab }}">Older</a>{% endif %}
+</nav>
+{% endif %}
+{%- endmacro %}
+{% macro tab_link(key, text, n='') -%}
+<a role="tab" id="tab-{{ key }}" href="/runs/{{ run.id }}?tab={{ key }}#{{ key }}" aria-controls="{{ key }}" aria-selected="{{ 'true' if tab == key else 'false' }}">{{ text }}{% if n != '' %}<span class="n">{{ n }}</span>{% endif %}</a>
+{%- endmacro %}
+{% macro tone(v) -%}{{ '' if v is none else 'gain' if v > 0 else 'loss' if v < 0 else '' }}{%- endmacro %}
+
 {% block main %}
-{% set m = run.metrics or {} %}
-<nav class="breadcrumb"><a href="/runs">Runs</a> / <a href="/runs?strategy={{ run.strategy }}" class="mono">{{ run.strategy }}</a> / <span class="mono">{{ run.id }}</span></nav>
-<div class="page-head">
-  <div class="grow">
-    <h1>Run <span class="mono">{{ run.id }}</span></h1>
-    <p>{{ run.created_at|local_dt }} ({{ tz_name }}) · {% if run.status == 'ok' %}<span class="note-good">OK</span>{% elif run.status == 'failed' %}<span class="note-warn">Failed</span>{% else %}Running{% endif %}
-      {% if run.paper_id %} · paper <a class="mono" href="/papers/{{ run.paper_id }}?tab=runs">{{ run.paper_id }}</a>{% endif %}</p>
+<div class="pagehead">
+  <nav class="breadcrumb"><a href="/runs">Runs</a> / <a href="/runs?strategy={{ run.strategy }}" class="mono">{{ run.strategy }}</a> / <span class="mono">{{ run.id }}</span></nav>
+  <div class="row">
+    <div class="grow">
+      <h1>Run <span class="mono">{{ run.id }}</span></h1>
+      <div class="sub">
+        {% if ok %}{{ badge('OK', 'good', 'check') }}{% elif run.status == 'failed' %}{{ badge('Failed', 'bad', 'x') }}{% else %}{{ badge('Running', 'info', 'clock') }}{% endif %}
+        {% if run.synthetic %}{{ badge('SYNTHETIC', 'warn', 'warn') }}{% else %}{{ badge('Real data') }}{% endif %}
+        {% if run.demo %}{{ badge('DEMO', 'warn') }}{% endif %}
+        {% if run.replication_mode %}{{ badge("REPLICATION MODE: the paper's version", 'warn') }}{% endif %}
+        {% if run.symbol %}<span class="mono">{{ run.symbol }}</span>{% endif %}
+        <span class="mono">{{ run.start }} → {{ run.end }}</span>
+        <span>costs <span class="mono">{{ run.cost_level }}</span></span>
+        <span>{{ run.created_at|local_dt }} ({{ tz_name }})</span>
+        {% if run.paper_id %}<span>paper <a class="mono" href="/papers/{{ run.paper_id }}?tab=runs">{{ run.paper_id }}</a></span>{% endif %}
+      </div>
+    </div>
+    <div class="actions">
+      {% if ok %}<a class="btn" href="/runs/compare?strategy={{ run.strategy }}&run={{ run.id }}">Compare with…</a>{% endif %}
+      {% if validation %}<a class="btn" href="/reports/{{ validation.id }}">Gate 1 report</a>{% endif %}
+    </div>
   </div>
 </div>
 
 {% if run.synthetic %}
-<div class="banner banner-warn" role="status"><span class="icon" aria-hidden="true">!</span>
-  <div><strong>SYNTHETIC data.</strong> These results come from generated bars, not market data. They test the code, not the strategy, and can never support a promotion.</div>
-</div>
+<div class="stampbar" role="status">{{ ic('warn') }}<div><strong>SYNTHETIC data.</strong> These results come from generated bars, not market data. They test the code, not the strategy, and can never support a promotion.</div></div>
 {% endif %}
 {% if run.error %}
-<div class="banner banner-error" role="alert"><span class="icon" aria-hidden="true">!</span><div class="mono small">{{ run.error }}</div></div>
-{% endif %}
-{% for w in run.warnings if not (run.synthetic and w.startswith('SYNTHETIC')) %}
-<div class="banner banner-warn" role="status"><span class="icon" aria-hidden="true">!</span><div>{{ w }}</div></div>
-{% endfor %}
-
-{% if run.status == 'ok' %}
-<section class="card chart-card" id="run-chart" data-run="{{ run.id }}" aria-labelledby="chart-heading">
-  <div class="chart-head">
-    <h2 class="h2" id="chart-heading">Chart</h2>
-    <span class="mono" id="chart-title"></span>
-    {% if run.synthetic %}<span class="tag tag-synthetic">SYNTHETIC</span>{% endif %}
-    <div class="chart-nav">
-      <button type="button" class="btn btn-small" id="chart-prev" disabled>◀ Previous trade</button>
-      <label class="visually-hidden" for="chart-date">Session</label>
-      <input type="date" id="chart-date" min="{{ run.start }}" max="{{ run.end }}">
-      <button type="button" class="btn btn-small" id="chart-next" disabled>Next trade ▶</button>
-    </div>
-  </div>
-  <p class="small faint" id="chart-status" role="status">Loading the chart …</p>
-  <div id="chart-notes"></div>
-  <div class="chart-plot" id="chart-price"></div>
-  <div id="chart-panels"></div>
-  <p class="small faint chart-key"><span class="key-buy" aria-hidden="true">▲</span> buy fill · <span class="key-sell" aria-hidden="true">▼</span> sell fill · dashed line: flatten time · times in {{ tz_name }}</p>
-  <div class="table-wrap">
-    <table class="runs chart-fills" id="chart-fills" hidden>
-      <caption class="visually-hidden">Fills in this session</caption>
-      <thead><tr><th>Time</th><th>Side</th><th class="num">{{ "Units" if run.asset_class == "fx" else "Shares" }}</th><th class="num">Price</th><th class="num">Value</th><th class="num">Costs</th><th>Placed by</th></tr></thead>
-      <tbody></tbody>
-    </table>
-  </div>
-  <h3 class="h3">Daily equity</h3>
-  <div class="chart-plot" id="chart-daily"></div>
-  <p class="small faint">Click a day to open that session above.</p>
-  <noscript><p class="small">The chart needs JavaScript. The results below don't.</p></noscript>
-</section>
+<div class="pad"><div class="banner banner-error" role="alert"><span class="icon" aria-hidden="true">!</span><div class="mono small">{{ run.error }}</div></div></div>
 {% endif %}
 
 {% if m %}
-<div class="card">
-  <h2 class="h2">Results</h2>
-  <dl class="meta-strip">
-    <div><dt>Cash</dt><dd class="mono">{{ m.starting_cash|cash(run.currency) }} → {{ m.ending_equity|cash(run.currency) }}</dd></div>
-    <div><dt>Return</dt><dd class="mono">{{ m.total_return|pct }}</dd></div>
-    <div><dt>Sharpe (daily, √252)</dt><dd class="mono">{{ m.sharpe|num }}</dd></div>
-    <div><dt>Max drawdown</dt><dd class="mono">{{ m.max_drawdown|pct }}</dd></div>
-    <div><dt>Trades</dt><dd class="mono">{{ m.trades }} · win rate {{ m.win_rate|pct(False) }}</dd></div>
-    <div><dt>Avg trade</dt><dd class="mono">{{ m.avg_trade_bps|num('{:+.1f}') }} bps</dd></div>
-    <div><dt>Sessions traded</dt><dd class="mono">{{ m.sessions_traded }} of {{ m.sessions }}</dd></div>
-  </dl>
-  <h2 class="h2">Costs</h2>
-  <dl class="meta-strip">
-    <div><dt>Commission</dt><dd class="mono">{{ m.commission|cash(run.currency) }}{% if m.commission_pct_of_traded is not none %} · {{ '%.3f'|format(m.commission_pct_of_traded * 100) }}% of traded{% endif %}</dd></div>
-    {% if run.asset_class == "fx" %}<div><dt>Odd-lot penalty</dt><dd class="mono">{{ m.odd_lot_penalty|cash(run.currency) }} · {{ m.odd_lot_fills }} fills</dd></div>
-    {% else %}<div><dt>Sell fees</dt><dd class="mono">{{ m.sell_fees|cash(run.currency) }}</dd></div>{% endif %}
-    <div><dt>Spread adjustment</dt><dd class="mono">{{ m.spread_adjustment|cash(run.currency) }}</dd></div>
-    <div><dt>Traded value</dt><dd class="mono">{{ m.traded_value|cash(run.currency) }}</dd></div>
-    <div><dt>Guards</dt><dd>{% if m.blocked_orders %}{% for k, v in m.blocked_orders.items() %}{{ k }} ×{{ v }}{% if not loop.last %}, {% endif %}{% endfor %}{% else %}no orders blocked{% endif %} · {{ m.forced_flattens }} forced flattens · {{ m.not_flat_sessions }} sessions not flat</dd></div>
-    {% if m.risk %}<div><dt>Risk layer</dt><dd>{{ m.risk.shrinks }} buys shrunk{% for k, v in m.risk.blocks.items() %} · {{ k }} blocked ×{{ v }}{% endfor %}{% if m.risk.halts %} · halted {{ m.risk.halts }} day(s) on daily loss{% endif %}</dd></div>{% endif %}
-  </dl>
-  <p class="small faint">Spread adjustment: at cost level <span class="mono">none</span>, the half-spread credited back so market orders fill at the midpoint; at <span class="mono">2x</span>, the extra half spread charged. The comparison with the paper comes with the Gate 1 report (M6).</p>
-</div>
+<dl class="strip">
+  <div><dt title="On daily returns, annualised by √252, no risk-free rate">Sharpe, after costs</dt><dd class="{{ tone(m.sharpe) }}">{{ m.sharpe|num }}</dd></div>
+  <div><dt>Return</dt><dd class="{{ tone(m.total_return) }}">{{ m.total_return|pct }}</dd></div>
+  <div><dt>Max drawdown</dt><dd class="{{ tone(m.max_drawdown) }}">{{ m.max_drawdown|pct }}</dd></div>
+  <div><dt>Trades</dt><dd>{{ '{:,}'.format(m.trades or 0) }}</dd></div>
+  <div><dt>Win rate</dt><dd>{{ m.win_rate|pct(False) }}</dd></div>
+  <div><dt>Average trade</dt><dd class="{{ tone(m.avg_trade_bps) }}">{{ m.avg_trade_bps|num('{:+.1f}') }} bps</dd></div>
+  <div><dt>Total costs</dt><dd title="{{ m.total_costs|cash(run.currency) }}">{{ m.total_costs|cash(run.currency) }}</dd></div>
+  <div><dt title="Every version of the code and settings run on this kind of data. The deflated Sharpe at Gate 1 counts them all.">Variants tried</dt><dd>{{ n_trials if n_trials is not none else '—' }}</dd></div>
+</dl>
 {% endif %}
 
-<div class="card">
-  <h2 class="h2">What it ran on</h2>
-  <dl class="meta-strip">
-    <div><dt>Data</dt><dd>{% if run.synthetic %}<span class="tag tag-synthetic">SYNTHETIC</span>{% else %}Real{% endif %} · <span class="mono">{{ run.start }} → {{ run.end }}</span>{% if run.bars_only %} · <span class="tag tag-warn">bars only</span>{% endif %}</dd></div>
-    <div><dt>Snapshot</dt><dd class="mono">{{ run.snapshot_id }}</dd></div>
-    <div><dt>Catalog</dt><dd class="mono small">{{ run.catalog }}</dd></div>
-    <div><dt>Cost level</dt><dd class="mono">{{ run.cost_level }}{% if run.commission_plan %} · {{ run.commission_plan }}{% endif %}</dd></div>
-    <div><dt>costs.yaml</dt><dd class="mono">{{ run.costs_hash or '—' }}</dd></div>
-    <div><dt>Starting cash</dt><dd class="mono">{{ run.starting_cash|cash(run.currency) }}</dd></div>
-    <div><dt>Params</dt><dd class="mono small">{% for k, v in run.params.items() %}{{ k }}={{ v }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</dd></div>
-    <div><dt>Repo commit</dt><dd class="mono small">{{ run.git_commit or 'no git' }}{% if run.git_dirty %} <span class="note-warn">+ uncommitted changes ({{ run.git_diff_hash }})</span>{% endif %}</dd></div>
-    <div><dt>Strategy code</dt><dd class="mono small">{{ run.code_hash }}{% if run.strategy_commit %} · {{ run.strategy_commit[:12] }}{% endif %}{% if run.strategy_dirty %} <span class="note-warn">+ uncommitted</span>{% endif %}</dd></div>
-    <div><dt>Versions</dt><dd class="mono small">paper2prod {{ run.p2p_version }} · NautilusTrader {{ run.nautilus_version }}</dd></div>
-  </dl>
+<div class="cols">
+  <div class="a">
+  {% if ok %}
+    <section class="pad" id="run-curves" data-start-cash="{{ run.starting_cash }}" data-shade-from="{{ shade_from or '' }}" data-currency="{{ run.currency }}" aria-labelledby="curves-h">
+      <div class="h2row">
+        <h2 id="curves-h">Equity after costs</h2>{% if run.synthetic %}{{ badge('SYNTHETIC', 'warn') }}{% endif %}
+        <span class="seg end" role="group" aria-label="Range" data-ranges>
+          <button type="button" data-range="1" aria-pressed="false">1Y</button><button type="button" data-range="3" aria-pressed="false">3Y</button><button type="button" data-range="0" aria-pressed="true">All</button>
+        </span>
+      </div>
+      <div class="readout" data-readout aria-hidden="true"></div>
+      <div class="chart-plot" id="chart-daily" role="img" aria-label="Daily equity, from {{ m.starting_cash|cash(run.currency) }} to {{ m.ending_equity|cash(run.currency) }}"></div>
+      <p class="small muted chart-sub">Drawdown from the last high</p>
+      <div class="chart-plot" id="chart-drawdown" role="img" aria-label="Drawdown from the last high, {{ m.max_drawdown|pct }} at its deepest"></div>
+      <p class="small faint">{% if shade_from %}Shaded: after the paper was published (<span class="mono">{{ paper.published }}</span>). {% endif %}The vertical line is the session open on the Session chart tab. Drag to zoom both charts, double-click to go back, or click a day to open its session.</p>
+      <noscript><p class="small">The chart needs JavaScript. The results below don't.</p></noscript>
+    </section>
+  {% else %}
+    <div class="empty"><h2>{{ 'This run failed' if run.status == 'failed' else 'Still running' }}</h2><p>{{ 'It has no results. What it ran on, and what it recorded, are below.' if run.status == 'failed' else 'Its results appear here when it finishes. Reload the page to look again.' }}</p></div>
+  {% endif %}
+  </div>
+  <div class="b">
+    <section aria-labelledby="trust-h"><h2 id="trust-h">Before you trust it</h2>
+      <div role="status"><ul class="checks">
+        {% for c in checks %}<li>{{ state_icon(c.state) }}<span>{{ c.text }}{% if c.href %} <a href="{{ c.href }}">{{ c.link }}</a>{% endif %}</span></li>{% endfor %}
+      </ul></div>
+    </section>
+    <section aria-labelledby="settings-h"><h2 id="settings-h">Settings that define this run</h2>
+      <dl class="kv">
+        {% for k, v in run.params.items() %}<dt class="mono">{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}
+        <dt>Starting cash</dt><dd>{{ run.starting_cash|cash(run.currency) }}</dd>
+        <dt>Cost level</dt><dd>{{ run.cost_level }}</dd>
+        <dt>Data snapshot</dt><dd title="{{ run.snapshot_id }}">{{ '…' ~ run.snapshot_id[-8:] if run.snapshot_id else '—' }}</dd>
+        <dt>Strategy code</dt><dd title="{{ run.code_hash }}">{{ '…' ~ run.code_hash[-8:] if run.code_hash else '—' }}</dd>
+      </dl>
+    </section>
+    {% if item %}
+    <section aria-labelledby="stand-h"><h2 id="stand-h">Where this strategy stands</h2>
+      <p class="standing">{{ track(item.marks, item.label) }} <span>{{ item.word }}</span></p>
+      <a href="/strategies/{{ item.id }}">See the whole path</a>
+    </section>
+    {% endif %}
+  </div>
+</div>
+
+<div class="tabbed" data-tabs>
+  <div class="tabs under" role="tablist" aria-label="Details of this run">
+    {% if ok %}{{ tab_link('trades', 'Trades', '{:,}'.format(trades.total)) }}{{ tab_link('orders', 'Orders', '{:,}'.format(orders.total)) }}{{ tab_link('session', 'Session chart') }}{% endif %}
+    {{ tab_link('logs', 'Logs', n_logs) }}
+    {% if m %}{{ tab_link('figures', 'All figures') }}{% endif %}
+    {{ tab_link('code', 'Code and settings') }}
+  </div>
+
+  {% if ok %}
+  <section class="tabpanel{{ ' on' if tab == 'trades' }}" id="trades" role="tabpanel" aria-labelledby="tab-trades">
+    {% if frames_error %}<p class="pad small note-warn">{{ frames_error }}</p>{% endif %}
+    {% if trades.rows %}
+    <div class="scroll"><table class="tbl wide">
+      <caption class="visually-hidden">Trades, newest first</caption>
+      <thead><tr><th scope="col">Session</th><th scope="col">In</th><th scope="col">Out</th><th scope="col">Side</th><th scope="col" class="num">{{ 'Units' if fx else 'Shares' }}</th><th scope="col" class="num">Entry{{ ' (' ~ quote ~ ')' if quote }}</th><th scope="col" class="num">Exit{{ ' (' ~ quote ~ ')' if quote }}</th><th scope="col" class="num">Costs{{ ccy }}</th><th scope="col" class="num">Result{{ ccy }}</th><th scope="col" class="num">bps</th></tr></thead>
+      <tbody>
+      {% for t in trades.rows %}
+        <tr class="click" data-fold>
+          <td><button class="fold" type="button" aria-expanded="false" aria-label="Fills of the trade on {{ t.opened }}">{{ ic('wide') }}</button> <a class="mono" href="/runs/{{ run.id }}?tab=session&day={{ t.opened }}#session" data-open-session="{{ t.opened }}" title="Open on the session chart">{{ t.opened }}</a>{% if t.closed != t.opened %} <span class="faint small">to <span class="mono">{{ t.closed }}</span></span>{% endif %}</td>
+          <td class="mono">{{ t.entered|local_dt('%H:%M:%S') }}</td><td class="mono">{{ t.left|local_dt('%H:%M:%S') }}</td>
+          <td>{{ t.side|capitalize }}</td><td class="num">{{ '{:,}'.format(t.shares) }}</td>
+          <td class="num">{{ price(t.entry) }}</td><td class="num">{{ price(t.exit) }}</td>
+          <td class="num">{{ '{:,.2f}'.format(t.costs) }}</td>
+          <td class="num {{ tone(t.pnl) }}">{{ '{:+,.2f}'.format(t.pnl) }}</td><td class="num {{ tone(t.bps) }}">{{ t.bps|num('{:+.1f}') }}</td>
+        </tr>
+        <tr class="folded" hidden><td colspan="10">
+          <table class="tbl inner"><caption class="small muted">Fills in this trade</caption>
+            <thead><tr><th scope="col">Time</th><th scope="col">Side</th><th scope="col" class="num">{{ 'Units' if fx else 'Shares' }}</th><th scope="col" class="num">Price</th><th scope="col" class="num">Value</th><th scope="col" class="num">Commission</th><th scope="col" class="num">{{ 'Odd-lot penalty' if fx else 'Sell fees' }}</th><th scope="col" class="num">Spread</th><th scope="col">Placed by</th></tr></thead>
+            <tbody>{% for p in t.parts %}{% set f = p.fill %}
+              <tr><td class="mono">{{ f.at|local_dt('%Y-%m-%d %H:%M:%S') }}</td><td>{{ f.side|capitalize }}</td><td class="num">{{ '{:,}'.format(p.shares) }}{% if p.shares != f.shares %} <span class="faint">of {{ '{:,}'.format(f.shares) }}</span>{% endif %}</td><td class="num">{{ price(f.price) }}</td><td class="num">{{ '{:,.2f}'.format(f.value) }}</td><td class="num">{{ '{:,.2f}'.format(f.commission) }}</td><td class="num">{{ '{:,.2f}'.format(f.odd_lot if fx and f.odd_lot is defined else f.sell_fees) }}</td><td class="num">{{ '{:,.2f}'.format(f.spread) }}</td><td>{{ f.placed_by }}</td></tr>
+            {% endfor %}</tbody></table>
+        </td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    <div class="tab-foot"><p class="small muted">{{ '{:,}'.format(trades.total) }} trade{{ '' if trades.total == 1 else 's' }}, newest first. A trade runs from flat back to flat. Times in {{ tz_name }}.{% if quote %} Prices are in {{ quote }}; costs and results in {{ run.currency }}.{% endif %}</p>{{ pager(trades, 'page', 'trades') }}</div>
+    {% elif not frames_error %}<div class="empty"><h2>No trades</h2><p>This run never opened and closed a position.</p></div>{% endif %}
+  </section>
+
+  <section class="tabpanel{{ ' on' if tab == 'orders' }}" id="orders" role="tabpanel" aria-labelledby="tab-orders">
+    <div class="cols plain"><div class="a">
+      {% if orders.rows %}
+      <div class="scroll"><table class="tbl wide">
+        <caption class="visually-hidden">Filled orders, newest first</caption>
+        <thead><tr><th scope="col">Time</th><th scope="col">Side</th><th scope="col" class="num">{{ 'Units' if fx else 'Shares' }}</th><th scope="col" class="num">Price{{ ' (' ~ quote ~ ')' if quote }}</th><th scope="col" class="num">Value{{ ccy }}</th><th scope="col" class="num">Costs{{ ccy }}</th><th scope="col">Placed by</th><th scope="col">State</th></tr></thead>
+        <tbody>{% for o in orders.rows %}
+          <tr><td class="mono nowrap">{{ o.at|local_dt('%Y-%m-%d %H:%M:%S') }}</td><td>{{ o.side|capitalize }}</td><td class="num">{{ '{:,}'.format(o.shares) }}</td><td class="num">{{ price(o.price) }}</td><td class="num">{{ '{:,.2f}'.format(o.value) }}</td><td class="num">{{ '{:,.2f}'.format(o.costs) }}</td><td>{{ o.placed_by }}</td><td>{{ badge('Filled' if o.fills == 1 else 'Filled in ' ~ o.fills ~ ' parts', 'good', 'check') }}</td></tr>
+        {% endfor %}</tbody>
+      </table></div>
+      <div class="tab-foot"><p class="small muted">{{ '{:,}'.format(orders.total) }} filled order{{ '' if orders.total == 1 else 's' }}, newest first. Times in {{ tz_name }}.</p>{{ pager(orders, 'opage', 'orders') }}</div>
+      {% elif frames_error %}<p class="pad small note-warn">{{ frames_error }}</p>
+      {% else %}<div class="empty"><h2>No filled orders</h2></div>{% endif %}
+    </div><div class="b">
+      <section><h2>Blocked by the platform</h2>
+        {% if m.blocked_orders %}<dl class="kv">{% for k, v in m.blocked_orders.items() %}<dt>{{ k }}</dt><dd>{{ '{:,}'.format(v) }}</dd>{% endfor %}</dl>{% else %}<p class="muted">No orders blocked.</p>{% endif %}
+        <p class="small muted">Backtests save filled orders one by one and blocked ones as counts by reason. Orders that never filled aren't saved.{% if m.risk %} The risk layer's own blocks are listed one by one on the Logs tab.{% endif %}</p>
+      </section>
+    </div></div>
+  </section>
+
+  <section class="tabpanel{{ ' on' if tab == 'session' }}" id="session" role="tabpanel" aria-labelledby="tab-session">
+    <div class="pad chart-card" id="run-chart" data-run="{{ run.id }}" data-day="{{ day }}" data-digits="{{ 2 if not fx else 3 if (run.symbol or '').endswith('JPY') else 5 }}">
+      <div class="chart-head">
+        <h2 id="chart-heading"><span class="mono" id="chart-title">Session chart</span></h2>
+        {% if run.synthetic %}<span class="tag tag-synthetic">SYNTHETIC</span>{% endif %}
+        <div class="chart-nav">
+          <button type="button" class="btn btn-small" id="chart-prev" disabled>◀ Previous trade</button>
+          <label class="visually-hidden" for="chart-date">Session</label>
+          <input type="date" id="chart-date" min="{{ run.start }}" max="{{ run.end }}">
+          <button type="button" class="btn btn-small" id="chart-next" disabled>Next trade ▶</button>
+        </div>
+      </div>
+      <p class="small faint" id="chart-status" role="status">Loading the chart …</p>
+      <div id="chart-notes"></div>
+      <div class="chart-plot" id="chart-price"></div>
+      <div id="chart-panels"></div>
+      <p class="small faint chart-key"><span class="key-buy" aria-hidden="true">▲</span> buy fill · <span class="key-sell" aria-hidden="true">▼</span> sell fill · dashed line: flatten time · times in {{ tz_name }}</p>
+      <div class="table-wrap">
+        <table class="tbl chart-fills" id="chart-fills" hidden>
+          <caption class="visually-hidden">Fills in this session</caption>
+          <thead><tr><th>Time</th><th>Side</th><th class="num">{{ "Units" if fx else "Shares" }}</th><th class="num">Price{{ ' (' ~ quote ~ ')' if quote }}</th><th class="num">Value{{ ccy }}</th><th class="num">Costs{{ ccy }}</th><th>Placed by</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <noscript><p class="small">The chart needs JavaScript. The other tabs don't.</p></noscript>
+    </div>
+  </section>
+  {% endif %}
+
+  <section class="tabpanel{{ ' on' if tab == 'logs' }}" id="logs" role="tabpanel" aria-labelledby="tab-logs">
+    {% if n_logs %}
+    <div class="scroll"><table class="tbl wide">
+      <caption class="visually-hidden">What this run recorded</caption>
+      <thead><tr><th scope="col">When</th><th scope="col">Kind</th><th scope="col">What was recorded</th></tr></thead>
+      <tbody>
+        {% if run.error %}<tr><td class="mono nowrap">{{ (run.finished_at or run.created_at)|local_dt }}</td><td>{{ badge('Error', 'bad', 'x') }}</td><td class="mono small">{{ run.error }}</td></tr>{% endif %}
+        {% for w in run.warnings %}<tr><td class="mono nowrap">{{ (run.finished_at or run.created_at)|local_dt }}</td><td>{{ badge('Warning', 'warn', 'warn') }}</td><td>{{ w }}</td></tr>{% endfor %}
+        {% for e in events.rows %}<tr><td class="mono nowrap">{{ e.at|local_dt('%Y-%m-%d %H:%M:%S') }}</td><td>{{ badge('Risk: ' ~ e.action, 'bad' if e.action != 'shrink' else 'warn') }}</td><td><span class="mono">{{ e.rule }}</span> · {{ e.reason }}{% if e.action != 'halt' %} <span class="muted">(asked for <span class="mono">{{ '{:,}'.format(e.requested) }}</span>, allowed <span class="mono">{{ '{:,}'.format(e.allowed) }}</span>)</span>{% endif %}</td></tr>{% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}<div class="empty"><h2>Nothing recorded</h2><p>This run finished without a warning.</p></div>{% endif %}
+    {% if events_error %}<p class="pad small note-warn">{{ events_error }}</p>{% endif %}
+    <div class="tab-foot"><p class="small muted">The run's warnings, its error if it failed, and each risk-layer event (runs made <span class="mono">--with-risk</span>). Backtests don't save the engine's text log. Times in {{ tz_name }}.</p>{{ pager(events, 'epage', 'logs') }}</div>
+  </section>
+
+  {% if m %}
+  <section class="tabpanel{{ ' on' if tab == 'figures' }}" id="figures" role="tabpanel" aria-labelledby="tab-figures">
+    <div class="trio">
+      <div class="pad"><h2>Results</h2><dl class="kv">
+        <dt>Starting cash</dt><dd>{{ m.starting_cash|cash(run.currency) }}</dd>
+        <dt>Ending equity</dt><dd>{{ m.ending_equity|cash(run.currency) }}</dd>
+        <dt>Profit or loss</dt><dd>{{ m.pnl|cash(run.currency) }}</dd>
+        <dt>Return</dt><dd>{{ m.total_return|pct }}</dd>
+        <dt>Sharpe (daily, √252)</dt><dd>{{ m.sharpe|num }}</dd>
+        <dt>Max drawdown</dt><dd>{{ m.max_drawdown|pct }}</dd>
+        <dt>Trades</dt><dd>{{ m.trades }}</dd>
+        <dt>Win rate</dt><dd>{{ m.win_rate|pct(False) }}</dd>
+        <dt>Average trade</dt><dd>{{ m.avg_trade_bps|num('{:+.1f}') }} bps</dd>
+        <dt>Sessions traded</dt><dd>{{ m.sessions_traded }} of {{ m.sessions }}</dd>
+      </dl></div>
+      <div class="pad"><h2>Costs</h2><dl class="kv">
+        <dt>Commission</dt><dd>{{ m.commission|cash(run.currency) }}</dd>
+        <dt>Commission, share of traded value</dt><dd>{% if m.commission_pct_of_traded is not none %}{{ '%.3f'|format(m.commission_pct_of_traded * 100) }}%{% else %}—{% endif %}</dd>
+        {% if fx %}<dt>Odd-lot penalty</dt><dd>{{ m.odd_lot_penalty|cash(run.currency) }}</dd><dt>Odd-lot fills</dt><dd>{{ m.odd_lot_fills }}</dd>
+        {% else %}<dt>Sell fees</dt><dd>{{ m.sell_fees|cash(run.currency) }}</dd>{% endif %}
+        <dt>Spread adjustment</dt><dd>{{ m.spread_adjustment|cash(run.currency) }}</dd>
+        <dt>Total costs</dt><dd>{{ m.total_costs|cash(run.currency) }}</dd>
+        <dt>Traded value</dt><dd>{{ m.traded_value|cash(run.currency) }}</dd>
+        <dt>Fills</dt><dd>{{ '{:,}'.format(m.fills or 0) }}</dd>
+      </dl>
+      <p class="small faint">Spread adjustment: at cost level <span class="mono">none</span>, the half-spread credited back so market orders fill at the midpoint; at <span class="mono">2x</span>, the extra half spread charged.</p></div>
+      <div class="pad"><h2>Guards</h2><dl class="kv">
+        <dt>Orders blocked</dt><dd>{% if m.blocked_orders %}{% for k, v in m.blocked_orders.items() %}{{ k }} ×{{ v }}{% if not loop.last %}, {% endif %}{% endfor %}{% else %}none{% endif %}</dd>
+        <dt>Forced flattens</dt><dd>{{ m.forced_flattens }}</dd>
+        <dt>{{ 'Forex days' if fx else 'Sessions' }} not flat at the close</dt><dd>{{ m.not_flat_sessions }}</dd>
+        {% if m.risk %}
+        <dt>Risk layer: buys shrunk</dt><dd>{{ m.risk.shrinks }}</dd>
+        {% for k, v in m.risk.blocks.items() %}<dt>Risk layer: {{ k }} blocked</dt><dd>×{{ v }}</dd>{% endfor %}
+        {% if m.risk.halts %}<dt>Risk layer: halted on daily loss</dt><dd>{{ m.risk.halts }} day{{ '' if m.risk.halts == 1 else 's' }}</dd>{% endif %}
+        {% else %}<dt>Risk layer</dt><dd>not used in this run</dd>{% endif %}
+      </dl>
+      <p class="small faint">The comparison with the paper is on the Gate 1 report, once a validation has run.</p></div>
+    </div>
+  </section>
+  {% endif %}
+
+  <section class="tabpanel{{ ' on' if tab == 'code' }}" id="code" role="tabpanel" aria-labelledby="tab-code">
+    <div class="trio two">
+      <div class="pad"><h2>What it ran on</h2><dl class="kv">
+        <dt>Data</dt><dd>{% if run.synthetic %}<span class="tag tag-synthetic">SYNTHETIC</span>{% else %}Real{% endif %} · {{ run.start }} → {{ run.end }}{% if run.bars_only %} · <span class="tag tag-warn">bars only</span>{% endif %}</dd>
+        <dt>Snapshot</dt><dd>{{ run.snapshot_id }}</dd>
+        <dt>Catalog</dt><dd>{{ run.catalog }}</dd>
+        <dt>Cost level</dt><dd>{{ run.cost_level }}{% if run.commission_plan %} · {{ run.commission_plan }}{% endif %}</dd>
+        <dt>costs.yaml</dt><dd>{{ run.costs_hash or '—' }}</dd>
+        <dt>Starting cash</dt><dd>{{ run.starting_cash|cash(run.currency) }}</dd>
+        <dt>Replication mode</dt><dd>{{ 'yes' if run.replication_mode else 'no' }}</dd>
+        <dt>Params</dt><dd>{% for k, v in run.params.items() %}{{ k }}={{ v }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</dd>
+      </dl></div>
+      <div class="pad"><h2>Traceable to</h2><dl class="kv">
+        <dt>Repo commit</dt><dd>{{ run.git_commit or 'no git' }}{% if run.git_dirty %} <span class="note-warn">+ uncommitted changes ({{ run.git_diff_hash }})</span>{% endif %}</dd>
+        <dt>Strategy code</dt><dd>{{ run.code_hash }}{% if run.strategy_commit %} · {{ run.strategy_commit[:12] }}{% endif %}{% if run.strategy_dirty %} <span class="note-warn">+ uncommitted</span>{% endif %}</dd>
+        <dt>Versions</dt><dd>paper2prod {{ run.p2p_version }} · NautilusTrader {{ run.nautilus_version }}</dd>
+        <dt>Started</dt><dd>{{ run.created_at|local_dt }}</dd>
+        {% if run.finished_at %}<dt>Finished</dt><dd>{{ run.finished_at|local_dt }}</dd>{% endif %}
+      </dl></div>
+    </div>
+  </section>
 </div>
 {% endblock %}
