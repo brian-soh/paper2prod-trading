@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from paper2prod.node.state import clean_shadow_sessions
 from paper2prod.web import path as paths
 from paper2prod.web import pipeline
+from paper2prod.web.latest import cost_words, shuffles, unfinished_validations
 from paper2prod.web.routes.papers import _render
 from paper2prod.web.workspace import workspace
 
@@ -90,7 +91,15 @@ def validation_page(request: Request, validation_id: str) -> Response:
     if v.status == "ok" and v.result:
         return RedirectResponse(f"/reports/{v.id}", status_code=303)
     runs = [r for r in (request.app.state.runs.get(i) for i in v.run_ids) if r is not None]
-    return _render(request, "validation.html", v=v, runs=runs, test_names=pipeline.TEST_NAMES)
+    ws = workspace(request)
+    return _render(
+        request,
+        "validation.html",
+        v=v,
+        runs=runs,
+        test_names=pipeline.TEST_NAMES,
+        shuffles=shuffles(v, ws.validations_dir, ws.tz),
+    )
 
 
 @router.get("/reports", response_class=HTMLResponse)
@@ -104,6 +113,8 @@ def reports_page(request: Request, strategy: str = "") -> HTMLResponse:
         strategy_open=strategy or None,
         strategy_page="reports",
         validations=ValidationStore(request.app.state.runs).list(strategy=strategy or None),
+        unfinished={v.id for vals in ws.vals_by.values() for v in unfinished_validations(vals)},
+        failed_tests=paths.failed_tests,
         strategy=strategy,
         standing={r.get("validation_id") for r in ws.active.values()},
         active=ws.active,
@@ -213,6 +224,7 @@ def _review_page(request: Request, validation_id: str, *, status: int = 200, **e
         else 0,
         node=node,
         known=rv.strategy_id in ws.items,
+        again=paths.validate_again(ws, rv.strategy_id, rv) if rv.refusals else None,
         form=extra.pop("form", {}),
         **extra,
     )
@@ -239,7 +251,11 @@ def _strip(request: Request, v) -> list[tuple[str, str, str]]:
             f"{len(bad)}, {len(part)}",
             "bad-ink" if bad else "warn-ink" if part else "",
         ),
-        ("Sharpe, after costs", "—" if sharpe is None else f"{sharpe:.2f}", ""),
+        (
+            f"Sharpe, {cost_words(run.cost_level) if run else 'after costs'}",
+            "—" if sharpe is None else f"{sharpe:.2f}",
+            "",
+        ),
         ("Deflated Sharpe", "—" if dsr.get("dsr") is None else f"{dsr['dsr']:.3f}", ""),
         ("After publication", pct(after), tone(after)),
         ("Return at 2x costs", pct(twice), tone(twice)),

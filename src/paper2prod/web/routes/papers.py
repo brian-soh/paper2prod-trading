@@ -31,6 +31,7 @@ from paper2prod.research.store import (
 )
 from paper2prod.research.template import TemplateError, create_strategy
 from paper2prod.research.validate import SpecCheck, check_spec
+from paper2prod.web.compare import telling_settings
 from paper2prod.web.workspace import workspace
 
 router = APIRouter()
@@ -141,6 +142,7 @@ def _filtered(
     long_only: str,
     data: str = "any",
     overlaps: dict[str, Overlap] | None = None,
+    strategies: dict[str, list[str]] | None = None,
 ) -> list[Paper]:
     q = q.strip().lower()
     out = []
@@ -150,7 +152,9 @@ def _filtered(
             continue
         if data == "post_pub" and kind != "post_pub_only":
             continue
-        if q and q not in p.title.lower() and q not in " ".join(p.authors).lower():
+        last = p.latest_rejection if p.status == "rejected" else None
+        words = [p.title, *p.authors, p.id, *(strategies or {}).get(p.id, [])]
+        if q and not any(q in w.lower() for w in [*words, last.reason if last else ""] if w):
             continue
         if holding == "intraday" and p.holding.bucket not in {"intraday", "unknown"}:
             continue
@@ -181,10 +185,13 @@ def library(
 
     papers, load_errors = _store(request).all()
     overlaps = {p.id: overlap(p, coverage) for p in papers}
-    matching = _filtered(papers, q, holding, long_only, data, overlaps)
+    strategies = request.app.state.strategies_by_paper()
+    matching = _filtered(papers, q, holding, long_only, data, overlaps, strategies)
     counts = {s: sum(1 for p in matching if p.status == s) for s in STATUSES}
     counts["all"] = len(matching)
     rows = matching if status == "all" else [p for p in matching if p.status == status]
+    # Newest change first, but what is finished with never pushes the open papers down.
+    rows = sorted(rows, key=lambda p: p.status == "rejected")
 
     ctx = {
         "papers": rows,
@@ -198,7 +205,7 @@ def library(
             "data": data,
         },
         "overlaps": overlaps,
-        "strategies": request.app.state.strategies_by_paper(),
+        "strategies": strategies,
         "coverage": coverage,
         "load_errors": load_errors,
         "imported": imported,
@@ -329,6 +336,7 @@ def _paper_context(request: Request, paper_id: str, tab: str = "spec") -> dict[s
         "has_pdf": store.pdf_path(paper_id) is not None,
         "tab": tab if tab in {"spec", "notes", "runs", "history"} else "spec",
         "runs": request.app.state.runs.list(paper_id=paper_id),
+        "settings": telling_settings(workspace(request).runs_by),
         "paper_strategies": request.app.state.strategies_by_paper().get(paper_id, []),
         "done": "",
         "user_statuses": [s for s in STATUSES if s in USER_STATUSES],
@@ -341,10 +349,20 @@ def _paper_context(request: Request, paper_id: str, tab: str = "spec") -> dict[s
 
 @router.get("/papers/{paper_id}", response_class=HTMLResponse)
 def paper_page(
-    request: Request, paper_id: str, tab: str = "spec", done: str = "", strategy: str = ""
+    request: Request,
+    paper_id: str,
+    tab: str = "spec",
+    done: str = "",
+    strategy: str = "",
+    reject: bool = False,
 ) -> HTMLResponse:
     ctx = _paper_context(request, paper_id, tab)
     ctx["done"] = DONE_MESSAGES.get(done, "")
+    if reject:  # open the form, with the failed rules as a first draft of the reason
+        from paper2prod.web.path import failed_rules
+
+        ctx["reject_open"] = True
+        ctx["reject_reason"] = failed_rules(workspace(request), paper_id)
     # Only an ID that names an existing strategy folder is echoed back.
     folder = request.app.state.strategies_dir / strategy
     if done == "strategy" and ID_RE.fullmatch(strategy) and folder.is_dir():

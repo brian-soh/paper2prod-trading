@@ -55,7 +55,7 @@
     <div class="empty"><h2>Not comparable</h2><p>These runs can't share a chart or be subtracted: {{ c.blocker }}. Their settings and own figures are listed beside this.</p></div>
     {% elif c.chart %}
     <section class="pad" id="compare" aria-labelledby="growth-h">
-      <div class="h2row"><h2 id="growth-h">Growth of 1.00, after costs</h2>
+      <div class="h2row"><h2 id="growth-h">Growth of 1.00, {% if c.runs|map(attribute='cost_level')|unique|list|length == 1 %}{{ c.runs[0].cost_level|cost_words }}{% else %}each at its own cost level{% endif %}</h2>
         <span class="seg end" role="group" aria-label="Range" data-ranges><button type="button" data-range="1" aria-pressed="false">1Y</button><button type="button" data-range="3" aria-pressed="false">3Y</button><button type="button" data-range="0" aria-pressed="true">All</button></span></div>
       <div class="readout" data-readout aria-hidden="true"></div>
       <div class="chart-plot" id="compare-growth" role="img" aria-label="Growth of 1.00 for each run. It ends at {% for s in c.chart.series %}{{ '%.3f'|format(s[-1]) }} for {{ 'ABC'[loop.index0] }}{{ ', ' if not loop.last }}{% endfor %}"></div>
@@ -89,10 +89,11 @@
 <form method="get" action="/runs/compare" class="pad" data-pick-runs>
   <div class="card">
   {% if runs %}
-    {% set tick = true %}{% include "partials/runs_table.html" %}
+    {% set tick, tall, show_strategy = true, true, not strategy %}{% include "partials/runs_table.html" %}
   {% else %}<div class="empty"><h2>No finished runs</h2><p>Only runs that finished can be compared.</p></div>{% endif %}
   </div>
-  {% if runs %}<div class="sticky-bar"><button class="btn btn-primary" type="submit" data-pick-submit>Compare</button><span class="small muted" data-pick-count aria-live="polite">Two or three runs.</span></div>{% endif %}
+  {% if runs %}<div class="sticky-bar"><button class="btn btn-primary" type="submit" data-pick-submit>Compare</button><span class="small muted" data-pick-count aria-live="polite">Two or three runs.</span></div>
+  <p class="small muted">Costs: <span class="mono">none</span> is before costs, filled at the midpoint, so it flatters. <span class="mono">1x</span> is your costs.yaml and the spread. <span class="mono">2x</span> doubles both and adds one tick of slippage.</p>{% endif %}
 </form>
 {% endif %}
 {% endblock %}

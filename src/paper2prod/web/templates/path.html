@@ -19,6 +19,7 @@
   </div>
   <div class="actions">
     {% if item.latest_run %}<a class="btn" href="/runs/{{ item.latest_run }}">Latest result</a>{% endif %}
+    {% if reject and reject not in need.links|map('first') %}<a class="btn" href="{{ reject }}">Reject the paper…</a>{% endif %}
     {% if prom %}<a class="btn" href="{{ side.monitor_url }}">Open the monitor</a>{% endif %}
   </div>
 </div></div>
@@ -29,10 +30,11 @@
 
 <div class="pad path-need">
   {% for w in warnings %}<div class="banner banner-warn" role="status"><span class="icon" aria-hidden="true">!</span><div>{{ w }}</div></div>{% endfor %}
+  {% for vid, done in unfinished %}<div class="banner banner-info" role="status"><span class="icon" aria-hidden="true">i</span><div>An older validation, <a class="mono" href="/validations/{{ vid }}">{{ vid }}</a>, hasn't finished. {{ done }}. Gate 1 takes only the newest finished validation, so finishing this one won't help there. To carry on with it anyway, but never while it is still going: {{ cmd('uv run p2p validate run --resume ' ~ vid) }}</div></div>{% endfor %}
   <section class="callout {{ need.tone }} needbox" aria-labelledby="need-h">
     <div>{{ badge(need.who, 'info' if need.who == 'Only you' else '', need.icon) }}
       <h2 id="need-h">{{ need.title }}</h2><p>{{ need.why }}</p>
-      {% if prom or (validation and validation.gate_eligible and not item.demo) %}
+      {% if prom or (validation and validation.gate_eligible and not item.demo and not closed) %}
       <div class="need-check" hx-get="/strategies/{{ item.id }}/checks" hx-trigger="load" hx-swap="innerHTML"><p class="small muted">{{ ic('clock') }} Checking the code against {{ 'its promotion' if prom else 'its validation' }}…</p><noscript><a href="/strategies/{{ item.id }}/checks">Check the code now</a></noscript></div>
       {% endif %}
     </div>

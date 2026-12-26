@@ -63,22 +63,23 @@
       {% endif %}
     </section>
 {% endmacro %}
+{% macro why(rows) %}<span class="block-detail">{% for w in rows %}{{ w.k ~ ': ' if w.k }}<span class="mono">{{ w.v }}</span>{{ ' · ' if not loop.last }}{% endfor %}</span>{% endmacro %}
 {% macro blocks(n, p) %}
     <section aria-labelledby="{{ p }}blk">
       <h2 id="{{ p }}blk">Current blocks</h2>
-      <p class="sub">Read-only. A halt and a manual pause are lifted on the laptop, not here.</p>
+      <p class="sub">Read-only. A halt ends with its session. A manual pause is lifted on the laptop, not here.</p>
       <dl class="blocks">
         <div><dt>Halt</dt>
           <dd>{% if n.halt %}<span class="shape shape-serious" aria-hidden="true"></span> <span class="tone-serious">Halted</span>
-            {% if n.halt is mapping %}<span class="block-detail">{% for k, val in n.halt.items() %}{{ k }}: <span class="mono">{{ val }}</span>{{ ' · ' if not loop.last }}{% endfor %}</span>{% else %}<span class="block-detail">{{ n.halt }}</span>{% endif %}
-            {% else %}<span class="shape shape-muted" aria-hidden="true"></span> None{% endif %}</dd></div>
+            {{ why(n.halt) }}
+            {% else %}<span class="shape shape-muted" aria-hidden="true"></span> None now{% if n.last_halt %}<span class="block-detail">The last one ended with its session.</span>{{ why(n.last_halt) }}{% endif %}{% endif %}</dd></div>
         <div><dt>Paused by hand</dt>
-          <dd>{% if n.paused %}<ul>{% for sid, why in n.paused %}<li><span class="shape shape-muted" aria-hidden="true"></span> <span class="mono">{{ sid }}</span>
-            <span class="block-detail">{% if why is mapping %}{% for k, val in why.items() %}{{ k }}: <span class="mono">{{ val }}</span>{{ ' · ' if not loop.last }}{% endfor %}{% else %}{{ why }}{% endif %}</span></li>{% endfor %}</ul>
+          <dd>{% if n.paused %}<ul>{% for sid, rows in n.paused %}<li><span class="shape shape-muted" aria-hidden="true"></span> <span class="mono">{{ sid }}</span>
+            {{ why(rows) }}</li>{% endfor %}</ul>
             {% else %}<span class="shape shape-muted" aria-hidden="true"></span> None{% endif %}</dd></div>
         <div><dt>Auto-paused</dt>
-          <dd>{% if n.autopaused %}<ul>{% for sid, why in n.autopaused %}<li><span class="shape shape-warning" aria-hidden="true"></span> <span class="mono">{{ sid }}</span>
-            <span class="block-detail">{% if why is mapping %}{% for k, val in why.items() %}{{ k }}: <span class="mono">{{ val }}</span>{{ ' · ' if not loop.last }}{% endfor %}{% else %}{{ why }}{% endif %}</span></li>{% endfor %}</ul>
+          <dd>{% if n.autopaused %}<ul>{% for sid, rows in n.autopaused %}<li><span class="shape shape-warning" aria-hidden="true"></span> <span class="mono">{{ sid }}</span>
+            {{ why(rows) }}</li>{% endfor %}</ul>
             {% if not p %}<p class="block-detail">Resume an auto-paused strategy from the <a href="/paper">Paper</a> page.</p>{% endif %}
             {% else %}<span class="shape shape-muted" aria-hidden="true"></span> None{% endif %}</dd></div>
       </dl>
@@ -180,10 +181,10 @@
           </tbody>
         </table>
       </div>
-      {% if v.alerts is none %}
-      <p class="none after">The alerter has not run yet</p>
-      {% else %}
-      <p class="sub after">Alerter's last pass: <span class="mono">{{ v.alerts.last_pass }}</span> · waiting to send: <span class="mono">{{ v.alerts.pending }}</span></p>
+      {% set al = v.health.alerts %}
+      {% if al %}<p class="verdict after"><span class="shape shape-{{ al.tone }}" aria-hidden="true"></span><span class="tone-{{ al.tone }}">Alerter {{ al.label }}</span>{% if al.tone == 'critical' %} <span>A session is open and no alert reaches your phone. Start the alerter with the command below.</span>{% elif not al.running %} <span class="muted">No session is open. While it is stopped it sends nothing, not even a mismatch found after the close. Start it before the next session.</span>{% endif %}</p>{% endif %}
+      {% if v.alerts is not none %}
+      <p class="sub">Its last pass: <span class="mono">{{ v.alerts.last_pass }}</span> · waiting to send: <span class="mono">{{ v.alerts.pending }}</span></p>
       {% if v.alerts.open %}
       <ul class="rows">
         {% for a in v.alerts.open %}
@@ -202,7 +203,7 @@
       <dl class="limits">{% for m in v.alert_settings %}<div><dt>{{ m.k }}</dt><dd class="mono">{{ m.v }}</dd></div>{% endfor %}</dl>
       <p class="block-detail">From <span class="mono">settings.yaml</span>. Near the daily limit, info and warning alerts are dropped so critical ones still arrive. No alert is sent on a day when no node was started, and the gateway is only watched while a stock session is open. No alert is sent either when a node starts and refuses a strategy, or finds nothing it may run: look at Deployment in the research app first.</p>
       <p class="block-detail">The first run doesn't replay old events. A node that is starting or closing gets <span class="mono">{{ v.alert_allowance }}</span> seconds before its heartbeat counts as lost. <span class="mono">NTFY_SERVER</span> (https) and <span class="mono">NTFY_TOPIC</span> are set in <span class="mono">.env</span>; <span class="mono">NTFY_TOKEN</span> and <span class="mono">NTFY_ACK_TOKEN</span> are optional. Account IDs are removed from every message.</p>
-      <dl class="cmds">
+      <dl class="cmds" id="alerts-cmds">
         <dt>Start the alerter</dt><dd>{{ cmd('uv run p2p alerts run') }}</dd>
         <dt>Send one test alert of each level</dt><dd>{{ cmd('uv run p2p alerts test') }}</dd>
         <dt>Acknowledge one alert, not all</dt><dd>{{ cmd('uv run p2p alerts ack <alert-id>') }}</dd>

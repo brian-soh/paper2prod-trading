@@ -25,11 +25,10 @@
 </div>
 {% endif %}
 
-<form class="filters" method="get" action="/papers"
+<form class="filters" id="library-filters" method="get" action="/papers"
       hx-get="/papers" hx-target="#results" hx-push-url="true" hx-trigger="change, input delay:300ms">
-  <input type="hidden" name="status" value="{{ filters.status }}">
   <label class="field search"><span>Search papers</span>
-    <input type="search" name="q" value="{{ filters.q }}" placeholder="Title or author" autocomplete="off">
+    <input type="search" name="q" value="{{ filters.q }}" placeholder="Title, author, ID or rejection reason" autocomplete="off">
   </label>
   <fieldset>
     <legend>Holding period</legend>

@@ -4,8 +4,8 @@
 {% for v in views.values() %}
   <section aria-labelledby="node-{{ v.node.kind }}">
     <div class="h2row"><h2 id="node-{{ v.node.kind }}">{{ v.node.title }}</h2>{{ badge('PAPER', 'paper') }}</div>
-    <p class="nextmode"><span class="muted">Next session would run in</span>
-      {% if v.next.mode == 'orders' %}{{ badge('Paper orders', 'paper', 'pulse') }}{% elif v.next.mode == 'shadow' %}{{ badge('Shadow, nothing sent', 'shadow') }}{% else %}{{ badge('Nothing to run', '', 'dash') }}{% endif %}</p>
+    <p class="nextmode">{% if v.next.mode == 'none' %}{{ badge('Nothing would run next session', '', 'dash') }}{% else %}<span class="muted">Next session would run in</span>
+      {{ badge('Paper orders', 'paper', 'pulse') if v.next.mode == 'orders' else badge('Shadow, nothing sent', 'shadow') }}{% endif %}</p>
     <p>{% if v.next.mode == 'orders' %}Every strategy has its shadow sessions and <span class="mono">{{ v.node.orders_key }}</span> is true. It would send orders to the paper account.{% elif v.next.mode == 'shadow' %}Because {{ v.next.why|join('; ') }}.{% elif v.next.refused %}Every promoted strategy is refused. The reasons are below.{% else %}No strategy of this kind is promoted.{% endif %}
       {% if v.node.kind == 'fx' %} Forex is built for the paper account only.{% endif %}</p>
     {% if v.next.problem and v.next.mode == 'none' and not v.next.refused %}<details><summary class="link">What it still needs before it could start</summary><p class="small">{{ v.next.problem }}</p></details>

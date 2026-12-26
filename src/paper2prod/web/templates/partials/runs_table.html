@@ -1,13 +1,17 @@
 {# A table of runs. Expects `runs`; set `show_strategy` to false to hide that column, and `tick` to
-   add the boxes that choose runs to compare (`ticked`: the IDs already chosen). #}
+   add the boxes that choose runs to compare (`ticked`: the IDs already chosen). `settings`: what
+   sets each run apart from its strategy's others, under the strategy or in a column of its own.
+   `tall`: the table scrolls inside the window, so its headings stay in sight. #}
 {% if runs %}
-<div class="table-wrap">
+{% set strat = show_strategy is not defined or show_strategy %}
+{% set sets = namespace(any=false) %}{% if settings and not strat %}{% for r in runs %}{% if settings.get(r.id) %}{% set sets.any = true %}{% endif %}{% endfor %}{% endif %}
+<div class="table-wrap{{ ' tall' if tall }}"{% if tall %} tabindex="0" role="region" aria-label="Runs"{% endif %}>
 <table class="runs">
   <thead>
-    <tr>{% if tick %}<th scope="col"><span class="visually-hidden">Compare</span></th>{% endif %}<th scope="col">Run</th>{% if show_strategy is not defined or show_strategy %}<th scope="col">Strategy</th>{% endif %}
+    <tr>{% if tick %}<th scope="col"><span class="visually-hidden">Compare</span></th>{% endif %}<th scope="col">Run</th>{% if strat %}<th scope="col">Strategy</th>{% endif %}{% if sets.any %}<th scope="col">Settings that differ</th>{% endif %}
         <th scope="col">Symbol</th><th scope="col">Data</th><th scope="col">Range</th><th scope="col">Costs</th><th scope="col">Status</th>
         <th scope="col" class="num">Return</th><th scope="col" class="num">Sharpe</th><th scope="col" class="num">Max DD</th>
-        <th scope="col" class="num">Trades</th><th scope="col" class="num">Comm. % traded</th></tr>
+        <th scope="col" class="num">Trades</th><th scope="col" class="num" title="Commission as a share of the value traded">Comm.</th></tr>
   </thead>
   <tbody>
   {% for r in runs %}
@@ -15,12 +19,13 @@
     <tr>
       {% if tick %}<td><input type="checkbox" name="run" value="{{ r.id }}" aria-label="Compare run {{ r.id }}" {% if r.id in (ticked or []) %}checked{% endif %} {% if r.status != 'ok' %}disabled title="Only runs that finished can be compared"{% endif %}></td>{% endif %}
       <td><a class="mono" href="/runs/{{ r.id }}">{{ r.id }}</a><div class="paper-sub">{{ r.created_at|local_dt }}</div></td>
-      {% if show_strategy is not defined or show_strategy %}<td><a class="mono" href="/strategies/{{ r.strategy }}" title="Its whole path, from paper to live">{{ r.strategy }}</a>{% if r.demo %} <span class="faint">(demo)</span>{% endif %}</td>{% endif %}
+      {% if strat %}<td><a class="mono" href="/strategies/{{ r.strategy }}" title="Its whole path, from paper to live">{{ r.strategy }}</a>{% if r.demo %} <span class="faint">(demo)</span>{% endif %}{% if settings and settings.get(r.id) %}<div class="sets mono">{{ settings[r.id] }}</div>{% endif %}</td>{% endif %}
+      {% if sets.any %}<td><div class="sets mono">{{ settings.get(r.id) or '—' }}</div></td>{% endif %}
       <td class="mono">{{ r.symbol or '—' }}{% if r.asset_class == 'fx' %} <span class="tag tag-warn">FOREX</span>{% endif %}</td>
       <td>{% if r.synthetic %}<span class="tag tag-synthetic">SYNTHETIC</span>{% else %}Real{% endif %}{% if r.bars_only %} <span class="tag tag-warn">bars only</span>{% endif %}{% if r.replication_mode %} <span class="tag tag-warn">REPLICATION</span>{% endif %}</td>
       <td class="mono small"><span class="nowrap">{{ r.start }} →</span> <span class="nowrap">{{ r.end }}</span></td>
       <td class="mono">{{ r.cost_level }}</td>
-      <td class="nowrap">{% if r.status == 'ok' %}<span class="note-good">OK</span>{% elif r.status == 'failed' %}<span class="note-warn">Failed</span>{% else %}<span class="faint">Running</span>{% endif %}{% if r.warnings %} <span class="faint small" title="{{ r.warnings|join('; ') }}">· {{ r.warnings|length }} note{{ '' if r.warnings|length == 1 else 's' }}</span>{% endif %}</td>
+      <td class="nowrap">{% if r.status == 'ok' %}<span class="note-good">OK</span>{% elif r.status == 'failed' %}<span class="note-warn">Failed</span>{% else %}<span class="faint">Running</span>{% endif %}{% if r.warnings %} <a class="small" href="/runs/{{ r.id }}?tab=logs#logs" title="{{ r.warnings|join('; ') }}">{{ r.warnings|length }} note{{ '' if r.warnings|length == 1 else 's' }}</a>{% endif %}</td>
       <td class="mono num">{{ m.get('total_return')|pct }}</td>
       <td class="mono num">{{ m.get('sharpe')|num }}</td>
       <td class="mono num">{{ m.get('max_drawdown')|pct }}</td>

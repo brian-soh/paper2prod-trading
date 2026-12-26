@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 
 from paper2prod.node.state import NodeDirs, NodeState, clean_shadow_sessions, load_state
 from paper2prod.web import pipeline
+from paper2prod.web.latest import clock, finished_validation, headline_run, running_validation
 
 # The whole path, in the order docs/plan.md sets. The last four aren't built.
 STEPS = (
@@ -37,8 +38,15 @@ STEPS = (
     "Scale up",
 )
 NOT_BUILT = ("Gate 2", "Small live", "Gate 3", "Scale up")
-# One mark per step. ok: done. now: being worked on. bad: failed. wait: waiting for you.
-# half: partly. pap: in the paper account. "": still to do. nb: not built.
+# One mark per step, and how it reads. "": still to do, or stopped. nb: not built.
+MARKS = {
+    "ok": "done",
+    "now": "not done yet",  # the next step, whether or not anyone has started it
+    "bad": "failed",
+    "wait": "waiting for you",
+    "half": "partly done",
+    "pap": "in the paper account",
+}
 FX, EQUITY = "fx", "equity"
 
 
@@ -85,7 +93,8 @@ class Item:
     n_reports: int = 0
     n_sessions: int = 0
     n_decisions: int = 0
-    latest_run: str | None = None  # the newest completed run
+    paper_title: str = ""
+    latest_run: str | None = None  # the completed run that stands for it: see latest.headline_run
     report: str | None = None  # the newest finished validation
     running: str | None = None  # a validation still running
     promoted: bool = False
@@ -93,9 +102,15 @@ class Item:
 
     @property
     def label(self) -> str:
-        """The progress track in words, for people who can't see it."""
-        done = sum(1 for m in self.marks if m in ("ok", "half"))
-        return f"{done} of {len(STEPS)} steps done. {self.word}"
+        """The progress track in words: its tooltip, and what a screen reader says."""
+        done = sum(1 for m in self.marks if m == "ok")
+        marks = zip(STEPS, self.marks, strict=True)
+        words = [f"{step} {MARKS[m]}" for step, m in marks if m in MARKS]
+        if self.stage == "Rejected" and self.marks[0] == "bad":
+            words[0] = "Paper rejected"
+        if self.marks[0] == "half":  # no paper in the library, so no spec either
+            words[:2] = ["Paper missing", "Spec missing"]
+        return f"{done} of {len(STEPS)} steps done: {', '.join(words)}"
 
 
 @dataclass
@@ -139,6 +154,7 @@ class Workspace:
         self.app = state
         self.settings = state.settings
         self.paths = Paths(state.base_dir, state.settings)
+        self.validations_dir = self.paths.db.parent / "validations"
         self.tz = ZoneInfo(state.settings.display_timezone)
         self.papers, self.paper_errors = state.store.all()
         self.paper_by_id = {p.id: p for p in self.papers}
@@ -255,26 +271,29 @@ class Workspace:
         ok = [r for r in runs if r.status == "ok"]
         # The board's own test for "has a completed run": the paper's version doesn't count.
         backtested = any(not r.replication_mode for r in ok)
-        running = next((v for v in vals if v.status == "running"), None)
-        finished = next((v for v in vals if v.status == "ok" and v.result), None)
+        running, finished = running_validation(vals), finished_validation(vals)
+        rejected = paper is not None and paper.status == "rejected"
         promoted = sid in self.active
         node = self.node_of(sid)
 
         marks = [""] * 8 + ["nb"] * 4
-        marks[0] = "half" if paper is None else "bad" if paper.status == "rejected" else "ok"
-        specced = paper is not None and paper.status in (
-            "spec_written",
-            "backtested",
-            "paper_trading",
-            "live",
+        marks[0] = "half" if paper is None else "bad" if rejected else "ok"
+        # A rejected paper's spec still counts as done if it was ever marked written.
+        written = ("spec_written", "backtested", "paper_trading", "live")
+        specced = paper is not None and (
+            paper.status in written or (rejected and any(h.to in written for h in paper.history))
         )
         marks[1] = "ok" if specced else "half" if paper is None else "now"
         marks[2] = "ok"
-        marks[3] = "ok" if backtested else "bad" if runs else "now"
-        word, tone = ("Not run yet", "") if not runs else ("Runs failed", "bad")
-        stage = "Code"
+        marks[3], word, tone, stage = "now", "Not run yet", "", "Code"
         if backtested:
-            stage, word, marks[4] = "Backtest", "Backtested", "now"
+            stage, word, marks[3], marks[4] = "Backtest", "Backtested", "ok", "now"
+        elif runs and runs[0].status == "running":
+            word = f"Started {clock(runs[0].created_at, self.tz)}, not finished"
+        elif ok:
+            word = "Only the paper's version ran"
+        elif runs:
+            marks[3], word, tone = "bad", "Runs failed", "bad"
         if finished is not None:
             cards = finished.result.get("tests", {}).values()
             failed = sum(1 for c in cards if c["state"] == "fail")
@@ -293,7 +312,8 @@ class Workspace:
             word, tone = "Demo", ""
         if running is not None:
             marks[4] = "now"
-            word = f"Validating {running.permutations_done}/{running.n_permutations}"
+            done = running.permutations_done * 100 // max(1, running.n_permutations)
+            word = f"Validating, {done}%"
             tone = "good"
 
         have = 0
@@ -313,8 +333,11 @@ class Workspace:
                 word, tone = "Auto-paused", "warn"
             elif node.state is not None and sid in (node.state.paused or {}):
                 word, tone = "Paused by hand", "warn"
-        if paper is not None and paper.status == "rejected":
+        if rejected:
             stage, word, tone = "Rejected", "Paper rejected", ""
+            # Nothing is under way or waits for you any more; what was done stays done.
+            marks = ["" if m in ("now", "wait") else m for m in marks]
+        latest = headline_run(runs, vals)
 
         return Item(
             id=sid,
@@ -331,7 +354,8 @@ class Workspace:
             n_reports=len(vals),
             n_sessions=len(self.sessions(sid)),
             n_decisions=len(self.decisions(sid)),
-            latest_run=ok[0].id if ok else None,
+            paper_title=paper.title if paper is not None else "",
+            latest_run=latest.id if latest else None,
             report=finished.id if finished else None,
             running=running.id if running else None,
             promoted=promoted,

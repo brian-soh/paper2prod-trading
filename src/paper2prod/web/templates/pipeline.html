@@ -20,8 +20,8 @@
     <p class="sub">Every move past a gate is yours to make.</p>
   </div>
   <dl class="stats">
-    <div><dt>Strategies</dt><dd class="mono">{{ n_strategies }}</dd></div>
-    <div><dt>Papers</dt><dd class="mono">{{ n_papers }}</dd></div>
+    <div><dt>Open strategies</dt><dd class="mono">{{ n_strategies }}</dd></div>
+    <div><dt>Open papers</dt><dd class="mono">{{ n_papers }}</dd></div>
     <div><dt>Runs logged</dt><dd class="mono">{{ n_runs }}</dd></div>
     <div><dt>Gate rules</dt><dd class="mono">{% if gates_version %}v{{ gates_version }} <span class="note">proposed</span>{% else %}<span class="note-warn">config/gates.yaml not found</span>{% endif %}</dd></div>
   </dl>
@@ -57,6 +57,7 @@
     {% if promoted %}<tbody hx-get="/pipeline/refused" hx-trigger="load"><tr><td colspan="5" class="muted">Asking whether the node can run {{ 'the promoted strategy' if promoted == 1 else 'each promoted strategy' }}…</td></tr></tbody>{% endif %}
   </table></div>
   {% else %}<p class="pad muted small none-needed">{% if log_problem %}The promotions log comes first. Nothing else can move until it is put right.{% else %}Nothing waits for a decision from you.{% endif %}</p>{% endif %}
+  {% if n_to_read %}<p class="pad muted small to-read">{{ n_to_read }} paper{{ '' if n_to_read == 1 else 's' }} in your library {{ 'is' if n_to_read == 1 else 'are' }} still to read. <a href="/papers?status=to_read&amp;holding=any">Open the list</a></p>{% endif %}
   {% if commands %}
   <details class="needs-more"><summary class="link">Only a command to run: <span class="mono">{{ commands|length }}</span></summary>
     <div class="scroll"><table class="tbl wide needs-tbl"><tbody>{% for r in commands %}{{ need_row(r) }}{% endfor %}</tbody></table></div></details>
@@ -95,12 +96,12 @@
 
 {% if rejected %}
 <section class="pad rejected-list" aria-labelledby="rejected-h">
-  <h2 class="h3" id="rejected-h">Rejected <span class="mono faint">{{ rejected|length }}</span></h2>
+  <h2 class="h3" id="rejected-h">Rejected papers <span class="mono faint">{{ rejected|length }}</span></h2>
   <ul>
     {% for r in rejected %}
     <li><span class="rej-status"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>Rejected</span>
-      <span class="rej-name">{{ r.name }}</span> <span class="muted">{{ r.paper }}</span>
-      <span class="rej-reason">{{ r.reason or 'No reason recorded' }}{% if r.strategies %} · strategies <span class="mono">{{ r.strategies|join(', ') }}</span>{% endif %}</span>
+      <a class="rej-name" href="/papers/{{ r.paper_id }}">{{ r.name }}</a> <span class="muted">{{ r.paper }}</span>
+      <span class="rej-reason">{{ r.reason or 'No reason recorded' }}{% if r.strategies %} · {{ 'strategy' if r.strategies|length == 1 else 'strategies' }} {% for sid in r.strategies %}<a class="mono" href="/strategies/{{ sid }}">{{ sid }}</a>{{ ', ' if not loop.last }}{% endfor %}{% endif %}</span>
       {% if r.when %}<span class="rej-when mono">{{ r.when }}</span>{% endif %}</li>
     {% endfor %}
   </ul>

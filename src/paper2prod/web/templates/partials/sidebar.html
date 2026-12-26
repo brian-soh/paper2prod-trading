@@ -5,7 +5,7 @@
 {%- endmacro %}
 {% macro proj(i) -%}
 {% set open = side.open and side.open.id == i.id %}
-<div class="proj-wrap" data-filter-text="{{ i.id }} {{ i.name|lower }} {{ i.symbol|lower }}">
+<div class="proj-wrap" data-filter-text="{{ i.id }} {{ i.name|lower }} {{ i.symbol|lower }} {{ i.paper_title|lower }}">
 <a class="proj{{ ' open' if open }}" href="/strategies/{{ i.id }}" title="{{ i.name }}">
   <span class="nm mono">{{ i.id }}</span>
   <span class="st">{{ track(i.marks, i.label) }}<span class="word{{ ' ' ~ i.tone if i.tone }}">{{ i.word }}</span></span>
@@ -18,7 +18,7 @@
   {% if i.latest_run %}<a href="/runs/{{ i.latest_run }}" {% if side.page == 'result' %}aria-current="page"{% endif %}>Latest result</a>{% endif %}
   {% if i.n_runs > 1 %}<a href="/runs/compare?strategy={{ i.id }}" {% if side.page == 'compare' %}aria-current="page"{% endif %}>Compare</a>{% endif %}
   <a href="/reports?strategy={{ i.id }}" {% if side.page == 'reports' %}aria-current="page"{% endif %}>Validation reports<span class="n">{{ i.n_reports }}</span></a>
-  {% if i.report and not i.promoted %}<a href="/reports/{{ i.report }}/promote" {% if side.page == 'gate1' %}aria-current="page"{% endif %}>Gate 1 review</a>{% endif %}
+  {% if i.report and not i.promoted and i.stage != 'Rejected' %}<a href="/reports/{{ i.report }}/promote" {% if side.page == 'gate1' %}aria-current="page"{% endif %}>Gate 1 review</a>{% endif %}
   <a href="/strategies/{{ i.id }}/sessions" {% if side.page == 'sessions' %}aria-current="page"{% endif %}>Sessions<span class="n">{{ i.n_sessions }}</span></a>
   <a href="/strategies/{{ i.id }}#decisions">Decisions<span class="n">{{ i.n_decisions }}</span></a>
 </div>

@@ -42,21 +42,21 @@
         </select>
         <button class="btn btn-small" type="submit">Set</button>
       </form>
-      <details>
+      <details id="reject"{% if reject_open %} open{% endif %}>
         <summary>Reject…</summary>
         <form method="post" action="/papers/{{ paper.id }}/status">
           <input type="hidden" name="action" value="reject">
-          <label class="field"><span>Reason (required, kept in the history)</span><textarea name="reason" rows="2" required></textarea></label>
+          <label class="field"><span>Reason (required, kept in the history)</span><textarea name="reason" rows="{{ 4 if reject_reason else 2 }}" required{% if reject_open %} autofocus{% endif %}>{{ reject_reason }}</textarea></label>
           <button class="btn btn-small btn-danger" type="submit">Reject paper</button>
         </form>
       </details>
     {% else %}
       <span class="small faint">Set by the platform from here on.</span>
-      <details>
+      <details id="reject"{% if reject_open %} open{% endif %}>
         <summary>Reject…</summary>
         <form method="post" action="/papers/{{ paper.id }}/status">
           <input type="hidden" name="action" value="reject">
-          <label class="field"><span>Reason (required)</span><textarea name="reason" rows="2" required></textarea></label>
+          <label class="field"><span>Reason (required)</span><textarea name="reason" rows="{{ 4 if reject_reason else 2 }}" required{% if reject_open %} autofocus{% endif %}>{{ reject_reason }}</textarea></label>
           <button class="btn btn-small btn-danger" type="submit">Reject paper</button>
         </form>
       </details>

@@ -20,8 +20,11 @@
       <tr>
         <td class="mono">{% if v.status == 'ok' %}<a href="/reports/{{ v.id }}">{{ v.id }}</a>{% else %}<a href="/validations/{{ v.id }}">{{ v.id }}</a>{% endif %}</td>
         <td><a class="mono" href="/reports?strategy={{ v.strategy }}">{{ v.strategy }}</a></td>
-        <td>{% if v.status == 'ok' and v.result %}<span class="mono">{{ v.result.passed }} of {{ v.result.of }}</span> pass rules{% elif v.status == 'running' %}Running{% else %}<span class="note-warn">Failed</span>{% endif %}
-          {% if v.gate_eligible and v.status == 'ok' %} <span class="tag">COUNTS</span>{% endif %}
+        <td>{% if v.status == 'ok' and v.result %}{% set bad = failed_tests(v.result, 'fail') %}{% set part = failed_tests(v.result, 'partial') -%}
+          {{ badge(bad|length ~ ' failed', 'bad', 'x') if bad else badge(part|length ~ ' partial', 'warn', 'warn') if part else badge('None failed', 'good', 'check') }} <span class="nowrap"><span class="mono">{{ v.result.passed }} of {{ v.result.of }}</span> pass rules met</span>
+          {% if bad or part %}<div class="small muted">{% if bad %}Failed: {{ bad|join(', ') }}{% endif %}{% if part %}{{ '. ' if bad }}Partial: {{ part|join(', ') }}{% endif %}</div>{% endif %}
+          {% elif v.status == 'running' %}{{ 'Not finished' if v.id in unfinished else 'Running' }}{% else %}<span class="note-warn">Stopped with an error</span>{% endif %}
+          {% if v.gate_eligible and v.status == 'ok' %}<div class="small muted">Full validation on real data</div>{% endif %}
           {% if v.id in standing %} {{ badge('Promoted on it', 'paper') }}{% endif %}</td>
         <td>{% if v.synthetic %}<span class="tag tag-synthetic">SYNTHETIC</span>{% else %}Real{% endif %}{% if v.demo %} <span class="tag tag-warn">DEMO</span>{% endif %}{% if v.quick %} <span class="tag tag-warn">QUICK</span>{% endif %}</td>
         <td class="mono">v{{ v.gates_version }}</td>

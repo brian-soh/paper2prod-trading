@@ -14,6 +14,7 @@ from typing import Any
 
 from paper2prod.backtest.chart import ChartError, load_frames
 from paper2prod.backtest.runs import Run
+from paper2prod.web.result import a_year
 
 MOST = 3
 LETTERS = "ABC"
@@ -80,6 +81,18 @@ def _settings(run: Run) -> dict[str, str]:
     }
 
 
+def telling_settings(runs_by: dict[str, list[Run]]) -> dict[str, str]:
+    """For each run, the settings that tell it apart from the same strategy's other runs: those
+    whose values differ, or that another run doesn't have."""
+    out = {}
+    for runs in runs_by.values():
+        names = dict.fromkeys(k for r in runs for k in r.params)
+        telling = [k for k in names if len({str(r.params.get(k, "\0")) for r in runs}) > 1]
+        for r in runs:
+            out[r.id] = ", ".join(f"{k}={r.params[k]}" for k in telling if k in r.params)
+    return out
+
+
 def _blocker(runs: list[Run]) -> str | None:
     if len({r.synthetic for r in runs}) > 1:
         return "one ran on real data and another on synthetic data"
@@ -97,7 +110,7 @@ def _pts(d: float) -> str:
 
 
 def _figures(c: Comparison, comparable: bool) -> None:
-    ms = [r.metrics or {} for r in c.runs]
+    ms = [(r.metrics or {}) | {"a_year": a_year(r.metrics)} for r in c.runs]
     money = len({r.currency for r in c.runs}) == 1
     base = ms[c.base]
 
@@ -128,6 +141,14 @@ def _figures(c: Comparison, comparable: bool) -> None:
         lambda d: f"{d:+.2f}",
     )
     row(c.result, "Return", "total_return", lambda v, _: _pct(v), _pts)
+    if any(m["a_year"] is not None for m in ms):
+        row(
+            c.result,
+            "Return a year",
+            "a_year",
+            lambda v, _: "under a year" if v is None else _pct(v),
+            _pts,
+        )
     row(c.result, "Max drawdown", "max_drawdown", lambda v, _: _pct(v), _pts)
     row(c.result, "Ending equity", "ending_equity", cash, in_money)
     row(c.result, "Sessions", "sessions", number, count)

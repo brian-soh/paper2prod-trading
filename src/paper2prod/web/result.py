@@ -2,25 +2,28 @@
 and what to check before trusting the numbers.
 
 Read-only, from the files the run saved. The metrics themselves are never recomputed: a trade's
-result comes from the same ``round_trips`` the run's metrics were made with.
+result comes from the same ``round_trips`` the run's metrics were made with, and the returns by
+year and month come from its saved daily equity.
 """
 
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from paper2prod.backtest.metrics import round_trips
+from paper2prod.backtest.metrics import TRADING_DAYS, round_trips
 from paper2prod.backtest.runs import Run
 
 ZERO = Decimal(0)
+SHORTEST_YEAR = 250  # sessions in the shortest calendar years, such as 2023 and 2025
 NS = 1_000_000_000
 PER_PAGE = 100
 TABS = ("trades", "orders", "session", "logs", "figures", "code")
+SORTS = {"": "Newest first", "wins": "Biggest wins first", "losses": "Biggest losses first"}
 _MONEY = ("price", "value", "commission", "sell_fees", "odd_lot", "spread", "total_cost")
 
 
@@ -155,6 +158,144 @@ def trades_of(fills: list[dict[str, Any]]) -> list[Trade]:
     return out[::-1]
 
 
+def sorted_trades(trades: list[Trade], by: str) -> list[Trade]:
+    """In the order asked for; trades with the same result stay newest first."""
+    if by not in ("wins", "losses"):
+        return trades
+    return sorted(trades, key=lambda t: -t.pnl if by == "wins" else t.pnl)
+
+
+@dataclass
+class TradeFigures:
+    wins: int
+    losses: int
+    avg_win: Decimal | None
+    avg_loss: Decimal | None
+    avg_win_bps: float | None
+    avg_loss_bps: float | None
+    profit_factor: Decimal | None  # None when no trade lost
+    best: Trade
+    worst: Trade
+    losing_streak: int
+    held: str
+
+
+def _mean(values: list):
+    return sum(values[1:], values[0]) / len(values) if values else None
+
+
+def _held(t: timedelta) -> str:
+    minutes = round(t.total_seconds() / 60)
+    if minutes < 60:
+        return f"{minutes} min" if minutes else "under a minute"
+    if minutes < 24 * 60:
+        return f"{minutes // 60} h {minutes % 60} min"
+    return f"{minutes / 1440:.1f} days"
+
+
+def trade_figures(trades: list[Trade]) -> TradeFigures | None:
+    """What the win rate alone doesn't say: how large the wins and losses were."""
+    if not trades:
+        return None
+    won, lost = [t for t in trades if t.pnl > 0], [t for t in trades if t.pnl < 0]
+    gross_loss = -sum((t.pnl for t in lost), ZERO)
+    streak = longest = 0
+    for t in reversed(trades):  # oldest first
+        streak = streak + 1 if t.pnl < 0 else 0
+        longest = max(longest, streak)
+    return TradeFigures(
+        wins=len(won),
+        losses=len(lost),
+        avg_win=_mean([t.pnl for t in won]),
+        avg_loss=_mean([t.pnl for t in lost]),
+        avg_win_bps=_mean([t.bps for t in won if t.bps is not None]),
+        avg_loss_bps=_mean([t.bps for t in lost if t.bps is not None]),
+        profit_factor=sum((t.pnl for t in won), ZERO) / gross_loss if gross_loss else None,
+        best=max(trades, key=lambda t: t.pnl),
+        worst=min(trades, key=lambda t: t.pnl),
+        losing_streak=longest,
+        held=_held(_mean([t.left - t.entered for t in trades])),
+    )
+
+
+def annual(total: float | None, sessions: int | None) -> float | None:
+    """A whole run's return as a rate a year, compounded. The Gate 1 report uses this one too."""
+    if total is None or not sessions or total <= -1:
+        return None
+    return (1 + total) ** (TRADING_DAYS / sessions) - 1
+
+
+def a_year(metrics: dict[str, Any] | None) -> float | None:
+    """The rate a year, for a run of a year or more. From a few weeks it would only mislead."""
+    m = metrics or {}
+    n = m.get("sessions") or 0
+    return annual(m.get("total_return"), n) if n >= SHORTEST_YEAR else None
+
+
+@dataclass
+class Year:
+    year: int
+    total: float | None
+    part: str  # "" for a whole year, else the dates it covers: "from May 1"
+    months: list[float | None]  # January first; None where the run has no day
+
+
+def _date(day: str) -> str:
+    d = date.fromisoformat(day)
+    return f"{d:%b} {d.day}"
+
+
+def years_of(daily, starting_cash: str) -> list[Year]:
+    """The return of each calendar year and month, from the equity at the end of each day."""
+    days = [str(d)[:10] for d in daily.get("session", [])]
+    equity = zip(days, daily.get("equity", []), strict=True)
+    ends = {(int(d[:4]), int(d[5:7])): float(e) for d, e in equity}  # each month's last day
+    out, before = [], float(starting_cash)
+    for year in sorted({y for y, _ in ends}):
+        opened, months = before, [None] * 12
+        for m in range(12):
+            if (year, m + 1) in ends:
+                now = ends[year, m + 1]
+                months[m] = now / before - 1 if before > 0 else None
+                before = now
+        # A year that only misses the holidays at either end is a whole one.
+        part = []
+        if days[0][:4] == str(year) and days[0][5:] > "01-07":
+            part.append(f"from {_date(days[0])}")
+        if days[-1][:4] == str(year) and days[-1][5:] < "12-24":
+            part.append(f"to {_date(days[-1])}")
+        out.append(Year(year, before / opened - 1 if opened > 0 else None, " ".join(part), months))
+    return out
+
+
+_SAME = (
+    *("strategy", "symbol", "code_hash", "params", "start", "end", "snapshot_id", "synthetic"),
+    *("starting_cash", "currency", "replication_mode", "bars_only"),
+    *("git_commit", "git_diff_hash", "nautilus_version"),  # the platform's own code
+)
+
+
+def cost_levels(run: Run, runs: list[Run]) -> list[Run]:
+    """This run and its twins at the other cost levels, cheapest first: everything else the same,
+    the newest where a level has several. Empty when it has no twin, or no results of its own."""
+    if run.status != "ok" or not run.metrics:
+        return []
+
+    def key(r: Run) -> list:
+        # The risk layer's warning carries the hash of the limits it used.
+        limits = next((w for w in r.warnings if "RISK LAYER ON" in w), None)
+        return [*(getattr(r, k) for k in _SAME), limits]
+
+    same = [r for r in runs if r.status == "ok" and r.metrics and key(r) == key(run)]
+    # Two versions of costs.yaml are two different sets of costs. Level "none" uses neither.
+    costs = run.costs_hash or next((r.costs_hash for r in same if r.costs_hash), None)
+    same = [r for r in same if r.costs_hash in (None, costs) and r.cost_level != run.cost_level]
+    out = [next((r for r in same if r.cost_level == lv), None) for lv in ("none", "1x", "2x")]
+    twins = [r for r in out if r is not None]
+    order = ("none", "1x", "2x").index
+    return sorted([*twins, run], key=lambda r: order(r.cost_level)) if twins else []
+
+
 def orders_of(fills: list[dict[str, Any]]) -> list[Order]:
     """Every order that filled, newest first; an order filled in parts is one line."""
     by_order: dict[Any, list[dict[str, Any]]] = {}
@@ -204,9 +345,9 @@ def _count(n: int, word: str) -> str:
     return f"{n:,} {word}{'' if n == 1 else 's'}"
 
 
-def checks(run: Run, *, n_trials: int | None, validation=None) -> list[Check]:
+def checks(run: Run, *, n_trials: int | None, validation=None, made_by=None) -> list[Check]:
     """What to know before trusting the numbers, problems first. Every warning the run recorded
-    is here too, word for word."""
+    is here too, word for word. ``validation`` judged this run; ``made_by`` only ran it."""
     out: list[Check] = []
     m = run.metrics or {}
     fx = run.asset_class == "fx"
@@ -247,6 +388,9 @@ def checks(run: Run, *, n_trials: int | None, validation=None) -> list[Check]:
                 f"{r.get('passed')} of {r.get('of')} rules met",
             )
         )
+    elif made_by is not None:
+        text = "A Gate 1 validation made this run, but judged another one:"
+        out.append(Check("info", text, f"/validations/{made_by.id}", "that validation"))
     return out
 
 

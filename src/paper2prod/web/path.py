@@ -16,6 +16,15 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from paper2prod.web.latest import (
+    clock,
+    cost_words,
+    finished_validation,
+    headline_run,
+    running_validation,
+    shuffles,
+    unfinished_validations,
+)
 from paper2prod.web.pipeline import TEST_NAMES, _num, _plural, paper_label
 from paper2prod.web.workspace import FX, NodeFiles, Workspace
 
@@ -43,7 +52,7 @@ class Step:
 class Need:
     """What has to happen next, and who does it."""
 
-    who: str  # Only you | Run a command | Your config | Wait | Not built
+    who: str  # Only you | Run a command | Your config | Wait | Rejected | Not built
     icon: str
     title: str
     why: str
@@ -78,6 +87,41 @@ def failed_tests(result: dict[str, Any] | None, *states: str) -> list[str]:
     return [TEST_NAMES.get(k, k) for k, c in cards.items() if c.get("state") in states]
 
 
+def failed_rules(ws: Workspace, paper_id: str) -> str:
+    """The rules this paper's strategies failed, as a first draft of why it is rejected."""
+    out = []
+    for sid, found in sorted(ws.found.items()):
+        done = _standing(ws, sid) if found.definition.paper_id == paper_id else None
+        cards = done.result.get("tests", {}) if done and done.gate_eligible else {}
+        bad = [
+            f"{TEST_NAMES.get(k, k)}: {c.get('result')}"
+            for k, c in cards.items()
+            if c.get("state") == "fail"
+        ]
+        if bad:
+            out.append(f"{sid} failed {_plural(len(bad), 'rule')}. {'. '.join(bad)}")
+    return "\n".join(out)
+
+
+def validate_again(ws: Workspace, sid: str, rv) -> str | None:
+    """The command that answers a refusal, when what refuses is that the code has changed since
+    the validation. None when a rule failed: running the same tests again is not the answer. None
+    for an older validation too: the newest one may already have run on today's code."""
+    from paper2prod.backtest.strategies import code_hash, platform_changed_since
+
+    if sid not in ws.found or not rv.pin or failed_tests(rv.validation.result, "fail"):
+        return None
+    if rv.validation.id != ws.items[sid].report:
+        return None
+    commit = rv.pin.get("git_commit")
+    changed = (
+        code_hash(ws.found[sid].folder) != rv.pin.get("code_hash")
+        or rv.validation.result.get("platform_dirty")
+        or (commit and platform_changed_since(ws.paths.base, commit))
+    )
+    return f"uv run p2p validate run {sid}" if changed else None
+
+
 def _day(value: datetime | str | None, tz) -> str:
     if not value:
         return ""
@@ -94,7 +138,7 @@ def _became(paper, *statuses: str) -> datetime | None:
 def _standing(ws: Workspace, sid: str):
     """The finished validation that counts: a promotion stands on its own, not on a newer one."""
     vals = ws.vals_by.get(sid, [])
-    finished = next((v for v in vals if v.status == "ok" and v.result), None)
+    finished = finished_validation(vals)
     if sid in ws.active:
         wanted = ws.active[sid].get("validation_id")
         finished = next((v for v in vals if v.id == wanted), finished)
@@ -104,7 +148,6 @@ def _standing(ws: Workspace, sid: str):
 def need(ws: Workspace, sid: str) -> Need:
     """The one next thing for one strategy, and who does it."""
     d = ws.found[sid].definition
-    ok = [r for r in ws.runs_by.get(sid, []) if r.status == "ok"]
     return _need(
         ws,
         sid,
@@ -113,7 +156,7 @@ def need(ws: Workspace, sid: str) -> Need:
         ws.paper_by_id.get(d.paper_id),
         ws.active.get(sid),
         ws.node_of(sid),
-        ok,
+        ws.runs_by.get(sid, []),
         ws.vals_by.get(sid, []),
         _standing(ws, sid),
     )
@@ -127,18 +170,19 @@ def path(ws: Workspace, sid: str) -> dict[str, Any]:
     prom = ws.active.get(sid)
     node = ws.node_of(sid)
     runs = ws.runs_by.get(sid, [])
-    ok = [r for r in runs if r.status == "ok"]
     vals = ws.vals_by.get(sid, [])
     finished = _standing(ws, sid)
+    # Nothing more happens to a rejected paper's strategy, unless its promotion still stands.
+    closed = prom is None and paper is not None and paper.status == "rejected"
     sessions = ws.sessions(sid)
     # Gate 2's rule counts sessions that sent paper orders. How many there are, never a verdict.
     order_sessions = [s for s in sessions if s.mode == ORDERS]
 
     steps: list[Step] = [_paper_step(ws, d, paper), _spec_step(ws, paper)]
     steps.append(_code_step(ws, sid, prom, finished))
-    steps.append(_backtest_step(ws, d, runs, ok))
-    steps.append(_validation_step(ws, vals, finished, item))
-    steps.append(_gate1_step(ws, prom, finished, d))
+    steps.append(_backtest_step(ws, d, runs, vals, closed))
+    steps.append(_validation_step(ws, vals, finished, closed))
+    steps.append(_gate1_step(ws, prom, finished, d, closed))
     steps += _node_steps(ws, item, prom, node, sessions, order_sessions)
     steps += _later_steps(node)
     return {
@@ -155,6 +199,11 @@ def path(ws: Workspace, sid: str) -> dict[str, Any]:
         "sessions": sessions,
         "order_sessions": len(order_sessions),
         "warnings": _warnings(ws, sid, paper, prom, vals),
+        "unfinished": [
+            (v.id, shuffles(v, ws.validations_dir, ws.tz)) for v in unfinished_validations(vals)
+        ],
+        "closed": closed,
+        "reject": _reject(paper) if paper is not None and prom is None and not closed else None,
         "pinned": _pinned(prom),
         "today": config_today(ws, sid, prom),
         "decisions": ws.decisions(sid),
@@ -192,6 +241,10 @@ def _spec_step(ws, paper) -> Step:
     if check is None:
         return Step("Spec", "Can't be read", "bad", "Unreadable", "Its spec.yaml can't be read")
     text = f"{filled} of 5 fields. {check.summary()}"
+    if paper.status == "rejected":  # finished with, so it is judged as it was left
+        if check.ok:
+            return Step("Spec", "Passed", "ok", "Passed", text, link=link)
+        return Step("Spec", "Not finished", "todo", f"{filled} of 5", text, link=link)
     written = paper.status in ("spec_written", "backtested", "paper_trading", "live")
     if written and check.ok:
         when = _day(_became(paper, "spec_written"), ws.tz)
@@ -226,22 +279,30 @@ def _code_step(ws, sid, prom, finished) -> Step:
     )
 
 
-def _backtest_step(ws, d, runs, ok) -> Step:
+def _backtest_step(ws, d, runs, vals, closed) -> Step:
     from paper2prod.web.result import variants_tried
 
     if not runs:
+        if closed:
+            return _stopped("Backtest", "Never run")
         return Step("Backtest", "To do", "todo", "No runs", "No runs yet")
     failed = sum(1 for r in runs if r.status == "failed")
     text = f"{_plural(len(runs), 'run')}, {failed or 'none'} failed"
     link = (f"/runs?strategy={runs[0].strategy}", "All runs")
     when = _day(runs[0].created_at, ws.tz)
-    if not ok:
+    latest = headline_run(runs, vals)
+    if latest is None and runs[0].status == "running":
+        text += f". The newest started {clock(runs[0].created_at, ws.tz)} and hasn't finished"
+        return Step("Backtest", "Not finished", "now", "Started", text, when, link=link)
+    if latest is None:
         return Step("Backtest", "Failed", "bad", "Failed", text, when, link=link)
-    latest = ok[0]
     tried = variants_tried(latest, runs, len(d.variants()))
     if tried:
         text += f". {_plural(tried, 'variant')} tried"
-    text += f". Latest Sharpe {_num((latest.metrics or {}).get('sharpe'))}"
+    sharpe = _num((latest.metrics or {}).get("sharpe"))
+    text += f". Latest Sharpe {sharpe}, {cost_words(latest.cost_level)}"
+    if latest.replication_mode:
+        text += ", for the paper's own version, the only one run"
     if latest.synthetic:
         text += " on synthetic data"
     return Step(
@@ -255,10 +316,14 @@ def _backtest_step(ws, d, runs, ok) -> Step:
     )
 
 
-def _validation_step(ws, vals, finished, item) -> Step:
-    running = next((v for v in vals if v.status == "running"), None)
+def _stopped(name: str, text: str) -> Step:
+    return Step(name, "Stopped", "lock", "Stopped", f"{text}. Its paper is rejected")
+
+
+def _validation_step(ws, vals, finished, closed) -> Step:
+    running = running_validation(vals)
     if running is not None:
-        done = f"{running.permutations_done} of {running.n_permutations} shuffles"
+        done = shuffles(running, ws.validations_dir, ws.tz)
         text = f"{done}. An interrupted validation stays here until you carry on with it"
         link = (f"/validations/{running.id}", "Progress")
         return Step("Validation", "Running", "now", "Running", text, link=link)
@@ -269,6 +334,8 @@ def _validation_step(ws, vals, finished, item) -> Step:
             return Step(
                 "Validation", "Stopped", "bad", "Stopped", "It didn't finish", when, link=link
             )
+        if closed:
+            return _stopped("Validation", "Never run")
         return Step("Validation", "To do", "todo", "To do", "Not run yet")
     r = finished.result
     bad, part = failed_tests(r, "fail"), failed_tests(r, "partial")
@@ -296,7 +363,7 @@ def _validation_step(ws, vals, finished, item) -> Step:
     )
 
 
-def _gate1_step(ws, prom, finished, d) -> Step:
+def _gate1_step(ws, prom, finished, d, closed) -> Step:
     if prom is not None:
         report = prom.get("validation_id")
         return Step(
@@ -312,6 +379,9 @@ def _gate1_step(ws, prom, finished, d) -> Step:
         return Step("Gate 1", "Unknown", "bad", "Unknown", "The promotions log can't be trusted")
     if d.demo:
         return Step("Gate 1", "Never", "lock", "Demo", "A demo strategy can never be promoted")
+    if closed:
+        text = "Its paper is rejected, so a promotion would be refused"
+        return Step("Gate 1", "Closed", "lock", "Closed", text)
     if finished is None or not finished.gate_eligible:
         return Step(
             "Gate 1", "Locked", "lock", "Locked", "Needs a finished validation on real data"
@@ -520,7 +590,7 @@ def later_gates() -> dict[str, Any]:
 # --- what is needed next --------------------------------------------------------------------------
 
 
-def _need(ws, sid, item, d, paper, prom, node, ok, vals, finished) -> Need:
+def _need(ws, sid, item, d, paper, prom, node, runs, vals, finished) -> Need:
     """The one next thing. Checked in the order that decides it: a broken log first, then the
     furthest step the strategy has reached."""
     if ws.log_problem:
@@ -536,11 +606,14 @@ def _need(ws, sid, item, d, paper, prom, node, ok, vals, finished) -> Need:
     if prom is not None:
         return need_on_paper(ws, sid, item, paper, node)
     if paper is not None and paper.status == "rejected":
+        last = paper.latest_rejection
+        on = f"You rejected it on {_day(last.at, ws.tz)}" if last else "You rejected it"
+        why = f"{on}: “{last.reason}”." if last and last.reason else f"{on}, with no reason given."
         return Need(
-            "Only you",
-            "user",
+            "Rejected",
+            "x",
             "Its paper is rejected",
-            "Nothing more happens to it. You can reopen the paper on its page.",
+            f"{why} Nothing more happens to it, unless you reopen the paper on its page.",
             "",
             links=[(f"/papers/{paper.id}", "Open the paper")],
         )
@@ -555,14 +628,14 @@ def _need(ws, sid, item, d, paper, prom, node, ok, vals, finished) -> Need:
             links=[("/papers/new", "Add a paper")],
         )
     spec = (f"/papers/{paper.id}?tab=spec", "Open the spec") if paper else ("", "")
-    running = next((v for v in vals if v.status == "running"), None)
+    running = running_validation(vals)
     if running is not None:
         return Need(
             "Wait",
             "clock",
             "A validation is running",
-            f"{running.permutations_done} of {running.n_permutations} shuffles are saved. If it "
-            "was interrupted, carry on with this command.",
+            f"{shuffles(running, ws.validations_dir, ws.tz)}. If it was interrupted, carry on "
+            "with this command. Don't run it while the validation is still going.",
             "",
             [f"uv run p2p validate run --resume {running.id}"],
             [(f"/validations/{running.id}", "Progress")],
@@ -578,13 +651,25 @@ def _need(ws, sid, item, d, paper, prom, node, ok, vals, finished) -> Need:
             "before that, but the paper can't move on.",
             links=[spec],
         )
-    if not ok:
+    first = [f"uv run p2p backtest run {sid}"]
+    if not any(r.status == "ok" and not r.replication_mode for r in runs):
+        if runs and runs[0].status == "running":
+            return Need(
+                "Wait",
+                "clock",
+                f"A backtest started {clock(runs[0].created_at, ws.tz)} hasn't finished",
+                "If it was stopped, run it again with this command. Don't run it while the first "
+                "one is still going.",
+                "",
+                first,
+                [(f"/runs/{runs[0].id}", "Open the run")],
+            )
         return Need(
             "Run a command",
             "term",
             "Run its first backtest",
             "A run on real data that finishes moves it to Backtest.",
-            commands=[f"uv run p2p backtest run {sid}"],
+            commands=first,
         )
     if d.demo:
         return Need(
@@ -613,11 +698,16 @@ def _need(ws, sid, item, d, paper, prom, node, ok, vals, finished) -> Need:
     )
 
 
+def _reject(paper) -> str:
+    """The paper's page with the reject form open. Nothing is rejected until it is sent."""
+    return f"/papers/{paper.id}?reject=1#reject"
+
+
 def _need_gate1(paper, finished, spec) -> Need:
     r = finished.result
     bad, part = failed_tests(r, "fail"), failed_tests(r, "partial")
     review = (f"/reports/{finished.id}/promote", "Open the Gate 1 review")
-    reject = (f"/papers/{paper.id}", "Reject the paper…")
+    reject = (_reject(paper), "Reject the paper…")
     met = f"{r.get('passed')} of {r.get('of')} rules are met"
     if bad:
         what = "rule" if len(bad) == 1 else "rules"
@@ -752,7 +842,7 @@ def _warnings(ws, sid, paper, prom, vals) -> list[str]:
                 "is promoted. The promotions log is what counts."
             )
         return out
-    if any(v.status == "running" for v in vals):
+    if running_validation(vals) is not None:
         out.append(
             "It is being validated again. Its promotion still stands, on the earlier validation."
         )

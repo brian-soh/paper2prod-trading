@@ -323,7 +323,7 @@ def test_app_review_promote_pipeline_and_revoke(proj, vid, monkeypatch):
     monkeypatch.setenv("P2P_CONFIG_DIR", str(config_dir(proj)))
     client = TestClient(create_app(settings(proj), allowed_hosts={"testserver"}, base_dir=proj))
     page = client.get(f"/reports/{vid}/promote").text
-    assert "Move" in page and "to paper trading" in page and "Promote to paper trading" in page
+    assert "Gate 1 review" in page and "Promote to paper trading" in page
     assert "can&#39;t be promoted" not in page and "This can't be promoted" not in page
     report = client.get(f"/reports/{vid}").text.split("<main")[1]  # the sidebar links to it too
     assert report.count(f'href="/reports/{vid}/promote"') == 1

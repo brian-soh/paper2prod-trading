@@ -38,6 +38,8 @@ PHASE_ALLOWANCE_SECONDS = 300  # a node that is starting up or shutting down doe
 CLOCK_SLACK_SECONDS = 5  # a heartbeat this far ahead of our clock is still "now"
 PROBE_SECONDS = 2  # the gateway port is probed at most this often
 KILL_REPORT_SECONDS = 60  # a kill started from here should have left its report by now
+KILL_RECENT_SECONDS = 600  # for this long, a kill's result comes before the form
+ALERTER_SECONDS = 60  # it saves on every pass, about once a second; a slow send may delay one
 MINUS = chr(0x2212)  # a real minus sign, not a hyphen
 
 # What Ops takes over from the Paper view, for the band, the sidebar and the header.
@@ -212,15 +214,16 @@ class Reader:
         for name, state, seen in rows:
             shadow = bool(seen) and seen.get("mode") == "shadow"
             if state not in ("live", "stale"):
-                mode, shadow = "no session open", False
+                mode, short, shadow = "no session open", "no session open", False
             elif not seen:
-                mode, shadow = "no figures yet", False
+                mode, short, shadow = "no figures yet", "no figures yet", False
             elif shadow:
-                mode = "SHADOW: nothing is sent to IBKR; fills are simulated"
+                mode, short = "SHADOW: nothing is sent to IBKR; fills are simulated", "SHADOW"
             else:
                 mode = "orders go to the paper account. Paper fills are simulated by IBKR"
-            silent = state == "stale"
-            out.append({"name": name, "mode": mode, "shadow": shadow, "silent": silent})
+                short = "paper orders"
+            row = {"name": name, "mode": mode, "short": short, "shadow": shadow}
+            out.append(row | {"silent": state == "stale"})
         return out
 
     def _risk(self) -> RiskConfig | None:
@@ -320,6 +323,42 @@ class Reader:
             # The last session never reached its close, and it wasn't today: the node died.
             "unclosed": session if state.get("closed") is False and not open_now else None,
         }
+
+    def _open_nodes(self) -> dict[str, str]:
+        """Each node's status by name, whatever its files hold."""
+        try:
+            stock = self._status(self.now())["status"]
+        except Exception:
+            stock = "stale"
+        return {"stock": stock, "forex": self._forex_state()}
+
+    def unreached(self) -> dict[str, str]:
+        """The nodes a command can't reach now, and why: "silent" (its session is open but it
+        doesn't answer) or "idle" (no session open). A node that never ran here isn't named."""
+        why = {"stale": "silent", "closed": "idle"}
+        return {n: why[s] for n, s in self._open_nodes().items() if s in why}
+
+    def stamp(self, when: datetime | str | None) -> str:
+        """A time to the second, with its date when that isn't today."""
+        full = self.clock(when, "%b %-d %H:%M:%S")
+        today = self.clock(self.now(), "%b %-d ")
+        return full.removeprefix(today)
+
+    def _alerter(self) -> dict[str, Any]:
+        """Whether the alerter is running. It is a program of its own, and without it nothing
+        reaches the phone, not even that a node died: while a session is open, that is a fault."""
+        saved = _read(self.root / "alerts" / "state.json")
+        age = self._age((saved or {}).get("last_pass"), self.now())
+        running = age is not None and abs(age) <= ALERTER_SECONDS
+        if running:
+            label = "running"
+        elif saved is None:
+            label = "never started"
+        else:
+            label = f"stopped {ago(age)} ago" if age is not None and age > 0 else "not running"
+        session = any(s in ("live", "stale") for s in self._open_nodes().values())
+        tone = "good" if running else "critical" if session else "muted"
+        return {"running": running, "label": label, "tone": tone}
 
     def node_is_live(self) -> bool:
         try:
@@ -443,10 +482,21 @@ class Reader:
                     "until you clear it on the laptop."
                 )
                 out.append({"text": text, "href": "/ops#fx", "link": "See the command"})
+        alerter = self._alerter()
+        if alerter["tone"] == "critical":
+            text = f"The phone alerter isn't running ({alerter['label']}), so no alert reaches "
+            text += "your phone. Start it on the laptop."
+            out.append({"text": text, "href": "/ops#alerts-cmds", "link": "See the command"})
         alerts = (_read(self.root / "alerts" / "state.json") or {}).get("open")
         if isinstance(alerts, dict) and alerts:
-            many = "alert is" if len(alerts) == 1 else "alerts are"
-            text = f"{len(alerts)} critical {many} repeating on your phone until you acknowledge."
+            n, one = len(alerts), len(alerts) == 1
+            if alerter["running"]:
+                many = "alert is" if one else "alerts are"
+                text = f"{n} critical {many} repeating on your phone until you acknowledge."
+            else:
+                many = "alert was" if one else "alerts were"
+                text = f"{n} critical {many} open when the alerter stopped, so your phone no "
+                text += "longer repeats " + ("it." if one else "them.")
             out.append({"text": text, "href": "/ops#al", "link": "Acknowledge"})
         return out
 
@@ -590,6 +640,7 @@ class Reader:
             "flatten": self.clock(snap.get("flatten"), "%a %H:%M"),
             "close": self.clock(snap.get("close"), "%a %H:%M"),
             "halted": snap.get("halted"),
+            "over": view["status"] == "closed" and self._session_over(st["session"], self.fx_dirs),
             "flat": snap.get("flat") is True,
             "tiles": [
                 {
@@ -668,9 +719,11 @@ class Reader:
                 "heartbeat": {"label": "unreadable", "tone": "critical"},
                 "gateway": {"label": "not checked", "tone": "muted"},
                 "data": {"label": "unknown", "tone": "muted"},
+                "alerts": self._alerter(),
             },
             "session": self._session(now, None, self.calendar.to_exchange(now).date()),
             "halted": None,
+            "over": False,
             "killed": False,
             "unclosed": None,
             "tiles": [],
@@ -713,9 +766,13 @@ class Reader:
             ),
             "stale_after": limit,
             "stale": None,
-            "health": self._health(status, beat_age, snap, st["phase"]) | self._fx_health(),
+            "health": self._health(status, beat_age, snap, st["phase"])
+            | self._fx_health()
+            | {"alerts": self._alerter()},
             "session": self._session(now, snap, today),
             "halted": halted,
+            # The last session's halt stays on record after the close, when it blocks nothing.
+            "over": status == "closed" and self._session_over(session, self.dirs),
             "killed": bool((snap or {}).get("killed")),
             "unclosed": st["unclosed"],
             "tiles": self._tiles(snap, None if same_day else session),
@@ -1152,11 +1209,13 @@ class Reader:
             except OSError:
                 tail = []
         return {
-            "at": self.clock(started.get("at"), "%H:%M:%S"),
+            "at": self.stamp(started.get("at")),
             "ago": ago(age),
             "reported": reported,
             "waiting": not reported and age <= KILL_REPORT_SECONDS,
             "failed": not reported and age > KILL_REPORT_SECONDS,
+            # The result comes before the form while it is what you are waiting for.
+            "first": not reported or age <= KILL_RECENT_SECONDS,
             "log": tail,
         }
 
@@ -1209,6 +1268,7 @@ class Reader:
                 "paused": [],
                 "autopaused": [],
                 "halt": None,
+                "last_halt": None,
             }
 
     def _ops(self) -> dict[str, Any]:
@@ -1300,7 +1360,7 @@ class Reader:
                     "ok": recon.ok,
                     "ran": recon.ran,
                     "blocking": recon.blocking,
-                    "cleared": recon.cleared,
+                    "cleared": self._cleared(recon.cleared),
                     "rows": [
                         {k: masked(x) if isinstance(x, str) else x for k, x in vars(r).items()}
                         for r in recon.rows
@@ -1311,10 +1371,66 @@ class Reader:
                 else None
             ),
             "chain": chain,
-            "paused": sorted((state.get("paused") or {}).items()),
-            "autopaused": sorted((state.get("autopaused") or {}).items()),
-            "halt": state.get("halt"),
+            "paused": [
+                (sid, self._why(why)) for sid, why in sorted((state.get("paused") or {}).items())
+            ],
+            "autopaused": [
+                (sid, self._why(why))
+                for sid, why in sorted((state.get("autopaused") or {}).items())
+            ],
+            **self._halts(dirs, state),
         }
+
+    def _halts(self, dirs: NodeDirs, state: dict[str, Any]) -> dict[str, Any]:
+        """The halt in force, if any, and otherwise the last one. A halt covers one session, but
+        the node keeps its record: once that session is over it blocks nothing. One recorded while
+        the node was stopped is for the next start, so it counts before its session has begun."""
+        now = self.now()
+        st = self._fx_status(now) if dirs is self.fx_dirs else self._status(now)
+        halt = state.get("halt")
+        mine = isinstance(halt, dict) and halt.get("session") == st["session"]
+        reason = (st["snap"] or {}).get("halted")
+        if st["status"] in ("live", "stale") and (mine or reason):
+            return {"halt": self._why(halt if mine else {"reason": reason}), "last_halt": None}
+        if isinstance(halt, dict) and not self._session_over(halt.get("session"), dirs):
+            return {"halt": self._why(halt), "last_halt": None}
+        return {"halt": None, "last_halt": self._why(halt) if halt else None}
+
+    def _session_over(self, session: Any, dirs: NodeDirs) -> bool:
+        """Whether a node's session has reached its close. When that can't be told, no: a block
+        is never called over on a guess."""
+        try:
+            cal = self.calendar
+            if dirs is self.fx_dirs:
+                from paper2prod.fx.calendar import FxCalendar
+
+                cal = FxCalendar.from_settings(self.settings)
+            return self.now() >= cal.open_close(date.fromisoformat(str(session)))[1]
+        except Exception:
+            return False
+
+    def _why(self, record: Any) -> list[dict[str, str]]:
+        """A halt's or a pause's record as the node wrote it, in words and your own time."""
+        if not isinstance(record, dict):
+            return [{"k": "", "v": str(record)}]
+        words = {"at": "since", "depth": "drawdown", "band": "auto-pause line"}
+        out = []
+        for key, value in record.items():
+            if value in (None, ""):
+                continue
+            text = masked(value)
+            if key == "at":
+                text = self.clock(value, "%b %-d %H:%M")
+            elif key in ("depth", "band"):
+                text = pct(value)
+            out.append({"k": words.get(key, str(key)), "v": str(text)})
+        return out
+
+    def _cleared(self, record: Any) -> dict[str, str] | None:
+        if not isinstance(record, dict):
+            return None
+        at = self.clock(record.get("at"), "%b %-d %H:%M")
+        return {"at": "" if at == "—" else at, "note": str(record.get("note") or "")}
 
     def _chain(
         self, session: str | None, state: dict[str, Any], dirs: NodeDirs | None = None

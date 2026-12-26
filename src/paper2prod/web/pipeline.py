@@ -14,13 +14,14 @@ Strategies of rejected papers leave the columns and are listed with the paper un
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from paper2prod.validation.run import TESTS
+from paper2prod.web.latest import clock, cost_words, headline_run, running_validation
+from paper2prod.web.result import variants_tried
 
 TEST_NAMES = {
     "replication": "Replication",
@@ -85,6 +86,7 @@ class Rejected:
     reason: str
     when: str
     strategies: list[str]
+    paper_id: str
 
 
 def _surname(author: str) -> str:
@@ -160,7 +162,6 @@ def build(
     vals_by: dict[str, list] = {}
     for v in validations:  # newest first
         vals_by.setdefault(v.strategy, []).append(v)
-    run_index = {r.id: r for r in runs}
 
     spec, code, backtest, paper_trading = [], [], [], []
     promotions = promotions or {}
@@ -191,10 +192,7 @@ def build(
             href=f"/runs?strategy={sid}",
             strategy_id=sid,
         )
-        distinct = {json.dumps(r.params, sort_keys=True) for r in ok}
-        card.variants = _plural(len(distinct), "variant")
-
-        running = next((v for v in vs if v.status == "running"), None)
+        running = running_validation(vs)
         finished = next((v for v in vs if v.status == "ok"), None)
         if running is not None:
             card.flag = (
@@ -215,9 +213,14 @@ def build(
             paper_trading.append(card)
             continue
         elif finished is not None and finished.gate_eligible:
-            card.flag, card.tone = "Ready for Gate 1", "ready"
-            card.href = f"/reports/{finished.id}"
             r = finished.result or {}
+            failed = sum(1 for c in r.get("tests", {}).values() if c["state"] == "fail")
+            card.flag, card.tone = (
+                (f"{_plural(failed, 'rule')} failed", "warn")
+                if failed
+                else ("Ready for Gate 1", "ready")
+            )
+            card.href = f"/reports/{finished.id}"
             reasons = [
                 f"{TEST_NAMES[k]}: {c['result']}"
                 for k, c in r.get("tests", {}).items()
@@ -235,26 +238,36 @@ def build(
 
         if not ok:
             failed = sum(1 for r in rs if r.status == "failed")
-            if not card.flag:
+            going = rs[0] if rs and rs[0].status == "running" else None
+            if not card.flag and going is not None:
+                card.flag = f"Started {clock(going.created_at, tz, now)}, not finished"
+            elif not card.flag:
                 card.flag, card.tone = (
                     ("Not run yet", "idle") if not failed else ("Runs failed", "warn")
                 )
             card.fig, card.fig_label = "0", "completed runs"
-            card.detail = "No runs yet" if not failed else _plural(failed, "failed run")
+            card.detail = (
+                _plural(failed, "failed run")
+                if failed
+                else "Only the paper's own version has run"
+                if any(r.status == "ok" for r in rs)
+                else ""
+                if going is not None
+                else "No runs yet"
+            )
             card.variants = "0 variants"
             code.append(card)
             continue
 
-        basis = run_index.get((finished.result or {}).get("chosen_run_id")) if finished else None
-        if basis is None:
-            ones = [r for r in ok if r.cost_level == "1x"] or ok
-            basis = max(ones, key=lambda r: r.created_at)
+        basis = headline_run(rs, vs)
         if not card.flag:
             card.flag = "Backtested"
         card.fig = _num((basis.metrics or {}).get("sharpe"))
-        card.fig_label = "Sharpe, long-only, after costs" + (
+        side = "long and short" if basis.asset_class == "fx" else "long-only"
+        card.fig_label = f"Sharpe, {side}, {cost_words(basis.cost_level)}" + (
             " (synthetic)" if basis.synthetic else ""
         )
+        card.variants = _plural(variants_tried(basis, rs, len(d.variants())), "variant")
         backtest.append(card)
 
     for p in papers:
@@ -332,6 +345,7 @@ def build(
                 reason=last.reason if last and last.reason else "",
                 when=when_label(last.at if last else p.updated_at, now, tz),
                 strategies=rejected_strategies.get(p.id, []),
+                paper_id=p.id,
             )
         )
 
@@ -341,8 +355,10 @@ def build(
         "waiting": waiting,
         "rejected": rejected,
         "n_strategies": len(in_columns),
-        "n_papers": len(
-            {strategies[c.strategy_id].definition.paper_id for c in in_columns} - {None}
-        ),
+        # Papers with a card: read or specced ones, and those behind a strategy.
+        "n_papers": len(spec)
+        + len({strategies[c.strategy_id].definition.paper_id for c in in_columns} & by_id.keys()),
         "n_runs": len(runs),
+        # Papers nobody has started on: they have no card, so the page counts them in one line.
+        "n_to_read": sum(1 for p in papers if p.status == "to_read" and p.id not in with_strategy),
     }

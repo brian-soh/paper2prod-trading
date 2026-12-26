@@ -57,13 +57,13 @@ ROUTES = (
     ("GET", "/", "to /paper"),
     ("GET", "/paper", "the monitor"),
     ("GET", "/paper/live", "the monitor's live part, polled every second"),
-    ("GET", "/paper/kill", "the kill sheet"),
-    ("GET", "/paper/kill/status", "the kill sheet's result, polled after a kill"),
+    ("GET", "/paper/kill", "the kill switch page"),
+    ("GET", "/paper/kill/status", "its live state and a kill's result, polled"),
     ("GET", "/paper/command/{command_id}", "whether the node answered a command"),
     ("GET", "/ops", "checks, reconciliation, limits, alerts"),
     ("POST", "/paper/halt", "halt entries"),
     ("POST", "/paper/pause", "pause a strategy"),
-    ("POST", "/paper/kill", "kill sheet: halt and cancel / halt, cancel and close / kill"),
+    ("POST", "/paper/kill", "kill switch page: halt and cancel / halt, cancel and close / kill"),
     ("POST", "/paper/resume", "resume an auto-paused strategy"),
     ("POST", "/ops/reconcile/clear", "clear a reconciliation mismatch"),
     ("POST", "/ops/alerts/ack", "acknowledge alerts"),
@@ -191,22 +191,33 @@ def create_app(
 
     def back(to: str, sent: Sent | None = None, error: str | None = None) -> RedirectResponse:
         """After a POST: back to the page, saying what was sent (or why it wasn't)."""
-        query: dict[str, str] = {}
+        query: dict[str, str] = {"at": now().isoformat()}
         if sent is not None:
             query["did"] = (sent.what + (f" ({sent.detail})" if sent.detail else ""))[:200]
             if sent.command_ids:
                 query["cmd"] = ",".join(sent.command_ids)
+            if sent.missed:
+                query["missed"] = ",".join(f"{node}.{why}" for node, why in sent.missed)
         if error:
             query["error"] = error[:300]
-        return RedirectResponse(f"{to}?{urlencode(query)}" if query else to, status_code=303)
+        return RedirectResponse(f"{to}?{urlencode(query)}", status_code=303)
 
     def notice(request: Request) -> dict[str, object]:
         """What the last action did, from the query string a POST redirected with."""
         ids = [c for c in request.query_params.get("cmd", "").split(",") if c][:4]
+        sent = [actions.command_status(c) for c in ids]
+        at = reader.stamp(request.query_params.get("at"))
+        missed = [m.split(".") for m in request.query_params.get("missed", "").split(",")][:2]
         return {
             "did": request.query_params.get("did", "")[:200],
             "error": request.query_params.get("error", "")[:300],
-            "commands": [actions.command_status(c) for c in ids],
+            "at": "" if at == "—" else at,
+            "commands": [c | {"time": reader.stamp(c.get("at"))} for c in sent],
+            "missed": [
+                {"node": m[0], "silent": m[1] == "silent"}
+                for m in missed
+                if len(m) == 2 and m[0] in ("stock", "forex") and m[1] in ("silent", "idle")
+            ],
         }
 
     def fragment(request: Request) -> bool:
@@ -263,7 +274,7 @@ def create_app(
     def kill_status(request: Request):
         if not fragment(request):
             return RedirectResponse("/paper/kill", status_code=307)
-        return page(request, "_kill_status.html", v=reader.paper())
+        return page(request, "_kill_status.html", v=reader.paper(), polled=True)
 
     @app.get("/paper/command/{command_id}", response_class=HTMLResponse)
     def command(request: Request, command_id: str):

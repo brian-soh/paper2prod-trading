@@ -3,25 +3,33 @@
 {% set nav = 'runs' %}
 {% block title %}Runs{% endblock %}
 {% block main %}
-{% set failed = runs|selectattr('status', 'equalto', 'failed')|list|length %}
 <div class="pagehead"><div class="row">
   <div class="grow">
     <h1>Runs{% if strategy %} · <span class="mono">{{ strategy }}</span>{% endif %}</h1>
     <p class="sub"><span>Every backtest, failed ones included: each variant you try counts toward the deflated Sharpe at Gate 1.</span>
-      {% if runs %}<span><span class="mono">{{ runs|length }}</span> run{{ '' if runs|length == 1 else 's' }}, <span class="mono">{{ failed }}</span> failed</span>{% endif %}
+      {% if total %}<span><span class="mono">{{ total }}</span> run{{ '' if total == 1 else 's' }}, {% if failed %}<a href="{{ failed_link }}"><span class="mono">{{ failed }}</span> failed</a>{% else %}none failed{% endif %}</span>{% endif %}
       {% if strategy %}<a href="/runs">Show all strategies</a>{% endif %}</p>
   </div>
 </div></div>
 <div class="pad">
 {% for n in needs %}<div class="banner banner-warn" role="status"><span class="icon" aria-hidden="true">!</span><div>{{ n }}</div></div>{% endfor %}
+{% if groups %}
+<div class="runfilters">
+  {% for title, options in groups %}<div role="group" aria-label="{{ title }}"><span class="small muted">{{ title }}</span>
+    <span class="segmented">{% for word, href, on, n in options %}<a href="{{ href }}"{% if on %} aria-current="true"{% endif %}>{{ word }} <span class="n">{{ n }}</span></a>{% endfor %}</span></div>{% endfor %}
+</div>
+{% endif %}
 {% if runs %}
 <form method="get" action="/runs/compare" data-pick-runs>
   <div class="card">
-  {% set tick = true %}{% include "partials/runs_table.html" %}
-  <div class="table-foot">{{ runs|length }} run{{ '' if runs|length == 1 else 's' }}{% if strategy %} of {{ strategy }}{% endif %}. Times in {{ tz_name }}. Start one with <span class="mono">uv run p2p backtest run {{ strategy or '&lt;strategy-id&gt;'|safe }}</span>.</div>
+  {% set tick, tall, show_strategy = true, true, not strategy %}{% include "partials/runs_table.html" %}
+  <div class="table-foot">{% if filtered %}{{ runs|length }} of {{ total }} runs{% else %}{{ total }} run{{ '' if total == 1 else 's' }}{% endif %}{% if strategy %} of {{ strategy }}{% endif %}{% if filtered %} (<a href="{{ clear }}">show all</a>){% endif %}, newest first. Times in {{ tz_name }}. Start one with <span class="mono">uv run p2p backtest run {{ strategy or '&lt;strategy-id&gt;'|safe }}</span>.</div>
   </div>
   <div class="sticky-bar"><button class="btn" type="submit" data-pick-submit>Compare</button><span class="small muted" data-pick-count aria-live="polite">Tick two or three finished runs to compare them.</span></div>
 </form>
+<p class="small muted">Costs: <span class="mono">none</span> is before costs, filled at the midpoint, so it flatters. <span class="mono">1x</span> is your costs.yaml and the spread. <span class="mono">2x</span> doubles both and adds one tick of slippage.</p>
+{% elif total %}
+<div class="card"><div class="empty"><h2>No run matches</h2><p>None of the {{ total }} runs{% if strategy %} of {{ strategy }}{% endif %} fits these filters. <a href="{{ clear }}">Show all</a></p></div></div>
 {% else %}
 <div class="card">
   <div class="empty">

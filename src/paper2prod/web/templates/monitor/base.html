@@ -15,16 +15,16 @@
 <body class="app-monitor">
 <a class="skip-link" href="#main">Skip to the page</a>
 <div class="env-band env-paper" role="status">
-  <button class="btn btn-small menu-btn" type="button" data-menu="side" aria-expanded="false" aria-controls="side">{{ ic('menu') }}Menu</button>
+  <button class="btn btn-small menu-btn" type="button" data-menu="side" aria-expanded="false" aria-controls="side">{{ ic('menu') }}<span class="menu-word">Menu</span></button>
   <strong class="env-name">PAPER</strong>
-  <span class="mono env-detail"><span class="env-account">{{ v.env.account }}</span> <span class="env-sep" aria-hidden="true">·</span> <span>gateway :{{ v.env.port }}</span> <span class="env-capital"><span class="env-sep" aria-hidden="true">·</span> sizing capital {{ v.env.capital }}</span></span>
+  <span class="mono env-detail"><span class="env-account">{{ v.env.account }}</span> <span class="env-sep" aria-hidden="true">·</span> <span><span class="env-word">gateway </span>:{{ v.env.port }}</span> <span class="env-capital"><span class="env-sep" aria-hidden="true">·</span> <span class="env-word">sizing </span>capital {{ v.env.capital }}</span></span>
   <span class="env-nodes" id="band-nodes" aria-live="off">{% include "monitor/_band_nodes.html" %}</span>
 </div>
 
 <noscript><div class="banner banner-warning" role="alert"><div class="banner-title">JavaScript is off: this page does not refresh.</div><div class="banner-text">The numbers are from when the page loaded. Reload to update them. The buttons still work.</div></div></noscript>
 <div id="unreachable" class="banner banner-critical" role="alert" hidden>
   <div class="banner-title"><span class="shape shape-critical" aria-hidden="true"></span>The monitor itself is not answering.</div>
-  <div class="banner-text">The numbers below are from <span class="mono" data-unreachable-time>an earlier time</span> and may be wrong.</div>
+  <div class="banner-text">The numbers below are from <span class="mono" data-unreachable-time>an earlier time</span> and may be wrong.{% if nav == 'kill' %} Nothing you press here can be sent until it answers: use IBKR Mobile with your second username.{% endif %}</div>
 </div>
 
 <div class="shell">
@@ -46,21 +46,28 @@
     <div class="health" id="health" aria-label="Health">{% include "monitor/_health.html" %}</div></div>
   <div class="actions header-actions">
     <form method="post" action="/paper/halt"><button type="submit" class="btn-halt">Halt new entries</button></form>
-    <a class="btn-kill" href="/paper/kill">Kill switch…</a>
+    {% if nav != 'kill' %}<a class="btn-kill" href="/paper/kill">Kill switch…</a>{% endif %}
   </div>
 </div></div>
 {% if notice is defined and (notice.error or notice.did or notice.commands) %}
 <div class="notice-region" role="status">
   {% if notice.error %}
-  <p class="notice notice-error"><span class="shape shape-critical" aria-hidden="true"></span><span><strong>Not done:</strong> {{ notice.error }}</span></p>
+  <p class="notice notice-error"><span class="shape shape-critical" aria-hidden="true"></span><span><strong>Not done{% if notice.at %} at <span class="mono">{{ notice.at }}</span>{% endif %}:</strong> {{ notice.error }}</span></p>
   {% endif %}
   {% if notice.did %}
-  <p class="notice notice-did"><span class="shape shape-info" aria-hidden="true"></span><span><strong>Sent:</strong> {{ notice.did }}</span></p>
+  <p class="notice notice-did"><span class="shape shape-info" aria-hidden="true"></span><span><strong>Sent{% if notice.at %} at <span class="mono">{{ notice.at }}</span>{% endif %}:</strong> {{ notice.did }}</span></p>
   {% endif %}
+  {% for m in notice.missed %}
+  {% if m.silent %}
+  <p class="notice notice-error"><span class="shape shape-critical" aria-hidden="true"></span><span><strong>The {{ m.node }} node did NOT get this.</strong> It isn't answering. The <a href="/paper/kill">out-of-band kill</a> doesn't need it.</span></p>
+  {% else %}
+  <p class="notice"><span class="shape shape-warning" aria-hidden="true"></span><span>The {{ m.node }} node did not get this: it has no session open.</span></p>
+  {% endif %}
+  {% endfor %}
   {% if notice.commands %}
   <ul class="notice-commands">
     {% for c in notice.commands %}
-    <li><span class="mono command-id">{{ c.id }}</span> {% include "monitor/_command.html" %}</li>
+    <li><span title="Command {{ c.id }}">{% if c.node %}{{ c.node|capitalize }} node{% else %}Command{% endif %}{% if c.what %}, {{ c.what }}{% endif %}</span> <span class="mono command-id">{{ c.time if c.time != '—' else c.id }}</span> {% include "monitor/_command.html" %}</li>
     {% endfor %}
   </ul>
   <p class="notice-hint">If the node doesn't answer in about 10 seconds, use the <a href="/paper/kill">out-of-band kill</a>. It doesn't need the trading node.</p>
@@ -71,9 +78,9 @@
 </main>
 </div>
 
-<div class="bottom-bar">
+<div class="bottom-bar{{ ' one' if nav == 'kill' }}">
   <form method="post" action="/paper/halt"><button type="submit" class="btn-halt">Halt new entries</button></form>
-  <a class="btn-kill" href="/paper/kill">Kill switch…</a>
+  {% if nav != 'kill' %}<a class="btn-kill" href="/paper/kill">Kill switch…</a>{% endif %}
 </div>
 </body>
 </html>

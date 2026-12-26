@@ -110,6 +110,10 @@ label.field > span { color: var(--text-muted); }
 .segmented input:checked + span { background: var(--raised); color: var(--text); }
 .segmented input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: -2px; }
 .segmented input:disabled + span { color: var(--text-faint); cursor: not-allowed; }
+.segmented a { padding: 5px 11px; border-right: 1px solid var(--border-strong); color: var(--text-muted); font-size: var(--fs-dense); white-space: nowrap; }
+.segmented a:last-child { border-right: 0; } .segmented a:hover { color: var(--text); }
+@media (max-width: 900px) { .segmented a { padding: 9px 11px; } }
+.segmented a[aria-current] { background: var(--raised); color: var(--text); } .segmented a:focus-visible { outline-offset: -2px; }
 
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: var(--fs-dense); }
@@ -224,7 +228,17 @@ tr:last-child td { border-bottom: 0; }
 .tag-synthetic { color: var(--warning-ink); }
 .tag-warn { color: var(--text-muted); }
 table.runs th.num, table.runs td.num { text-align: right; white-space: nowrap; }
-table.runs th, table.runs td { padding: 9px 10px; } table.runs td > a.mono, table.runs .paper-sub { white-space: nowrap; }
+table.runs th, table.runs td { padding: 7px 8px; } table.runs td > a.mono, table.runs .paper-sub { white-space: nowrap; }
+table.runs th:first-child, table.runs td:first-child { padding-left: 14px; } table.runs th:last-child, table.runs td:last-child { padding-right: 14px; }
+.sets { margin-top: 2px; max-width: 300px; color: var(--text-muted); font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere; } td > .sets:first-child { margin-top: 0; }
+.runfilters { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-bottom: 12px; }
+.runfilters > div { max-width: 100%; overflow-x: auto; display: flex; align-items: center; gap: 8px; }
+.runfilters .n { padding: 0; border: 0; background: none; color: var(--text-faint); font: 400 12px var(--font-mono); display: inline; }
+.table-wrap + .table-foot { position: relative; }
+@media (min-width: 901px) and (min-height: 560px) { /* a phone scrolls the page, not a box inside it */
+  .table-wrap.tall { max-height: calc(100vh - var(--band-h) - 150px); overflow: auto; scroll-padding-top: 40px; }
+  .table-wrap.tall thead th { position: sticky; top: 0; z-index: 2; background: var(--surface); border-bottom: 0; box-shadow: inset 0 -1px 0 var(--border-strong); }
+}
 .card .h2 { margin: 4px 0 12px; }
 .card .h2 + .meta-strip { margin-bottom: 16px; }
 
@@ -273,7 +287,7 @@ table.runs th, table.runs td { padding: 9px 10px; } table.runs td > a.mono, tabl
 .board { display: flex; align-items: stretch; min-width: 1160px; min-height: 330px; }
 .lane { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 9px; padding: 12px 10px 16px; }
 .lane-sep { border-left: 1px solid var(--border); }
-.lane-head { display: flex; align-items: center; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.lane-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding-bottom: 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
 .lane-num { font-size: 11px; color: var(--text-faint); }
 .lane-title { margin: 0; font-size: var(--fs-dense); font-weight: 600; }
 .lane-count { margin-left: auto; font-size: var(--fs-meta); color: var(--text-muted); }
@@ -313,7 +327,7 @@ table.runs th, table.runs td { padding: 9px 10px; } table.runs td > a.mono, tabl
 .rejected-list ul { margin: 0; padding: 0; list-style: none; }
 .rejected-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 8px 0; border-top: 1px solid var(--divider); font-size: var(--fs-dense); }
 .rejected-list .rej-status { display: inline-flex; align-items: center; gap: 6px; color: var(--loss); font-size: var(--fs-meta); font-weight: 500; }
-.rejected-list .rej-name { font-weight: 500; font-size: var(--fs-body); }
+.rejected-list .rej-name { font-weight: 500; font-size: var(--fs-body); color: var(--text); } .rejected-list .rej-name:hover { color: var(--accent-hover); }
 .rejected-list .rej-reason { color: var(--text-2); }
 .rejected-list .rej-when { margin-left: auto; color: var(--text-faint); font-size: var(--fs-meta); }
 .verdict { display: flex; gap: var(--space-3); align-items: baseline; padding: var(--space-3) var(--space-4); margin-bottom: var(--space-4); }

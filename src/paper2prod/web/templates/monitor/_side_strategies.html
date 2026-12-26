@@ -1,9 +1,10 @@
 {# A node that isn't answering has no strategy "running": its last known state is said as such. #}
 {% macro state(live, tone, label) %}<span class="st"><span class="shape shape-{{ tone if live else 'muted' }}" aria-hidden="true"></span><span class="word">{{ '' if live else 'Last known: ' }}{{ label }}</span></span>{% endmacro %}
 <h2 class="gh">Stock strategies<span class="count">{{ v.strategies|length }}</span></h2>
-{% for s in v.strategies %}<a class="proj" href="/paper#s-{{ s.id }}"><span class="nm mono">{{ s.id }}</span>{{ state(v.status == 'live', s.tone, s.state_label) }}</a>{% else %}<p class="side-none">None in the last session</p>{% endfor %}
+{% for s in v.strategies %}<a class="proj" id="side-s-{{ s.id }}" href="/paper#s-{{ s.id }}"><span class="nm mono">{{ s.id }}</span>{{ state(v.status == 'live', s.tone, s.state_label) }}</a>{% else %}<p class="side-none">None in the last session</p>{% endfor %}
 {% if v.forex %}
 <h2 class="gh">Forex strategies<span class="count">{{ (v.forex.strategies or [])|length }}</span></h2>
-{% for s in v.forex.strategies or [] %}<a class="proj" href="/paper#forex-h"><span class="nm mono">{{ s.id }}</span>{{ state(v.forex.status == 'live', s.state_tone, s.state_label) }}</a>{% else %}<p class="side-none">None in the last session</p>{% endfor %}
+{% for s in v.forex.strategies or [] %}<a class="proj" id="side-f-{{ s.id }}" href="/paper#forex-h"><span class="nm mono">{{ s.id }}</span>{{ state(v.forex.status == 'live', s.state_tone, s.state_label) }}</a>{% else %}<p class="side-none">None in the last session</p>{% endfor %}
 {% endif %}
+<div class="side-env"><span class="mono">{{ v.env.account }} · gateway :{{ v.env.port }} · sizing capital {{ v.env.capital }}</span>{% include "monitor/_band_nodes.html" %}</div>
 <p class="side-none faint">Read at <span class="mono">{{ v.now }}</span></p>

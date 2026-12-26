@@ -29,6 +29,7 @@ from paper2prod.research.store import (
     STATUS_LABELS,
     PaperStore,
 )
+from paper2prod.web.latest import cost_words
 
 WEB_DIR = Path(__file__).resolve().parent
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
@@ -109,6 +110,7 @@ def create_app(
     env.filters["pct"] = lambda v, signed=True: (
         "—" if v is None else (f"{v * 100:+.2f}%" if signed else f"{v * 100:.1f}%")
     )
+    env.filters["cost_words"] = cost_words
     env.filters["num"] = lambda v, fmt="{:.2f}": "—" if v is None else fmt.format(v)
     env.filters["signed"] = lambda v: "—" if v is None else f"{Decimal(v):+,.2f}"
     env.filters["usd"] = lambda v: "—" if v is None else f"US${Decimal(v):,.2f}"

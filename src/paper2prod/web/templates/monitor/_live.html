@@ -62,18 +62,18 @@
 {% if v.killed %}
 <div class="banner banner-critical" role="alert">
   <div class="banner-title"><span class="shape shape-critical" aria-hidden="true"></span>The kill script has fired</div>
-  <div class="banner-text">Entries are halted. See the <a href="/paper/kill">kill sheet</a> for its report.</div>
+  <div class="banner-text">{{ 'Entries were halted for the rest of that session.' if v.over else 'Entries are halted.' }} See the <a id="to-kill" href="/paper/kill">Kill switch page</a> for its report.</div>
 </div>
 {% endif %}
 {% if v.halted %}
 <div class="banner banner-serious" role="status">
-  <div class="banner-title"><span class="shape shape-serious" aria-hidden="true"></span>Entries are halted</div>
+  <div class="banner-title"><span class="shape shape-serious" aria-hidden="true"></span>{{ 'Entries were halted in the last session' if v.over else 'Entries are halted' }}</div>
   <div class="banner-text">{{ v.halted }}</div>
 </div>
 {% endif %}
 {% if v.needs %}
 <ul class="needs" aria-label="Needs you">
-  {% for n in v.needs %}<li><span class="shape shape-warning" aria-hidden="true"></span><span><strong>Needs you:</strong> {{ n.text }}</span> <a href="{{ n.href }}">{{ n.link }}</a></li>{% endfor %}
+  {% for n in v.needs %}<li><span class="shape shape-warning" aria-hidden="true"></span><span><strong>Needs you:</strong> {{ n.text }}</span> <a id="need-{{ loop.index }}-{{ n.href|replace('/', '')|replace('#', '-') }}" href="{{ n.href }}">{{ n.link }}</a></li>{% endfor %}
 </ul>
 {% endif %}
 
@@ -94,7 +94,7 @@
     <dd class="tile-value no-data">No data</dd>
   </div>
   {% endif %}
-  <div class="tile"><dt class="tile-label">New entries</dt><dd class="tile-value {% if v.halted or v.killed %}tone-serious{% endif %}">{% if v.halted or v.killed %}Halted{% elif v.status == 'live' and v.has_data %}On{% else %}—{% endif %}</dd></div>
+  <div class="tile"><dt class="tile-label">New entries</dt>{% set stopped = (v.halted or v.killed) and not v.over %}<dd class="tile-value {% if stopped %}tone-serious{% endif %}">{% if stopped %}Halted{% elif v.status == 'live' and v.has_data %}On{% else %}—{% endif %}</dd></div>
   <div class="tile"><dt class="tile-label">Until flatten</dt><dd class="tile-value">{{ v.session.to_flatten or '—' }}</dd></div>
 </dl>
 </section>
@@ -138,19 +138,19 @@
       <li><span class="shape shape-{{ v.health.heartbeat.tone }}" aria-hidden="true"></span><span class="row-name">Trading node</span><span class="tone-{{ v.health.heartbeat.tone }} mono">{{ v.health.heartbeat.label }}</span></li>
       {% if v.health.forex %}<li><span class="shape shape-{{ v.health.forex.tone }}" aria-hidden="true"></span><span class="row-name">Forex node</span><span class="tone-{{ v.health.forex.tone }} mono">{{ v.health.forex.label }}</span></li>{% endif %}
       <li><span class="shape shape-{{ v.health.gateway.tone }}" aria-hidden="true"></span><span class="row-name">IB Gateway</span><span class="tone-{{ v.health.gateway.tone }}">{{ v.health.gateway.label }}</span></li>
-      <li>{% if v.kill.script.reachable %}<span class="shape shape-good" aria-hidden="true"></span>{% else %}<span class="shape shape-critical" aria-hidden="true"></span>{% endif %}<span class="row-name">Kill script</span><span class="{% if v.kill.script.reachable %}tone-good{% else %}tone-critical{% endif %}">{{ v.kill.script.label }}</span></li>
+      <li>{% if v.kill.script.reachable %}<span class="shape shape-good" aria-hidden="true"></span>{% else %}<span class="shape shape-critical" aria-hidden="true"></span>{% endif %}<span class="row-name">Out-of-band kill</span><span class="{% if v.kill.script.reachable %}tone-good{% else %}tone-critical{% endif %}">{{ v.kill.script.label }}</span></li>
     </ul>
   </section>
   <section aria-labelledby="todo-h">
     <h2 id="todo-h">What to do</h2>
     <ol class="todo">
       <li>Run the out-of-band kill. It doesn't need the trading node.</li>
-      <li>If the kill script doesn't answer either, use IBKR Mobile with your second username.</li>
+      <li>If that doesn't answer either, use IBKR Mobile with your second username.</li>
       <li>Afterwards, check the node's logs before restarting it.</li>
     </ol>
     <p class="stale-actions">
-      <a class="btn-kill" href="/paper/kill">Run out-of-band kill</a>
-      <a class="btn" href="/paper/kill#ibkr-mobile">IBKR Mobile steps</a>
+      <a class="btn-kill" id="stale-kill" href="/paper/kill">Run out-of-band kill</a>
+      <a class="btn" id="stale-mobile" href="/paper/kill#ibkr-mobile">IBKR Mobile steps</a>
     </p>
   </section>
 </div>
@@ -234,11 +234,11 @@
   </div>
   {% endif %}
   {% if f.killed %}
-  <div class="banner banner-critical" role="alert"><div class="banner-title"><span class="shape shape-critical" aria-hidden="true"></span>The kill script has fired</div><div class="banner-text">Forex entries are halted. See the <a href="/paper/kill">kill sheet</a> for its report.</div></div>
+  <div class="banner banner-critical" role="alert"><div class="banner-title"><span class="shape shape-critical" aria-hidden="true"></span>The kill script has fired</div><div class="banner-text">{{ 'Forex entries were halted for the rest of that session.' if f.over else 'Forex entries are halted.' }} See the <a id="to-kill-fx" href="/paper/kill">Kill switch page</a> for its report.</div></div>
   {% endif %}
   {% if f.halted %}
   <div class="banner banner-serious" role="status">
-    <div class="banner-title"><span class="shape shape-serious" aria-hidden="true"></span>Forex entries are halted</div>
+    <div class="banner-title"><span class="shape shape-serious" aria-hidden="true"></span>{{ 'Forex entries were halted in the last session' if f.over else 'Forex entries are halted' }}</div>
     <div class="banner-text">{{ f.halted }}</div>
   </div>
   {% endif %}

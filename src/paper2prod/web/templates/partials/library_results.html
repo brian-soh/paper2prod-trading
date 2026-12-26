@@ -1,9 +1,11 @@
 {% from "components/status_chip.html" import status_chip %}
 {% set base_params = {'q': filters.q, 'holding': filters.holding, 'long_only': filters.long_only, 'data': filters.data} %}
+{# Part of the filter form above, and sent again with every list: a search then keeps the status. #}
+<input type="hidden" name="status" form="library-filters" value="{{ filters.status }}">
 <nav class="tabs-status" aria-label="Status">
   {% for key in ['all', 'to_read', 'reading', 'spec_written', 'backtested', 'paper_trading', 'live', 'rejected'] %}
   {% set params = dict(base_params, status=key) %}
-  <a href="/papers?{{ params|urlencode }}" hx-get="/papers?{{ params|urlencode }}" hx-target="#results" hx-push-url="true"
+  <a id="status-{{ key }}" href="/papers?{{ params|urlencode }}" hx-get="/papers?{{ params|urlencode }}" hx-target="#results" hx-push-url="true"
      {% if filters.status == key %}aria-current="true"{% endif %}>
     {{ 'All' if key == 'all' else STATUS_LABELS[key] }} <span class="mono">{{ counts[key] }}</span>
   </a>

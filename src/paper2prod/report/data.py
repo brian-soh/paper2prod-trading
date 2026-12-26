@@ -23,9 +23,9 @@ from paper2prod.backtest.runner import Paths, load_market_data
 from paper2prod.backtest.runs import RunStore
 from paper2prod.backtest.strategies import WINDOW_EDGE_RE, discover
 from paper2prod.calendar import TradingCalendar
-from paper2prod.validation import stats
 from paper2prod.validation.store import ValidationStore
 from paper2prod.web.pipeline import TEST_NAMES, paper_label
+from paper2prod.web.result import annual
 
 NS = 1_000_000_000
 
@@ -45,12 +45,6 @@ class Series:
 
 def _growth(returns) -> list[float]:
     return np.cumprod(1.0 + np.asarray(returns, dtype=float)).tolist()
-
-
-def _annual(total: float | None, sessions: int) -> float | None:
-    if total is None or not sessions or total <= -1:
-        return None
-    return (1 + total) ** (stats.TRADING_DAYS / sessions) - 1
 
 
 def _edge(text: str) -> tuple[str, int]:
@@ -256,7 +250,7 @@ def build(
                 "label": label,
                 "run_id": row["run_id"] if row else None,
                 "sharpe": m.get("sharpe"),
-                "annual": _annual(m.get("total_return"), m.get("sessions", 0)),
+                "annual": annual(m.get("total_return"), m.get("sessions", 0)),
                 "avg_trade_bps": m.get("avg_trade_bps"),
                 "trades": m.get("trades"),
             }
@@ -329,6 +323,8 @@ def build(
         for k, c in tests.items()
         if c["state"] in ("fail", "partial")
     ]
+    non_pass.sort(key=lambda t: t["state"] != "fail")  # what failed comes first
+    failed = sum(1 for c in tests.values() if c["state"] == "fail")
     partial = sum(1 for k, c in tests.items() if c["state"] == "partial")
     commit = (chosen.git_commit or "")[:7] if chosen else ""
     if chosen is not None and chosen.git_dirty:
@@ -351,6 +347,7 @@ def build(
         "tests": tests,
         "test_names": TEST_NAMES,
         "non_pass": non_pass,
+        "failed": failed,
         "partial": partial,
         "start": real["sessions"][0],
         "end": real["sessions"][-1],

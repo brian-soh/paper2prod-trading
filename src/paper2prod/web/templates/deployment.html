@@ -10,7 +10,7 @@
 </div></div>
 <div class="statusbar">{{ badge('PAPER', 'paper') }}
   {% set open = nodes|selectattr('running')|list %}
-  <span>{% if open %}{{ open|map(attribute='node')|map(attribute='title')|join(' and ') }} {{ 'is' if open|length == 1 else 'are' }} running now. The live figures are on the <a href="{{ side.monitor_url }}">monitor</a>, not here.{% elif any_files %}No node is running on this computer now.{% else %}No node files on this computer. If your node runs on another one, use the monitor there.{% endif %}</span>
+  <span>{% if open %}{{ open|map(attribute='node')|map(attribute='title')|join(' and ') }} {{ 'is' if open|length == 1 else 'are' }} running now. The live figures are on the <a href="{{ side.monitor_url }}">monitor</a>, not here.{% elif any_files %}No node is running on this computer now.{% else %}No node files on this computer. If your node runs on another one, use the monitor there.{% endif %}{% for n in nodes if n.problems %} <span class="warn-ink">{{ n.node.title }}: {{ n.problems|join(', ') }}, so this page can't tell whether it runs.</span>{% endfor %}</span>
   <span class="muted small end">Files read at <span class="mono">{{ read_at|local_dt('%H:%M:%S') }}</span></span></div>
 {% if log_problem %}<div class="pad" style="padding-bottom:0"><div class="banner banner-error" role="alert"><span class="icon" aria-hidden="true">!</span><div><strong>The promotions log failed its check.</strong> {{ log_problem }}<br>Until it is put right, neither node would run any strategy.</div></div></div>{% endif %}
 
@@ -24,7 +24,7 @@
     <ol class="order">
       {% if gateway.tws %}<li><span>Trader Workstation</span><span>Sign in to its paper login. Its API must be on, under File, Global Configuration, API, Settings.</span></li>
       {% else %}<li><span>Start IB Gateway</span>{{ cmd('uv run p2p gateway up') }}</li>{% endif %}
-      <li><span>Start phone alerts</span>{{ cmd('uv run p2p alerts run') }}</li>
+      <li><span>Start phone alerts</span>{{ cmd('uv run p2p alerts run') }}{% if alerts_unset %}<p class="small warn-ink icline">{{ ic('warn') }}It won't start until these are set: {{ alerts_unset|join(', ') }}</p>{% endif %}</li>
       <li><span>Open the monitor</span>{{ cmd('uv run p2p monitor') }}</li>
       <li><span>Run every check</span>{{ cmd('uv run p2p node check') }}</li>
       <li><span>Run the session</span>{{ cmd('uv run p2p node run') }}</li>

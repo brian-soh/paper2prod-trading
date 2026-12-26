@@ -1,0 +1,34 @@
+{# What the kill page says about the account and each path right now. Shown with the page, then
+   sent again by its 2-second poll, so an open page never keeps an old "answering". The options,
+   the picked one and the button are never replaced. #}
+{% macro via_node(v) %}
+{% set node = v.kill.node %}
+{% set tone = 'critical' if not node.reachable else 'warning' if node.silent or node.idle else 'good' %}
+<span class="kill-option-via tone-{{ tone }}"><span class="shape shape-{{ tone }}" aria-hidden="true"></span>{{ node.label }}{% if not node.reachable %} · can't be used now{% endif %}</span>
+{% if node.reachable and node.answers|length == 2 %}<span class="kill-option-via tone-muted">Goes to both nodes, stock and forex</span>{% endif %}
+{% if node.reachable and node.silent %}<span class="kill-option-via tone-critical"><span class="shape shape-critical" aria-hidden="true"></span>The {{ node.silent|join(' and ') }} node isn't answering: this reaches only the {{ node.answers|join(' and ') }} node</span>
+{% elif node.reachable and node.idle %}<span class="kill-option-via tone-warning"><span class="shape shape-warning" aria-hidden="true"></span>Reaches only the {{ node.answers|join(' and ') }} node: the {{ node.idle|join(' and ') }} node has no session open</span>{% endif %}
+{% endmacro %}
+{% macro via_script(v) %}
+{% set ok = v.kill.script.reachable %}
+<span class="kill-option-via {% if ok %}tone-good{% else %}tone-critical{% endif %}"><span class="shape {% if ok %}shape-good{% else %}shape-critical{% endif %}" aria-hidden="true"></span>{{ v.kill.script.label }}{% if not ok %} · it will probably fail, but you can still try{% endif %}</span>
+{% endmacro %}
+{% macro now(v) %}
+{% set ns = namespace(working=0) %}
+{% for o in v.orders %}{% if (o.status or '').startswith('Working') %}{% set ns.working = ns.working + 1 %}{% endif %}{% endfor %}
+{% set fx = v.forex %}
+    {% if v.has_data %}
+    Now: <span class="mono">{{ ns.working }}</span> working order{{ '' if ns.working == 1 else 's' }}, <span class="mono">{{ v.positions | length }}</span> position{{ '' if v.positions | length == 1 else 's' }}{% if v.positions %} ({% for p in v.positions %}<span class="mono">{{ p.symbol }} ×{{ p.shares }}, {{ p.unrealized }}</span>{{ ', ' if not loop.last }}{% endfor %}){% endif %}.
+    {% if v.status != 'live' %}<strong>Not live:</strong> last known, as of <span class="mono">{{ v.as_of or '—' }}</span>.{% else %}As of <span class="mono">{{ v.as_of }}</span>.{% endif %}
+    {% else %}
+    Now: <strong>No data.</strong> The node has not reported what is open.
+    {% endif %}
+    {% if fx and fx.has_data %}
+    Forex: <span class="mono">{{ fx.orders|length }}</span> working order{{ '' if fx.orders|length == 1 else 's' }}, {% if fx.positions %}{% for p in fx.positions %}<span class="mono">{{ p.pair }} {{ p.units }}, {{ p.value }}</span>{{ ', ' if not loop.last }}{% endfor %}{% else %}no pair position{% endif %}. {% if fx.status == 'live' %}As of{% else %}<strong>Not live:</strong> last known, as of{% endif %} <span class="mono">{{ fx.as_of }}</span>.
+    {% endif %}
+    {% if v.kill.node.reachable and (v.kill.node.silent or v.kill.node.idle) %}
+    <strong>Only the out-of-band kill stops new entries on both nodes</strong> for the rest of the day, also on one that starts later. The first two options stop them on the {{ v.kill.node.answers|join(' and ') }} node only.
+    {% else %}
+    Every option stops new entries for the rest of the day.
+    {% endif %}
+{% endmacro %}

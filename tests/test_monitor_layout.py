@@ -7,10 +7,10 @@ from datetime import timedelta
 
 import pytest
 
-from paper2prod.monitor.data import masked
+from paper2prod.monitor.data import MINUS, masked
 
 from .test_fx_ops import fx_node
-from .test_monitor import ACCOUNT, SESSION, Rig, snapshot
+from .test_monitor import ACCOUNT, NOW, SESSION, Rig, kill_report, snapshot
 
 
 @pytest.fixture
@@ -44,6 +44,11 @@ def test_the_band_names_each_node_and_what_it_does_with_an_order(rig):
     assert [(n["name"], n["shadow"]) for n in band] == [("Stocks", True), ("Forex", False)]
     page = rig.get("/paper").text
     assert "SHADOW: nothing is sent to IBKR" in page and "PAPER" in page and "env-live" not in page
+    # A phone's band has room for the short words only, so its menu repeats the band in full.
+    assert [n["short"] for n in band] == ["SHADOW", "paper orders"]
+    menu = page.split('class="side-env"')[1].split("</div>")[0]
+    assert "gateway :" in menu and "sizing capital" in menu and "•••" in menu
+    assert all(n["name"] in menu for n in band) and "orders go to the paper account" in menu
 
 
 def test_the_kill_sheet_picks_flatten_only_when_every_node_answers(rig):
@@ -76,8 +81,15 @@ def test_a_refresh_leaves_the_buttons_alone_until_they_change(rig):
     assert "Resume after auto-pause" not in fresh
 
 
+def alerter(rig, ago=1.0, **state) -> None:
+    """The alerter's own file, saved ``ago`` seconds ago."""
+    last = (rig.now - timedelta(seconds=ago)).isoformat()
+    rig.write("alerts/state.json", {"last_pass": last, "open": {}, "pending": []} | state)
+
+
 def test_what_needs_you_comes_first_and_links_to_its_fix(rig):
     rig.session()
+    alerter(rig)
     assert rig.view()["needs"] == []
     rig.session(autopaused={"big-buyer": {"at": f"{SESSION}T15:00:00+00:00"}})
     mismatch(rig.dirs)
@@ -190,3 +202,139 @@ def test_a_reconciliation_that_cant_be_read_is_said_not_guessed(rig):
     for url in ("/paper", "/ops"):
         page = rig.get(url)
         assert page.status_code == 200 and "be read" in text(page.text), url
+
+
+def test_a_stopped_alerter_is_a_fault_only_while_a_session_is_open(rig):
+    def alerts():
+        return rig.view()["health"]["alerts"]
+
+    rig.session()
+    assert (alerts()["label"], alerts()["tone"]) == ("never started", "critical")
+    assert any("no alert reaches your phone" in n["text"] for n in rig.view()["needs"])
+    alerter(rig)
+    assert alerts()["tone"] == "good" and rig.view()["needs"] == []
+
+    alerter(rig, ago=720, open={"a1": {"title": "Heartbeat lost", "count": 3}})
+    assert alerts()["label"] == "stopped 12m 00s ago" and alerts()["tone"] == "critical"
+    said = " ".join(n["text"] for n in rig.view()["needs"])
+    assert "no longer repeats it" in said and "is repeating" not in said
+    ops = text(rig.get("/ops").text)
+    assert "Alerter stopped 12m 00s ago" in ops and "p2p alerts run" in ops
+
+    rig.session(closed=True)
+    assert alerts()["tone"] == "muted"
+    assert not any("isn't running" in n["text"] for n in rig.view()["needs"])
+    fx_node(rig)  # a forex session counts as open too
+    assert alerts()["tone"] == "critical"
+
+
+def test_a_halt_says_which_node_got_it_and_which_did_not(rig):
+    rig.session(beat_ago=60)
+    dirs = fx_node(rig)
+    where = rig.post("/paper/halt").headers["location"]
+    assert "missed=stock.silent" in where
+    assert not rig.commands_sent() and len(list(dirs.commands.glob("*.json"))) == 1
+    page = text(rig.get(where).text)
+    assert "The stock node did NOT get this" in page and "Forex node, halt entries" in page
+    assert "Sent at 07:30:00" in page  # when, in your time, so an old notice can't pass as new
+
+    rig.session()
+    where = rig.post("/paper/kill", {"option": "flatten"}).headers["location"]
+    page = text(rig.get(where).text)
+    assert "missed" not in where and "did NOT get this" not in page
+    assert "Stock node, halt, cancel and close all" in page
+    fx_node(rig, closed=True)
+    page = text(rig.get(rig.post("/paper/halt").headers["location"]).text)
+    assert "The forex node did not get this: it has no session open" in page
+    # Only the two nodes and the two reasons are ever taken from the address.
+    odd = rig.get("/paper?did=x&missed=evil.silent,stock.gone,stock&at=nonsense").text
+    assert "evil" not in odd and "did NOT get" not in odd and "Sent:" in text(odd)
+
+
+def test_the_kill_page_has_one_red_button_and_keeps_its_lines_fresh(rig):
+    rig.session()
+    alerter(rig)
+    page = rig.get("/paper/kill").text
+    assert 'class="btn-kill"' not in page and "Halt new entries" in page
+    assert (
+        'class="btn-kill"' in rig.get("/paper").text and 'class="btn-kill"' in rig.get("/ops").text
+    )
+    assert "hx-swap-oob" not in page
+
+    rig.session(beat_ago=60)
+    poll = rig.get("/paper/kill/status").text
+    for part in ("via-cancel", "via-flatten", "via-kill", "kill-now", "health", "band-nodes"):
+        assert f'id="{part}" hx-swap-oob' in poll, part
+    assert 'data-node="no"' in poll and "can&#39;t be used now" in poll.replace("'", "&#39;")
+    assert "<input" not in poll and "<button" not in poll  # never the options or the button
+
+
+def test_a_kills_result_comes_before_the_form_while_you_wait_for_it(rig):
+    def first():
+        page = rig.get("/paper/kill").text
+        assert page.count('id="kill-status"') == 1
+        return page.index('id="kill-status"') < page.index('class="kill-form"')
+
+    rig.session()
+    assert not first()
+    rig.post("/paper/kill", {"option": "kill"})
+    assert first()
+    rig.write("kills/20240521-143005.json", kill_report(NOW + timedelta(seconds=5), ok=False))
+    rig.now += timedelta(minutes=9)
+    assert first()
+    rig.now += timedelta(minutes=2)
+    assert not first() and "INCOMPLETE" in rig.get("/paper/kill").text
+
+
+def test_yesterdays_unreported_kill_carries_its_date(rig):
+    rig.session()
+    rig.post("/paper/kill", {"option": "kill"})
+    assert "May 21" not in rig.reader._kill_started(None)["at"]
+    rig.now += timedelta(hours=20)
+    started = rig.reader._kill_started(None)
+    assert started["failed"] and started["first"] and started["at"].startswith("May 21 ")
+
+
+def test_a_silent_nodes_cards_say_last_known_and_when(rig):
+    rig.session()
+    column = text(rig.get("/paper").text.split('id="strategies"', 1)[1])
+    assert "Running" in column and "Last known" not in column
+    rig.session(beat_ago=600)
+    column = text(rig.get("/paper").text.split('id="strategies"', 1)[1])
+    assert "Last known: Running" in column and "Last known state, from 07:20:00" in column
+
+
+def test_ops_shows_a_halt_only_while_it_holds_and_in_words(rig):
+    halt = {"session": SESSION, "reason": "manual halt", "at": f"{SESSION}T14:31:05+00:00"}
+    halt |= {"by": "localhost", "note": ""}
+
+    def blocks():
+        page = rig.get("/ops").text
+        return text(page.split('id="blk"', 1)[1].split("</section>", 1)[0])
+
+    rig.session(halt=halt, autopaused={"big-buyer": {"at": halt["at"], "depth": "-0.0224"}})
+    now = blocks()
+    assert "Halted" in now and "since: May 21 07:31" in now and "manual halt" in now
+    assert f"drawdown: {MINUS}2.2%" in now and "+00:00" not in now
+    assert "A halt ends with its session" in now
+    rig.session(halt=halt, closed=True)  # stopped in mid-session: a restart is still halted
+    assert "Halted" in blocks()
+    assert "Entries are halted" in text(rig.get("/paper").text)
+    rig.now += timedelta(hours=9)  # the session is over, so its halt is too
+    later = blocks()
+    assert "Halted" not in later and "The last one ended with its session" in later
+    paper = text(rig.get("/paper").text)
+    assert "Entries were halted in the last session" in paper
+    assert "Entries are halted" not in paper and "New entries —" in paper
+    rig.session(halt=halt | {"session": "2024-05-22"}, closed=True)  # recorded for the next start
+    waiting = blocks()
+    assert "Halted" in waiting and "session: 2024-05-22" in waiting and "ended" not in waiting
+
+
+def test_a_refresh_can_give_focus_back(rig):
+    rig.session(beat_ago=60)
+    page = rig.get("/paper").text
+    live = page.split('id="live"', 1)[1].split('id="strategies"', 1)[0]
+    links = re.findall(r"<a [^>]*>", live)
+    ids = [re.search(r'id="([^"]+)"', a) for a in links]
+    assert links and all(ids) and len({m[1] for m in ids}) == len(ids)

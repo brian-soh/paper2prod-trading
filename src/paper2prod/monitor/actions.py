@@ -41,6 +41,15 @@ MAX_NOTE = 500
 STRATEGY_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 
 
+ACTION_WORDS = {
+    "halt_entries": "halt entries",
+    "pause": "pause",
+    "cancel_all": "cancel orders",
+    "flatten_all": "halt, cancel and close all",
+    "resume_autopaused": "resume",
+}
+
+
 class ActionError(Exception):
     """The action can't be taken as asked; the message says why."""
 
@@ -50,6 +59,7 @@ class Sent:
     what: str
     command_ids: tuple[str, ...] = ()
     detail: str = ""
+    missed: tuple[tuple[str, str], ...] = ()  # (node, "silent" or "idle"): it did not get this
 
 
 def _start_kill(base: Path, log: Path) -> None:
@@ -127,6 +137,10 @@ class Actions:
             out.append(self.fx_dirs)
         return out
 
+    def _missed(self) -> tuple[tuple[str, str], ...]:
+        """The nodes that did not get a command meant for the whole account, and why."""
+        return tuple(getattr(self.reader, "unreached", dict)().items())
+
     def _dirs_for(self, strategy: str | None) -> list[NodeDirs]:
         """A command about one strategy goes to the node that runs it."""
         targets = self._targets()
@@ -173,7 +187,8 @@ class Actions:
 
     def halt(self, who: str, note: str = "") -> Sent:
         self._node_answers()
-        return Sent("halt entries", self._command(who, "halt_entries", note=note))
+        ids = self._command(who, "halt_entries", note=note)
+        return Sent("halt entries", ids, missed=self._missed())
 
     def pause(self, who: str, strategy: str, note: str = "") -> Sent:
         if not strategy:
@@ -188,12 +203,12 @@ class Actions:
             *self._command(who, "halt_entries", note="kill switch: halt and cancel"),
             *self._command(who, "cancel_all", after=1),
         )
-        return Sent("halt and cancel orders", ids)
+        return Sent("halt and cancel orders", ids, missed=self._missed())
 
     def flatten_all(self, who: str) -> Sent:
         self._node_answers()
         ids = self._command(who, "flatten_all", note="kill switch: halt, cancel and close all")
-        return Sent("halt, cancel and close all", ids)
+        return Sent("halt, cancel and close all", ids, missed=self._missed())
 
     def kill_started(self) -> datetime | None:
         """When the monitor last started the kill script (kept on disk, for both ports)."""
@@ -276,19 +291,34 @@ class Actions:
     # --- reading back what happened -------------------------------------------------------------
 
     def command_status(self, command_id: str) -> dict[str, Any]:
-        """Whether the node has answered a command yet."""
+        """Whether the node has answered a command yet, which node it went to and when."""
         if not commands._ID.fullmatch(command_id or ""):
             return {"id": "", "state": "unknown", "reason": "not a command ID"}
+        about = {"id": command_id} | self._about(command_id)
         try:
             ack = commands.read_ack(self.dirs, command_id) or commands.read_ack(
                 self.fx_dirs, command_id
             )
         except (OSError, ValueError):
-            return {"id": command_id, "state": "unknown", "reason": "its answer can't be read"}
+            return about | {"state": "unknown", "reason": "its answer can't be read"}
         if not isinstance(ack, dict):
-            sent = any(
-                (d.commands / f"{command_id}.json").exists() for d in (self.dirs, self.fx_dirs)
-            )
-            return {"id": command_id, "state": "waiting" if sent else "unknown", "reason": ""}
+            return about | {"state": "waiting" if about["node"] else "unknown", "reason": ""}
         state = ack.get("result") if ack.get("result") in ("ack", "reject") else "unknown"
-        return {"id": command_id, "state": state, "reason": str(ack.get("reason", ""))[:300]}
+        return about | {"state": state, "reason": str(ack.get("reason", ""))[:300]}
+
+    def _about(self, command_id: str) -> dict[str, Any]:
+        """The node whose inbox holds the command, what it asks, and when it was sent."""
+        node, what, at = "", "", None
+        for name, dirs in (("stock", self.dirs), ("forex", self.fx_dirs)):
+            path = dirs.commands / f"{command_id}.json"
+            if path.exists():
+                node = name
+                try:
+                    what = ACTION_WORDS.get((read_json(path) or {}).get("action"), "")
+                except (OSError, ValueError, AttributeError, TypeError):
+                    what = ""
+        try:  # an ID starts with its time, in UTC
+            at = datetime.strptime(command_id[:15], "%Y%m%d-%H%M%S").replace(tzinfo=UTC)
+        except ValueError:
+            at = None
+        return {"node": node, "what": what, "at": at}

@@ -50,19 +50,27 @@ class Row:
     drift: list[str]
 
 
-def node_view(node: NodeFiles, settings) -> NodeView:
-    """What one node's files say. A file that can't be read is named, never guessed at."""
-    from paper2prod.node.reconcile import blocking, latest
-    from paper2prod.node.state import node_running, read_json
+def running_view(node: NodeFiles) -> NodeView:
+    """Only whether the node runs now: all the page needs before the slower part loads."""
+    from paper2prod.node.state import node_running
 
     v = NodeView(node)
-    if node.problem:
-        v.problems.append(node.problem)
-    v.last = next(iter(node.sessions.items()), None)
     try:
         v.running = node_running(node.dirs)
     except Exception:
         v.problems.append("its heartbeat file can't be read")
+    return v
+
+
+def node_view(node: NodeFiles, settings) -> NodeView:
+    """What one node's files say. A file that can't be read is named, never guessed at."""
+    from paper2prod.node.reconcile import blocking, latest
+    from paper2prod.node.state import read_json
+
+    v = running_view(node)
+    if node.problem:
+        v.problems.append(node.problem)
+    v.last = next(iter(node.sessions.items()), None)
     try:
         v.recon, v.blocking = latest(node.dirs), blocking(node.dirs)
     except Exception:
@@ -370,7 +378,8 @@ def commands() -> list[tuple[str, list[tuple[str, str, str]]]]:
 def page(ws: Workspace) -> dict[str, Any]:
     """What needs no git: the page as it first loads."""
     return {
-        "nodes": [node_view(n, ws.settings) for n in ws.nodes.values()],
+        "nodes": [running_view(n) for n in ws.nodes.values()],
+        "alerts_unset": ws.settings.alerts.missing(),
         "limits": limits(ws),
         "config_files": config_files(ws),
         "config_folder": str(config_dir().resolve()),

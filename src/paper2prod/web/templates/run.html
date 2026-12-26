@@ -12,14 +12,19 @@
   <script src="/static/curves.js" defer></script>
   <script src="/static/run_chart.js" defer></script>
 {% endif %}{% endblock %}
-{% macro pager(p, param, tab) -%}
+{% macro pager(p, param, tab, sort='') -%}
 {% if p.pages > 1 %}
+{% set at = '/runs/' ~ run.id ~ '?tab=' ~ tab ~ ('&sort=' ~ sort if sort) ~ '&' ~ param ~ '=' %}
 <nav class="pager" aria-label="Pages of {{ tab }}">
-  {% if p.number > 1 %}<a class="btn btn-small" href="/runs/{{ run.id }}?tab={{ tab }}&{{ param }}={{ p.number - 1 }}#{{ tab }}">Newer</a>{% endif %}
+  {% if p.number > 1 %}{% if p.number > 2 %}<a class="btn btn-small" href="{{ at }}1#{{ tab }}">First</a>{% endif %}<a class="btn btn-small" href="{{ at }}{{ p.number - 1 }}#{{ tab }}">{{ 'Previous' if sort else 'Newer' }}</a>{% endif %}
   <span class="small muted">Page <span class="mono">{{ p.number }}</span> of <span class="mono">{{ p.pages }}</span></span>
-  {% if p.number < p.pages %}<a class="btn btn-small" href="/runs/{{ run.id }}?tab={{ tab }}&{{ param }}={{ p.number + 1 }}#{{ tab }}">Older</a>{% endif %}
+  {% if p.number < p.pages %}<a class="btn btn-small" href="{{ at }}{{ p.number + 1 }}#{{ tab }}">{{ 'Next' if sort else 'Older' }}</a>{% if p.number < p.pages - 1 %}<a class="btn btn-small" href="{{ at }}{{ p.pages }}#{{ tab }}">Last</a>{% endif %}{% endif %}
 </nav>
 {% endif %}
+{%- endmacro %}
+{# One return in a grid that is all percents: one decimal, and never "-0.0". #}
+{% macro cell(v) -%}
+{% if v is none %}<td class="num faint">·</td>{% else %}{% set r = (v * 100)|round(1) %}<td class="num {{ tone(r) }}">{{ '0.0' if r == 0 else '{:+,.1f}'.format(r) }}</td>{% endif %}
 {%- endmacro %}
 {% macro tab_link(key, text, n='') -%}
 <a role="tab" id="tab-{{ key }}" href="/runs/{{ run.id }}?tab={{ key }}#{{ key }}" aria-controls="{{ key }}" aria-selected="{{ 'true' if tab == key else 'false' }}">{{ text }}{% if n != '' %}<span class="n">{{ n }}</span>{% endif %}</a>
@@ -47,6 +52,7 @@
     <div class="actions">
       {% if ok %}<a class="btn" href="/runs/compare?strategy={{ run.strategy }}&run={{ run.id }}">Compare with…</a>{% endif %}
       {% if validation %}<a class="btn" href="/reports/{{ validation.id }}">Gate 1 report</a>{% endif %}
+      {% if ok %}<a class="btn" href="#details">Trades, orders and logs</a>{% endif %}
     </div>
   </div>
 </div>
@@ -60,10 +66,10 @@
 
 {% if m %}
 <dl class="strip">
-  <div><dt title="On daily returns, annualised by √252, no risk-free rate">Sharpe, after costs</dt><dd class="{{ tone(m.sharpe) }}">{{ m.sharpe|num }}</dd></div>
-  <div><dt>Return</dt><dd class="{{ tone(m.total_return) }}">{{ m.total_return|pct }}</dd></div>
+  <div><dt title="On daily returns, annualised by √252, no risk-free rate">Sharpe, {{ run.cost_level|cost_words }}</dt><dd class="{{ tone(m.sharpe) }}">{{ m.sharpe|num }}</dd></div>
+  <div><dt{% if a_year is not none %} title="{{ m.total_return|pct }} over {{ '{:,}'.format(m.sessions) }} sessions, as a compounded rate for a year of 252"{% endif %}>Return{% if a_year is not none %}, <span class="nowrap">{{ a_year|pct }} a year</span>{% endif %}</dt><dd class="{{ tone(m.total_return) }}">{{ m.total_return|pct }}</dd></div>
   <div><dt>Max drawdown</dt><dd class="{{ tone(m.max_drawdown) }}">{{ m.max_drawdown|pct }}</dd></div>
-  <div><dt>Trades</dt><dd>{{ '{:,}'.format(m.trades or 0) }}</dd></div>
+  <div><dt>Trades</dt><dd>{% if ok and m.trades %}<a href="/runs/{{ run.id }}?tab=trades#trades" title="Go to the trades">{{ '{:,}'.format(m.trades) }}</a>{% else %}{{ '{:,}'.format(m.trades or 0) }}{% endif %}</dd></div>
   <div><dt>Win rate</dt><dd>{{ m.win_rate|pct(False) }}</dd></div>
   <div><dt>Average trade</dt><dd class="{{ tone(m.avg_trade_bps) }}">{{ m.avg_trade_bps|num('{:+.1f}') }} bps</dd></div>
   <div><dt>Total costs</dt><dd title="{{ m.total_costs|cash(run.currency) }}">{{ m.total_costs|cash(run.currency) }}</dd></div>
@@ -76,7 +82,7 @@
   {% if ok %}
     <section class="pad" id="run-curves" data-start-cash="{{ run.starting_cash }}" data-shade-from="{{ shade_from or '' }}" data-currency="{{ run.currency }}" aria-labelledby="curves-h">
       <div class="h2row">
-        <h2 id="curves-h">Equity after costs</h2>{% if run.synthetic %}{{ badge('SYNTHETIC', 'warn') }}{% endif %}
+        <h2 id="curves-h">Equity, {{ run.cost_level|cost_words }}</h2>{% if run.synthetic %}{{ badge('SYNTHETIC', 'warn') }}{% endif %}
         <span class="seg end" role="group" aria-label="Range" data-ranges>
           <button type="button" data-range="1" aria-pressed="false">1Y</button><button type="button" data-range="3" aria-pressed="false">3Y</button><button type="button" data-range="0" aria-pressed="true">All</button>
         </span>
@@ -88,16 +94,37 @@
       <p class="small faint">{% if shade_from %}Shaded: after the paper was published (<span class="mono">{{ paper.published }}</span>). {% endif %}The vertical line is the session open on the Session chart tab. Drag to zoom both charts, double-click to go back, or click a day to open its session.</p>
       <noscript><p class="small">The chart needs JavaScript. The results below don't.</p></noscript>
     </section>
+    {% if years|length > 1 %}
+    <section class="pad top-line" aria-labelledby="years-h">
+      <div class="h2row"><h2 id="years-h">Return by year, %</h2><a class="small end" href="/runs/{{ run.id }}?tab=figures#months">By month</a></div>
+      <div class="scroll"><table class="tbl years"><thead><tr>{% for y in years %}<th scope="col" class="num">{{ y.year }}{% if y.part %}<div class="faint">{{ y.part }}</div>{% endif %}</th>{% endfor %}</tr></thead>
+        <tbody><tr>{% for y in years %}{{ cell(y.total) }}{% endfor %}</tr></tbody></table></div>
+    </section>
+    {% endif %}
   {% else %}
     <div class="empty"><h2>{{ 'This run failed' if run.status == 'failed' else 'Still running' }}</h2><p>{{ 'It has no results. What it ran on, and what it recorded, are below.' if run.status == 'failed' else 'Its results appear here when it finishes. Reload the page to look again.' }}</p></div>
   {% endif %}
   </div>
   <div class="b">
     <section aria-labelledby="trust-h"><h2 id="trust-h">Before you trust it</h2>
+      {% set passed = checks|selectattr('state', 'equalto', 'ok')|list %}
       <div role="status"><ul class="checks">
-        {% for c in checks %}<li>{{ state_icon(c.state) }}<span>{{ c.text }}{% if c.href %} <a href="{{ c.href }}">{{ c.link }}</a>{% endif %}</span></li>{% endfor %}
+        {% for c in checks if c.state != 'ok' %}<li>{{ state_icon(c.state) }}<span>{{ c.text }}{% if c.href %} <a href="{{ c.href }}">{{ c.link }}</a>{% endif %}</span></li>{% endfor %}
       </ul></div>
+      {% if passed %}<details class="passed"{% if passed|length == checks|length %} open{% endif %}><summary class="link">{{ passed|length }} thing{{ '' if passed|length == 1 else 's' }} in order</summary>
+        <ul class="checks">{% for c in passed %}<li>{{ state_icon(c.state) }}<span>{{ c.text }}</span></li>{% endfor %}</ul></details>{% endif %}
     </section>
+    {% if cost_levels %}
+    <section aria-labelledby="levels-h"><h2 id="levels-h">The same run at other costs</h2>
+      <table class="tbl levels">
+        <thead><tr><th scope="col">Costs</th><th scope="col" class="num">Sharpe</th><th scope="col" class="num">Return</th><th scope="col" class="num" title="Average trade, in basis points">Trade, bps</th></tr></thead>
+        <tbody>{% for r in cost_levels %}<tr{% if r.id == run.id %} class="here"{% endif %}>
+          <td>{% if r.id == run.id %}<b>{{ r.cost_level }}</b> <span class="faint small">this run</span>{% else %}<a class="mono" href="/runs/{{ r.id }}" title="Run {{ r.id }}">{{ r.cost_level }}</a>{% endif %}</td>
+          <td class="num {{ tone(r.metrics.sharpe) }}">{{ r.metrics.sharpe|num }}</td><td class="num {{ tone(r.metrics.total_return) }}">{{ r.metrics.total_return|pct }}</td><td class="num {{ tone(r.metrics.avg_trade_bps) }}">{{ r.metrics.avg_trade_bps|num('{:+.1f}') }}</td></tr>{% endfor %}</tbody>
+      </table>
+      <p class="small muted">Same code, settings, dates and data. <a href="/runs/compare?{% for r in cost_levels %}{{ '&' if not loop.first }}run={{ r.id }}{% endfor %}">Compare them</a></p>
+    </section>
+    {% endif %}
     <section aria-labelledby="settings-h"><h2 id="settings-h">Settings that define this run</h2>
       <dl class="kv">
         {% for k, v in run.params.items() %}<dt class="mono">{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}
@@ -116,7 +143,7 @@
   </div>
 </div>
 
-<div class="tabbed" data-tabs>
+<div class="tabbed" id="details" data-tabs>
   <div class="tabs under" role="tablist" aria-label="Details of this run">
     {% if ok %}{{ tab_link('trades', 'Trades', '{:,}'.format(trades.total)) }}{{ tab_link('orders', 'Orders', '{:,}'.format(orders.total)) }}{{ tab_link('session', 'Session chart') }}{% endif %}
     {{ tab_link('logs', 'Logs', n_logs) }}
@@ -128,13 +155,14 @@
   <section class="tabpanel{{ ' on' if tab == 'trades' }}" id="trades" role="tabpanel" aria-labelledby="tab-trades">
     {% if frames_error %}<p class="pad small note-warn">{{ frames_error }}</p>{% endif %}
     {% if trades.rows %}
+    {% if trades.total > 1 %}<nav class="tab-head" aria-label="Order of the trades"><span class="segmented">{% for key, words in sorts.items() %}<a href="/runs/{{ run.id }}?tab=trades{{ '&sort=' ~ key if key }}#trades"{% if key == sort %} aria-current="true"{% endif %}>{{ words }}</a>{% endfor %}</span></nav>{% endif %}
     <div class="scroll"><table class="tbl wide">
-      <caption class="visually-hidden">Trades, newest first</caption>
+      <caption class="visually-hidden">Trades, {{ sorts[sort]|lower }}</caption>
       <thead><tr><th scope="col">Session</th><th scope="col">In</th><th scope="col">Out</th><th scope="col">Side</th><th scope="col" class="num">{{ 'Units' if fx else 'Shares' }}</th><th scope="col" class="num">Entry{{ ' (' ~ quote ~ ')' if quote }}</th><th scope="col" class="num">Exit{{ ' (' ~ quote ~ ')' if quote }}</th><th scope="col" class="num">Costs{{ ccy }}</th><th scope="col" class="num">Result{{ ccy }}</th><th scope="col" class="num">bps</th></tr></thead>
       <tbody>
       {% for t in trades.rows %}
         <tr class="click" data-fold>
-          <td><button class="fold" type="button" aria-expanded="false" aria-label="Fills of the trade on {{ t.opened }}">{{ ic('wide') }}</button> <a class="mono" href="/runs/{{ run.id }}?tab=session&day={{ t.opened }}#session" data-open-session="{{ t.opened }}" title="Open on the session chart">{{ t.opened }}</a>{% if t.closed != t.opened %} <span class="faint small">to <span class="mono">{{ t.closed }}</span></span>{% endif %}</td>
+          <td><button class="fold" type="button" aria-expanded="false" aria-label="Fills of the trade on {{ t.opened }}">{{ ic('wide') }}</button> <a class="mono" href="/runs/{{ run.id }}?tab=session&day={{ t.opened }}#session" data-open-session="{{ t.opened }}" title="Open on the session chart">{{ t.opened }}</a>{% if t.closed != t.opened %} <span class="faint small">to <span class="mono">{{ t.closed }}</span></span>{% endif %}<div class="on-phone num {{ tone(t.pnl) }}">{{ '{:+,.2f}'.format(t.pnl) }}</div></td>
           <td class="mono">{{ t.entered|local_dt('%H:%M:%S') }}</td><td class="mono">{{ t.left|local_dt('%H:%M:%S') }}</td>
           <td>{{ t.side|capitalize }}</td><td class="num">{{ '{:,}'.format(t.shares) }}</td>
           <td class="num">{{ price(t.entry) }}</td><td class="num">{{ price(t.exit) }}</td>
@@ -151,7 +179,7 @@
       {% endfor %}
       </tbody>
     </table></div>
-    <div class="tab-foot"><p class="small muted">{{ '{:,}'.format(trades.total) }} trade{{ '' if trades.total == 1 else 's' }}, newest first. A trade runs from flat back to flat. Times in {{ tz_name }}.{% if quote %} Prices are in {{ quote }}; costs and results in {{ run.currency }}.{% endif %}</p>{{ pager(trades, 'page', 'trades') }}</div>
+    <div class="tab-foot"><p class="small muted">{{ '{:,}'.format(trades.total) }} trade{{ '' if trades.total == 1 else 's' }}, {{ sorts[sort]|lower }}. A trade runs from flat back to flat. Times in {{ tz_name }}.{% if quote %} Prices are in {{ quote }}; costs and results in {{ run.currency }}.{% endif %}</p>{{ pager(trades, 'page', 'trades', sort) }}</div>
     {% elif not frames_error %}<div class="empty"><h2>No trades</h2><p>This run never opened and closed a position.</p></div>{% endif %}
   </section>
 
@@ -223,12 +251,13 @@
 
   {% if m %}
   <section class="tabpanel{{ ' on' if tab == 'figures' }}" id="figures" role="tabpanel" aria-labelledby="tab-figures">
-    <div class="trio">
+    <div class="trio four">
       <div class="pad"><h2>Results</h2><dl class="kv">
         <dt>Starting cash</dt><dd>{{ m.starting_cash|cash(run.currency) }}</dd>
         <dt>Ending equity</dt><dd>{{ m.ending_equity|cash(run.currency) }}</dd>
         <dt>Profit or loss</dt><dd>{{ m.pnl|cash(run.currency) }}</dd>
         <dt>Return</dt><dd>{{ m.total_return|pct }}</dd>
+        <dt>Return a year, compounded</dt><dd>{{ a_year|pct if a_year is not none else 'under a year' }}</dd>
         <dt>Sharpe (daily, √252)</dt><dd>{{ m.sharpe|num }}</dd>
         <dt>Max drawdown</dt><dd>{{ m.max_drawdown|pct }}</dd>
         <dt>Trades</dt><dd>{{ m.trades }}</dd>
@@ -236,6 +265,17 @@
         <dt>Average trade</dt><dd>{{ m.avg_trade_bps|num('{:+.1f}') }} bps</dd>
         <dt>Sessions traded</dt><dd>{{ m.sessions_traded }} of {{ m.sessions }}</dd>
       </dl></div>
+      <div class="pad"><h2>Wins and losses</h2>
+      {% if trade_figures %}{% set f = trade_figures %}<dl class="kv">
+        <dt>Average win</dt><dd>{% if f.avg_win is none %}no win{% else %}{{ f.avg_win|cash(run.currency) }}<div class="faint">{{ f.avg_win_bps|num('{:+.1f}') }} bps</div>{% endif %}</dd>
+        <dt>Average loss</dt><dd>{% if f.avg_loss is none %}no loss{% else %}{{ f.avg_loss|cash(run.currency) }}<div class="faint">{{ f.avg_loss_bps|num('{:+.1f}') }} bps</div>{% endif %}</dd>
+        <dt title="What the winning trades made, divided by what the losing ones lost">Profit factor</dt><dd>{{ f.profit_factor|num if f.profit_factor is not none else 'no loss' }}</dd>
+        {% for word, t in (('Best trade', f.best), ('Worst trade', f.worst)) %}<dt>{{ word }}</dt><dd><a href="/runs/{{ run.id }}?tab=session&day={{ t.opened }}#session" title="Open {{ t.opened }} on the session chart">{{ t.pnl|cash(run.currency) }}</a><div class="faint">{{ t.opened }}</div></dd>{% endfor %}
+        <dt>Most losses in a row</dt><dd>{{ f.losing_streak }}</dd>
+        <dt>Average time held</dt><dd>{{ f.held }}</dd>
+      </dl>
+      <p class="small faint">Counted after this run's costs. Order the trades by result on the <a href="/runs/{{ run.id }}?tab=trades&sort=losses#trades">Trades tab</a>.</p>
+      {% else %}<p class="muted">{{ frames_error or 'No trades.' }}</p>{% endif %}</div>
       <div class="pad"><h2>Costs</h2><dl class="kv">
         <dt>Commission</dt><dd>{{ m.commission|cash(run.currency) }}</dd>
         <dt>Commission, share of traded value</dt><dd>{% if m.commission_pct_of_traded is not none %}{{ '%.3f'|format(m.commission_pct_of_traded * 100) }}%{% else %}—{% endif %}</dd>
@@ -259,6 +299,15 @@
       </dl>
       <p class="small faint">The comparison with the paper is on the Gate 1 report, once a validation has run.</p></div>
     </div>
+    {% if years %}
+    <section class="pad top-line" id="months" aria-labelledby="months-h"><h2 id="months-h">Return by month, %</h2>
+      <div class="scroll"><table class="tbl months">
+        <thead><tr><th scope="col">Year</th>{% for n in 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split() %}<th scope="col" class="num">{{ n }}</th>{% endfor %}<th scope="col" class="num">Whole year</th></tr></thead>
+        <tbody>{% for y in years %}<tr><th scope="row" class="mono">{{ y.year }}</th>{% for v in y.months %}{{ cell(v) }}{% endfor %}{{ cell(y.total) }}</tr>{% endfor %}</tbody>
+      </table></div>
+      <p class="small faint">From the equity at the end of each day. A dot is a month the run doesn't cover.{% for y in years if y.part %} {{ y.year }} is a part year, {{ y.part }}.{% endfor %}</p>
+    </section>
+    {% endif %}
   </section>
   {% endif %}
 

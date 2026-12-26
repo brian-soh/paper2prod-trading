@@ -1,5 +1,7 @@
-{# The kill sheet's result: polled every 2 seconds, so a kill's report appears by itself. #}
+{# The kill page's result, asked for every 2 seconds, so a kill's report appears by itself. The
+   same answer refreshes what the page says about each path, but never the option picked. #}
 {% set started = v.kill.started %}
+<div class="watched" data-as-of="{{ v.now }}" data-stale-after="{{ v.stale_after }}" data-node="{{ 'yes' if v.kill.node.reachable else 'no' }}" hidden></div>
 {% if started and started.waiting %}
 <div class="banner banner-warning" role="status">
   <div class="banner-title"><span class="shape shape-warning" aria-hidden="true"></span>Kill script started at <span class="mono">{{ started.at }}</span></div>
@@ -70,3 +72,13 @@
     {% endif %}
   </section>
   {% endif %}
+{% if polled is defined and polled %}
+{% import "monitor/_kill_state.html" as state %}
+<p id="kill-now" hx-swap-oob="innerHTML">{{ state.now(v) }}</p>
+<span id="via-cancel" hx-swap-oob="innerHTML">{{ state.via_node(v) }}</span>
+<span id="via-flatten" hx-swap-oob="innerHTML">{{ state.via_node(v) }}</span>
+<span id="via-kill" hx-swap-oob="innerHTML">{{ state.via_script(v) }}</span>
+<div id="health" hx-swap-oob="innerHTML">{% include "monitor/_health.html" %}</div>
+<span id="band-nodes" hx-swap-oob="innerHTML">{% include "monitor/_band_nodes.html" %}</span>
+<div id="side-strategies" hx-swap-oob="innerHTML">{% include "monitor/_side_strategies.html" %}</div>
+{% endif %}

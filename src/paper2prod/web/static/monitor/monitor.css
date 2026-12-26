@@ -1,5 +1,5 @@
 /*
- * The monitor: /paper, the kill sheet and /ops. Dark "Ledger" look from tokens.css.
+ * The monitor: /paper, the kill switch page and /ops. Dark "Ledger" look from tokens.css.
  * Status is always a shape plus a label; the colour only repeats what they say.
  * There is one environment band here, PAPER. A live band is not defined in this file.
  * frame.css, loaded first, has the pieces both apps share: sidebar, page head, strip, badges.
@@ -76,7 +76,8 @@ fieldset { border: 0; min-width: 0; }
 .env-nodes { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-left: auto; }
 .env-node b { font-weight: 700; }
 .env-node.shadow { padding: 0 8px; border: 1px dashed var(--env-paper-ink); border-radius: 4px; }
-.env-band .btn { border-color: var(--env-paper-ink); color: var(--env-paper-ink); } .env-band .btn:hover { background: #ffffff33; }
+.env-band .btn { gap: 6px; border-color: var(--env-paper-ink); } .env-band .btn, .env-band .btn:hover { color: var(--env-paper-ink); } .env-band .btn:hover { background: #ffffff33; }
+.env-short, .side-env { display: none; }
 
 /* --- sidebar and page head --------------------------------------------------------------- */
 .app-monitor .side { border-right-color: color-mix(in srgb, var(--env-paper) 55%, var(--bg)); background: #0c0b12; }
@@ -153,7 +154,7 @@ main .sub.after, .none.after { margin: 10px 0 8px; }
 .strategies:has(.gone) .sfig { opacity: 0.45; } /* on its own: a browser without :has() drops the whole rule */
 .is-stale .data, .sfig.old, .fx-old .fx-data, .monitor-unreachable #live .data,
 .monitor-unreachable #live .fx-data, .monitor-unreachable .sfig, .monitor-unreachable #health,
-.monitor-unreachable #side-strategies { opacity: 0.45; }
+.monitor-unreachable #side-strategies, .monitor-unreachable .kill-via, .monitor-unreachable #kill-now { opacity: 0.45; }
 .is-stale .tile-value { color: var(--text-muted); }
 .needs { border-bottom: 1px solid #5a4a1a; background: #1b170c; }
 .needs li { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 8px 24px 8px 46px; font-size: var(--fs-dense); } .needs li > .shape { position: absolute; left: 24px; top: 13px; } .needs li + li { border-top: 1px solid #3a3013; }
@@ -260,7 +261,7 @@ td.level, table.wrap td.level { font-weight: 600; white-space: nowrap; }
 .resume-form p { font-size: var(--fs-dense); color: var(--text-2); }
 .resume-form button, .clear-form button { margin-top: 12px; }
 
-/* --- kill sheet ------------------------------------------------------------------------ */
+/* --- kill switch page ------------------------------------------------------------------------ */
 .sheet { width: 100%; max-width: 620px; margin: 4px auto 0; padding: 16px; display: flex; flex-direction: column; gap: 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-dialog); background: var(--surface-2); }
 .sheet-head { display: flex; align-items: center; }
 .sheet-head h2 { margin: 0; font-size: 16px; }
@@ -276,6 +277,7 @@ td.level, table.wrap td.level { font-weight: 600; white-space: nowrap; }
 .kill-option-body { flex: 1; display: flex; flex-direction: column; gap: 4px; }
 .kill-option-title { font-weight: 600; }
 .kill-option-does { font-size: var(--fs-meta); color: var(--text-2); line-height: 1.4; }
+.kill-via { display: flex; flex-direction: column; gap: 4px; }
 .kill-option-via { display: flex; align-items: center; gap: 6px; font-size: var(--fs-meta); }
 .fallback { padding: 10px 12px; border: 1px dashed var(--border-control); border-radius: var(--radius-card); font-size: var(--fs-meta); color: var(--text-2); line-height: 1.45; }
 .fallback strong, .fallback .mono { color: var(--text); }
@@ -315,6 +317,7 @@ td.level, table.wrap td.level { font-weight: 600; white-space: nowrap; }
 /* --- ops ------------------------------------------------------------------------------- */
 .ops { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); border-bottom: 1px solid var(--border); }
 .ops-col { min-width: 0; } .ops-col + .ops-col { border-left: 1px solid var(--border); }
+.ops-col h2, .ops-col .cmds { scroll-margin-top: 110px; }
 .ops-col > section { padding: 13px 24px 16px; border-bottom: 1px solid var(--border); scroll-margin-top: 110px; } .ops-col > section:last-child { border-bottom: 0; }
 .ops-col .none { padding: 0; }
 .app-monitor .statusbar .mono, .fx-ops .h2row .mono { overflow-wrap: anywhere; }
@@ -346,11 +349,17 @@ td.level, table.wrap td.level { font-weight: 600; white-space: nowrap; }
 /* --- phone and small tablet: one column, strategies first, the stops at the bottom ------- */
 @media (max-width: 900px) {
   body { padding-bottom: calc(var(--bar-h) + env(safe-area-inset-bottom, 0px)); }
-  .env-nodes { margin-left: 0; flex-basis: 100%; }
+  /* the band is as tall as its Menu button: PAPER and the nodes, then the account, beside it */
+  .env-band { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 0 10px; padding: 4px 16px; }
+  .env-band .menu-btn { grid-row: 1 / span 2; } .env-name { grid-column: 2; } .env-nodes { grid-column: 3; margin-left: 0; } .env-detail { grid-column: 2 / -1; grid-row: 2; }
+  .side-env { display: grid; gap: 4px; padding: 10px 16px; color: var(--text-2); font-size: var(--fs-meta); } .side-env .env-node { padding: 0; border: 0; }
   .app-monitor .pagehead { position: static; } .header-actions { display: none; }
   .mon { display: flex; flex-direction: column; } .live-top { order: 0; } .strategies { order: 1; border-left: 0; border-bottom: 1px solid var(--border); } .live-main { order: 2; } .mon-static { order: 3; }
   .ops { grid-template-columns: minmax(0, 1fr); } .ops-col + .ops-col { border-left: 0; border-top: 1px solid var(--border); }
   .bottom-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 25; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--border-strong); background: var(--surface); }
+  .bottom-bar.one { grid-template-columns: minmax(0, 1fr); }
+  /* the button that acts stays in reach, just above the bar */
+  .sheet-submit { position: sticky; bottom: calc(var(--bar-h) + env(safe-area-inset-bottom, 0px)); z-index: 5; margin: 0 -16px; padding: 10px 16px; border-top: 1px solid var(--border); background: var(--surface); }
   .bottom-bar .btn-halt, .bottom-bar .btn-kill { width: 100%; height: 52px; border-radius: var(--radius-dialog); }
   .banner, .needs li, .notice-region, .timeline { padding-left: 16px; padding-right: 16px; }
   .needs li { padding-left: 38px; } .needs li > .shape { left: 16px; }
@@ -365,6 +374,7 @@ td.level, table.wrap td.level { font-weight: 600; white-space: nowrap; }
   .tiles.strip > .tile.tile-hero { display: flex; grid-column: 1 / -1; padding-left: 16px; border: 0; } .tile-hero .tile-value { font-size: 32px; line-height: 1.2; }
   .phone-asof { display: block; padding: 0 16px 10px; background: var(--surface); color: var(--text-muted); font-size: var(--fs-meta); }
   .phone-health { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-bottom: 1px solid var(--border); }
+  body:has(.phone-health) .health-item.in-boxes { display: none; }
   .mini { padding: 9px 12px; } .mini:first-child { padding-left: 16px; } .mini + .mini { border-left: 1px solid var(--divider); }
   .mini-label { font-size: 11px; color: var(--text-muted); }
   .mini-value { margin-top: 2px; font-size: var(--fs-dense); overflow-wrap: anywhere; }
@@ -388,10 +398,15 @@ td.level, table.wrap td.level { font-weight: 600; white-space: nowrap; }
   .sheet { padding: 0; border: 0; background: transparent; }
   .limits { grid-template-columns: minmax(0, 1fr); } .blocks > div { grid-template-columns: minmax(0, 1fr); gap: 3px; }
   .rows > li { flex-wrap: wrap; }
-  .env-more { display: none; }
+  .env-band .env-long, .env-word { display: none; } .env-band .env-short { display: inline; }
+  .env-nodes { gap: 2px 6px; font-size: var(--fs-meta); } .env-band .env-node.shadow { padding: 0 6px; } .env-detail { font-size: 11px; }
   .row-state { flex-basis: 100%; max-width: none; padding-left: 21px; }
   .action-forms, .action-forms form, .action-forms form .btn, .resume summary { width: 100%; }
   .bars-x span:nth-last-child(even) { visibility: hidden; }
+}
+/* --- the narrowest phones: the menu button keeps its icon, and its name for screen readers --- */
+@media (max-width: 385px) {
+  .env-band .menu-btn { width: var(--touch-min); padding: 0; } .env-band .menu-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 
 @media (prefers-reduced-motion: no-preference) {

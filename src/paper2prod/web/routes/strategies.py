@@ -51,6 +51,7 @@ def path_checks(request: Request, strategy_id: str) -> HTMLResponse:
             raise HTTPException(status_code=404, detail=f"{strategy_id} has no finished validation")
         rv, _, _ = _review(request, report)
         ctx["refused"], ctx["acks"] = rv.refusals, len(rv.acks)
+        ctx["again"] = paths.validate_again(ws, strategy_id, rv) if rv.refusals else None
     return _render(request, "partials/path_checks.html", **ctx)
 
 

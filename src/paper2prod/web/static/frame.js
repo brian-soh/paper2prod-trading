@@ -100,10 +100,9 @@
     const copy = event.target.closest("[data-copy]");
     if (copy) {
       const code = copy.parentElement.querySelector("code");
-      const was = copy.textContent;
       const done = function (text) {
         copy.textContent = text;
-        window.setTimeout(function () { copy.textContent = was; }, 1500);
+        window.setTimeout(function () { copy.textContent = "Copy"; }, 1500);
       };
       if (!navigator.clipboard) { done("Select it"); return; }
       navigator.clipboard.writeText(code.textContent).then(

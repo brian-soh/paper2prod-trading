@@ -24,6 +24,7 @@ body.report-page main { max-width: 1120px; margin: 0 auto; padding: 24px 24px 48
 .r-head { margin-bottom: 20px; }
 .r-verdict { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; padding: 14px 16px; margin-bottom: 28px; border: 1px solid var(--border-strong); border-left: 4px solid var(--warning); border-radius: var(--radius-card); background: var(--surface); }
 .r-verdict.all-pass { border-left-color: var(--good); }
+.r-verdict.any-fail { border-left-color: var(--critical); } .r-failed { color: var(--critical-ink); }
 .r-score { font-family: var(--font-mono); font-size: 22px; font-weight: 600; }
 .r-reasons { margin: 8px 0; padding-left: 18px; color: var(--text-2); font-size: var(--fs-dense); }
 .r-verdict .small { margin: 6px 0 0; color: var(--text-muted); }

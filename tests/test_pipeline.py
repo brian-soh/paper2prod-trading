@@ -42,7 +42,31 @@ def add_paper(client, title, authors, published, status=None, reason=None):
     return p.id
 
 
-def run(client, run_id, *, params=None, sharpe=1.5, status="ok", synthetic=False, at=T0):
+FIGURES = {  # what every finished run saves
+    "sessions": 125,
+    "starting_cash": "25000.00",
+    "ending_equity": "26250.00",
+    "pnl": "1250.00",
+    "max_drawdown": -0.02,
+    "trades": 14,
+    "win_rate": 0.5,
+    "avg_trade_bps": 2.0,
+    "fills": 28,
+    "traded_value": "74000.00",
+    "commission": "28.00",
+    "sell_fees": "0.00",
+    "spread_adjustment": "0.00",
+    "total_costs": "28.00",
+    "commission_pct_of_traded": 0.00038,
+    "sessions_traded": 14,
+    "blocked_orders": {},
+    "forced_flattens": 0,
+    "not_flat_sessions": 0,
+}
+
+
+def run(client, run_id, *, params=None, sharpe=1.5, status="ok", synthetic=False, at=T0, **over):
+    """A run in the log. ``over`` sets any other field; status "running" leaves it going."""
     store = client.app.state.runs
     r = Run(
         id=run_id,
@@ -72,16 +96,21 @@ def run(client, run_id, *, params=None, sharpe=1.5, status="ok", synthetic=False
         strategy_dirty=False,
         nautilus_version="1.230.0",
         p2p_version="0.0.1",
-    )
+    ).model_copy(update=over)
     store.start(r, Path("strategies/hold-session"))
+    if status == "running":
+        return
     store.finish(
         run_id,
         status=status,
-        metrics={"sharpe": sharpe, "total_return": 0.05} if status == "ok" else None,
+        metrics=FIGURES | {"sharpe": sharpe, "total_return": 0.05} if status == "ok" else None,
     )
 
 
-def validation(client, vid, *, status="ok", eligible=True, done=10, chosen="r1"):
+def validation(
+    client, vid, *, status="ok", eligible=True, done=10, chosen="r1", at=T0, made=(), failed=()
+):
+    """``made``: the runs it made besides the chosen one. ``failed``: the tests that failed."""
     tests = {
         k: {"state": "pass", "result": "fine", "rule": "rule", "detail": {}}
         for k in (
@@ -100,6 +129,8 @@ def validation(client, vid, *, status="ok", eligible=True, done=10, chosen="r1")
         "rule": "r",
         "detail": {},
     }
+    for k in failed:
+        tests[k] = {"state": "fail", "result": f"{k} is negative", "rule": "r", "detail": {}}
     tests["trade_reshuffle"] = {"state": "info", "result": "band", "rule": "none", "detail": {}}
     vs = ValidationStore(client.app.state.runs)
     vs.start(
@@ -112,7 +143,7 @@ def validation(client, vid, *, status="ok", eligible=True, done=10, chosen="r1")
             quick=False,
             gate_eligible=eligible,
             status="running",
-            created_at=T0,
+            created_at=at,
             data_kind="real" if eligible else "synthetic",
             gates_version="0.4",
             n_permutations=10,
@@ -121,21 +152,23 @@ def validation(client, vid, *, status="ok", eligible=True, done=10, chosen="r1")
     )
     if status == "ok":
         result = {
-            "passed": 6,
+            "passed": 6 - len(failed),
             "of": 7,
             "tests": tests,
             "chosen_run_id": chosen,
             "variants": 1,
             "snapshot_id": "s",
         }
-        vs.finish(vid, status="ok", result=result, run_ids=[chosen], chosen_params={"shares": 10})
+        vs.finish(
+            vid, status="ok", result=result, run_ids=[chosen, *made], chosen_params={"shares": 10}
+        )
 
 
 def sharpe_fig(value: str) -> str:
     """The Sharpe figure on a Backtest card."""
     return (
         f'<span class="mono">{value}</span>'
-        '<span class="pcard-fig-label">Sharpe, long-only, after costs</span>'
+        '<span class="pcard-fig-label">Sharpe, long-only, 1x costs</span>'
     )
 
 
@@ -192,7 +225,7 @@ def test_cards_land_in_spec_code_and_backtest(client):
     page = client.get("/").text
     assert sharpe_fig("0.50") in page and "2 variants" in page
     assert stat("Runs logged", 3) in page and "Runs failed" not in page
-    assert stat("Strategies", 1) in page and stat("Papers", 1) in page
+    assert stat("Open strategies", 1) in page and stat("Open papers", 1) in page
 
 
 def test_validation_flags_and_the_gate_banner(client):
@@ -236,8 +269,8 @@ def test_rejected_papers_take_their_strategies_with_them(client):
     store.reject("tester2020", "Failed post-publication after costs")
     page = client.get("/").text
     assert "Rejected" in page and "Failed post-publication after costs" in page
-    assert 'strategies <span class="mono">hold-session</span>' in page
-    assert stat("Strategies", 0) in page and stat("Papers", 0) in page
+    assert 'strategy <a class="mono" href="/strategies/hold-session">hold-session</a>' in page
+    assert stat("Open strategies", 0) in page and stat("Open papers", 0) in page
 
 
 # --- the validation page --------------------------------------------------------------------------
@@ -254,7 +287,7 @@ def test_finished_validations_redirect_to_their_report(client):
 def test_running_and_failed_validations_have_a_status_page(client):
     validation(client, "v-run", status="running", done=3)
     page = client.get("/validations/v-run").text
-    assert "Running · 3 of 10 shuffles" in page
+    assert "3 of 10 shuffles saved" in page
     ValidationStore(client.app.state.runs).finish(
         "v-run", status="failed", error="ValueError: boom"
     )
@@ -267,5 +300,6 @@ def test_reports_list(client):
     run(client, "r1")
     validation(client, "v-ok", eligible=True)
     page = client.get("/reports").text
-    assert 'href="/reports/v-ok"' in page and "6 of 7" in page and "COUNTS" in page
+    assert 'href="/reports/v-ok"' in page and "6 of 7" in page
+    assert "1 partial" in page and "Full validation on real data" in page
     assert 'aria-current="page">Reports' in page

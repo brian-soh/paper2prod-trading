@@ -1,13 +1,14 @@
 {% extends "base.html" %}
-{% from "components/ui.html" import ic, badge %}
+{% from "components/ui.html" import ic, badge, cmd %}
 {% set nav = 'reports' %}
 {% set STATE = {'pass': ('Passed', 'good', 'check'), 'partial': ('Partial', 'warn', 'warn'), 'fail': ('Failed', 'bad', 'x'), 'info': ('Info', '', 'info')} %}
-{% block title %}Gate 1 review · {{ title }}{% endblock %}
+{% block title %}Gate 1 review: {{ rv.strategy_id }}{% endblock %}
 {% block main %}
 <div class="pagehead"><div class="row">
   <div class="grow">
     <nav class="breadcrumb">{% if known %}<a class="mono" href="/strategies/{{ rv.strategy_id }}">{{ rv.strategy_id }}</a>{% else %}<span class="mono">{{ rv.strategy_id }}</span>{% endif %} / <a href="/reports/{{ v.id }}">Report <span class="mono">{{ v.id }}</span></a> / Gate 1 review</nav>
-    <h1>Move {{ title }} to paper trading</h1>
+    <h1>Gate 1 review: <span class="mono">{{ rv.strategy_id }}</span></h1>
+    {% if title != rv.strategy_id %}<p class="what">{{ title }}</p>{% endif %}
     <div class="sub"><span>{{ badge('Backtest') }} to {{ badge('PAPER', 'paper') }}</span><span>Rules v{{ v.gates_version }}</span><span>IBKR paper account. Nothing moves until you confirm, and confirming starts nothing.</span></div>
   </div>
   <div class="actions"><a class="btn" href="/reports/{{ v.id }}">Read the full report</a></div>
@@ -51,7 +52,8 @@
   {% include "partials/messages.html" %}
   {% if rv.refusals %}
     <section class="callout bad" role="alert"><h2>This can't be promoted.</h2>
-      <ul class="plainlist">{% for r in rv.refusals %}<li>{{ r }}</li>{% endfor %}</ul></section>
+      <ul class="plainlist">{% for r in rv.refusals %}<li>{{ r }}</li>{% endfor %}</ul>
+      {% if again %}<p class="small">What answers a change in the code, once your changes are committed:</p>{{ cmd(again) }}{% endif %}</section>
     {% if form.get('note') %}<section><h3>Your note, not saved</h3><textarea rows="3" readonly>{{ form.get('note') }}</textarea></section>{% endif %}
     <p class="small muted">The form opens once none of these is true.</p>
     <div class="form-actions">{% if known %}<a class="btn" href="/strategies/{{ rv.strategy_id }}">Back to its path</a>{% else %}<a class="btn" href="/reports/{{ v.id }}">Back to the report</a>{% endif %}</div>

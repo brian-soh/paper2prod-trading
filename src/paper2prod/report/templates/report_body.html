@@ -13,9 +13,9 @@
   <p class="r-meta mono">write_report · {{ generated }} · commit {{ commit }} · rules v{{ gates_version }}{% if gates_version_now and gates_version_now != gates_version %} (now v{{ gates_version_now }}){% endif %} · catalog snapshot {{ end }} <span class="faint">({{ snapshot_id }})</span></p>
 </header>
 
-<section class="r-verdict {{ 'all-pass' if result.passed == result.of else '' }}" aria-label="Verdict">
+<section class="r-verdict {{ 'any-fail' if failed else 'all-pass' if result.passed == result.of else '' }}" aria-label="Verdict">
   <div class="r-verdict-main">
-    <span class="r-score">{{ result.passed }} of {{ result.of }}</span> pass rules met{% if partial %} · {{ partial }} partial{% endif %}
+    <span class="r-score">{{ result.passed }} of {{ result.of }}</span> pass rules met{% if failed %} · <strong class="r-failed">{{ failed }} failed</strong>{% endif %}{% if partial %} · {{ partial }} partial{% endif %}
     {% if non_pass %}
     <ul class="r-reasons">{% for t in non_pass %}<li><strong>{{ t.name }}</strong> ({{ t.state }}): {{ t.result }}</li>{% endfor %}</ul>
     {% endif %}

@@ -2,7 +2,7 @@
 <div class="sfig data{% if v.status != 'live' %} old{% endif %}" id="sf-{{ n }}"{% if polled %} hx-swap-oob="true"{% endif %}>
   <div class="strategy-head">
     <h3 class="strategy-id mono">{{ s.id }}</h3>
-    <span class="chip tone-{{ s.tone }}"><span class="shape shape-{{ s.tone }}" aria-hidden="true"></span>{{ s.state_label }}</span>
+    {% set tone = s.tone if v.status == 'live' else 'muted' %}<span class="chip tone-{{ tone }}"><span class="shape shape-{{ tone }}" aria-hidden="true"></span>{{ '' if v.status == 'live' else 'Last known: ' }}{{ s.state_label }}</span>
     <span class="strategy-today mono tone-{{ s.today_tone }}"><span class="sr-only">Today </span>{{ s.today }}</span>
   </div>
   {% if s.autopause %}<p class="small tone-warning">Auto-paused {{ s.autopause }}</p>{% endif %}
@@ -12,7 +12,7 @@
     <dt>Fills, blocked, shrunk</dt><dd>{{ s.fills }}, {{ s.blocked }}, {{ s.shrinks }}</dd>
     <dt class="desk-only">Signal match</dt><dd class="desk-only">{{ s.match }}</dd>
     <dt class="desk-only">Avg slippage</dt><dd class="desk-only">{{ s.slippage }}</dd>
-    <dt>Next</dt><dd>{{ s.next }}{% if s.paused_by_hand %} · paused by hand{% endif %}</dd>
+    <dt>Next</dt><dd>{{ s.next if v.status == 'live' else '—' }}{% if s.paused_by_hand %} · paused by hand{% endif %}</dd>
   </dl>
   <div class="dd{{ ' over' if s.over }}">
     <div class="dd-head"><span>Drawdown vs auto-pause line</span><span class="mono">{{ s.drawdown }} of {{ s.band }}</span></div>
